@@ -14,12 +14,17 @@ export interface WorkerTask {
   path: string | null;
   base: string | null;
   session_id: string | null;
+  /** The branch name asked for. `branch` is the one it got. */
+  wanted: string;
+  /** Replies to give the agent when the task next runs. */
+  pending: string | null;
 }
 
 const SCHEMA = `
   CREATE TABLE IF NOT EXISTS tasks (
     id TEXT PRIMARY KEY, project TEXT NOT NULL, prompt TEXT NOT NULL, model TEXT NOT NULL, reasoning TEXT NOT NULL,
-    state TEXT NOT NULL, branch TEXT, path TEXT, base TEXT, session_id TEXT, seq INTEGER NOT NULL DEFAULT 0
+    state TEXT NOT NULL, branch TEXT, path TEXT, base TEXT, session_id TEXT, seq INTEGER NOT NULL DEFAULT 0,
+    wanted TEXT NOT NULL, pending TEXT, place INTEGER NOT NULL DEFAULT 0
   );
   CREATE TABLE IF NOT EXISTS outbox (
     task_id TEXT NOT NULL, seq INTEGER NOT NULL, event TEXT NOT NULL, PRIMARY KEY (task_id, seq)
@@ -32,10 +37,30 @@ export class WorkerStore {
     this.#db = openDatabase(path, SCHEMA);
   }
 
-  add(task: Pick<WorkerTask, "id" | "project" | "prompt" | "model" | "reasoning">): void {
+  /** Adds a task at the end of the queue. */
+  add(task: Pick<WorkerTask, "id" | "project" | "prompt" | "model" | "reasoning" | "wanted">): void {
     this.#db
-      .prepare("INSERT INTO tasks (id, project, prompt, model, reasoning, state) VALUES (?, ?, ?, ?, ?, 'queued')")
-      .run(task.id, task.project, task.prompt, task.model, task.reasoning);
+      .prepare("INSERT INTO tasks (id, project, prompt, model, reasoning, wanted, state) VALUES (?, ?, ?, ?, ?, ?, 'queued')")
+      .run(task.id, task.project, task.prompt, task.model, task.reasoning, task.wanted);
+    this.enqueue(task.id);
+  }
+
+  /** Puts a task at the end of the queue, with a reply for its agent if there is one. */
+  enqueue(id: string, reply?: string): void {
+    if (reply) this.addPending(id, reply);
+    this.#db
+      .prepare("UPDATE tasks SET state = 'queued', place = (SELECT max(place) + 1 FROM tasks) WHERE id = ?")
+      .run(id);
+  }
+
+  addPending(id: string, reply: string): void {
+    this.#db
+      .prepare("UPDATE tasks SET pending = coalesce(pending || char(10, 10), '') || ? WHERE id = ?")
+      .run(reply, id);
+  }
+
+  clearPending(id: string): void {
+    this.#db.prepare("UPDATE tasks SET pending = NULL WHERE id = ?").run(id);
   }
 
   get(id: string): WorkerTask | undefined {
@@ -46,10 +71,10 @@ export class WorkerStore {
     return this.#db.prepare("SELECT id FROM tasks").all().map((row) => String(row.id));
   }
 
-  unfinished(): WorkerTask[] {
+  inState(state: "queued" | "running"): WorkerTask[] {
     return this.#db
-      .prepare("SELECT * FROM tasks WHERE state IN ('queued', 'running')")
-      .all() as unknown as WorkerTask[];
+      .prepare("SELECT * FROM tasks WHERE state = ? ORDER BY place")
+      .all(state) as unknown as WorkerTask[];
   }
 
   setState(id: string, state: TaskState): void {

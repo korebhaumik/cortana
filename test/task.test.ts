@@ -101,8 +101,6 @@ describe("tasks", { concurrency: 4 }, () => {
     await chat.command("task", { project: "demo", prompt: "CRASH" });
     await until(() => finished.test(chat.said()), "the failure");
     assert.match(chat.said(), /❌ claude exited \(3\)/);
-    await chat.command("task", { project: "demo", prompt: "SLEEP 97532" });
-    assert.match(await chat.command("task", { project: "demo", prompt: "SAY hi" }), /at its limit of 1/);
   });
 
   it("runs each model on its own agent, at the newest version", async (t) => {
@@ -147,6 +145,45 @@ describe("tasks", { concurrency: 4 }, () => {
     await chat.command("task", { project: "demo", prompt: "CRASH" });
     await until(() => finished.test(chat.said()), "the failure");
     assert.match(chat.said(), /❌ claude is not signed in\. Run: x/);
+  });
+
+  it("queues tasks past the limit, and runs them in order", async (t) => {
+    const { chat, git } = await setUp(t, { maxTasks: 2 });
+    // Two start together and want the same branch name.
+    const same = { project: "demo", prompt: "SLEEP 1" };
+    assert.match(await chat.command("task", same), /^Started/);
+    assert.match(await chat.command("task", { ...same, model: "sol" }), /^Started/);
+    assert.match(await chat.command("task", { project: "demo", prompt: "WRITE third.txt" }), /^Queued/);
+    assert.match(await chat.command("task", { project: "demo", prompt: "WRITE fourth.txt" }), /^Queued/);
+    await until(() => chat.said(4) !== "", "the queue notice");
+    assert.match(chat.said(3), /Queued, with 2 tasks ahead/);
+    assert.match(chat.said(4), /Queued, with 3 tasks ahead/);
+    assert.match(chat.status(3), /· queued/);
+    await chat.reply("thread-3", "WRITE extra.txt");
+    await chat.command("stop", {}, { channelId: "thread-4" });
+    await until(() => chat.said(4).includes("⏹️ Stopped before it started"), "the queued task to stop");
+    for (const n of [1, 2, 3]) await until(() => /✅/.test(chat.said(n)), `task ${n}`);
+    assert.match(chat.said(3), /2 commits, 2 files changed/); // The reply was added to the task.
+    assert.deepEqual(git("branch", "--list", "--format=%(refname:short)", "feat/sleep*").split("\n"), ["feat/sleep-1", "feat/sleep-1-2"]);
+    assert.equal(git("log", "--all", "--oneline", "--", "fourth.txt"), "");
+  });
+
+  it("queues a reply to a finished task, and keeps the queue through a restart", async (t) => {
+    const env = await setUp(t);
+    const { chat } = env;
+    await chat.command("task", { project: "demo", prompt: "WRITE one.txt" });
+    await until(() => chat.said().includes("✅"), "the first task");
+    await chat.command("task", { project: "demo", prompt: "SLEEP 97532" });
+    await until(() => running("sleep 97532"), "the second task");
+    await chat.reply("thread-1", "WRITE two.txt");
+    await chat.command("task", { project: "demo", prompt: "WRITE three.txt" });
+    await until(() => chat.said(3).includes("2 tasks ahead"), "the queue");
+    assert.match(chat.status(), /· queued/);
+    await env.worker.close();
+    env.worker = env.startWorker();
+    await until(() => chat.said(3).includes("✅"), "the last task");
+    assert.match(chat.said(), /2 commits, 2 files changed/);
+    assert.match(chat.said(2), /⚠️ The worker shut down/);
   });
 
   it("ends a task at its time limit", async (t) => {

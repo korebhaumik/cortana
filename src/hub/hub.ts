@@ -92,9 +92,7 @@ export class Hub {
       const known = worker.projects.map((name) => `\`${name}\``).join(", ") || "none yet";
       return `${plain(worker.host)} has no project called "${plain(project)}". It has: ${known}.`;
     }
-    if (this.#store.active(worker.host).length >= worker.maxTasks) {
-      return `${plain(worker.host)} is at its limit of ${worker.maxTasks}. Wait for a task to finish, or use \`/stop\`.`;
-    }
+    const full = this.#store.active(worker.host).length >= worker.maxTasks;
     const task = { id: randomBytes(3).toString("hex"), project, host: worker.host, prompt, model, reasoning };
     const { threadId, messageId } = await this.#options.chat.openThread(
       clip(redactor(this.#options.secrets)(prompt).replace(/\s+/g, " "), 90),
@@ -105,7 +103,7 @@ export class Hub {
     if (!this.#link.send(worker.host, { type: "start", taskId, project, prompt, branch: branchName(prompt), model: name, reasoning })) {
       this.#fail(this.#store.get(taskId)!, "The worker disconnected before the task could start.");
     }
-    return `Started \`${taskId}\` in <#${threadId}>.`;
+    return `${full ? "Queued" : "Started"} \`${taskId}\` in <#${threadId}>.`;
   }
 
   #status(): string {
@@ -151,6 +149,7 @@ export class Hub {
   #event(host: string, taskId: string, seq: number, event: TaskEvent): void {
     if (this.#closing) return;
     if (this.#store.get(taskId)?.host !== host || !this.#store.isNew(taskId, seq)) return;
+    if (event.kind === "queued") this.#store.setState(taskId, "queued");
     if (event.kind === "running") this.#store.setState(taskId, "running", event.branch);
     if (event.kind === "settings") this.#store.setSettings(taskId, event.model, event.reasoning);
     if (event.kind === "finished") this.#store.setState(taskId, event.state, event.branch);
