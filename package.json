@@ -1,0 +1,26 @@
+{
+  "name": "cortana",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "probe:discover": "node scripts/probe/discover.ts",
+    "probe:live": "node scripts/probe/live.ts",
+    "probe:brain": "node scripts/probe/brain.ts"
+  },
+  "dependencies": {
+    "@agentclientprotocol/claude-agent-acp": "^0.120.1",
+    "@agentclientprotocol/codex-acp": "^2.18.0",
+    "@agentclientprotocol/sdk": "^2.16.1",
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "typescript": "^7.1.2"
+  }
+}
