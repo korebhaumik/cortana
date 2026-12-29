@@ -7,6 +7,7 @@ import { Cards } from "./cards.ts";
 import type { Chat, Command, Message } from "./chat.ts";
 import { chooseHost, findHost, type HostView } from "./choose-host.ts";
 import { Enrolment } from "./enrolment.ts";
+import { MAX_FACTS, Memory } from "./memory.ts";
 import { Relay } from "./relay.ts";
 import { clip, plain, redactor } from "./text.ts";
 import { hashKey, WorkerLink } from "./worker-link.ts";
@@ -21,6 +22,8 @@ export interface HubOptions {
   address?(): string | undefined;
   secrets: string[];
   database: string;
+  /** Cortana's lasting facts, as a Markdown file. */
+  memory: string;
   log?(line: string): void;
   statusEveryMs?: number;
   heartbeatMs?: number;
@@ -33,6 +36,7 @@ export class Hub {
   readonly #store: HubStore;
   readonly #relay: Relay;
   readonly #cards: Cards;
+  readonly #memory: Memory;
   readonly #enrolment = new Enrolment();
   #link!: WorkerLink;
   readonly #missing = new Map<string, NodeJS.Timeout>();
@@ -44,6 +48,7 @@ export class Hub {
     this.#store = new HubStore(options.database);
     this.#relay = new Relay(options.chat, redactor(options.secrets), options.log ?? (() => {}), options.statusEveryMs);
     this.#cards = new Cards(options.chat);
+    this.#memory = new Memory(options.memory, redactor(options.secrets));
     this.#addLocal(options.local.name, hashKey(options.local.key));
   }
 
@@ -107,6 +112,12 @@ export class Hub {
         return this.#hosts(command.options);
       case "stop":
         return this.#stop(command);
+      case "memory":
+        return this.#remembered();
+      case "forget": {
+        const result = this.#memory.forget(command.options.fact ?? "");
+        return "forgot" in result ? `Forgot: ${plain(result.forgot)}` : result.problem;
+      }
       default:
         return "I don't know that command.";
     }
@@ -149,6 +160,18 @@ export class Hub {
     const workers = this.#link.workers().map(plain).join(", ");
     const tasks = this.#store.recent(8).map((t) => `\`${t.id}\` ${t.state} · ${plain(t.project)} · <#${t.thread_id}>`);
     return [`**Connected:** ${workers || "no hosts"}`, ...(tasks.length ? tasks : ["No tasks yet."])].join("\n");
+  }
+
+  #remembered(): string {
+    const facts = this.#memory.facts();
+    if (!facts.length) return "I haven't saved anything yet.";
+    const lines = facts.map((fact, n) => `${n + 1}. ${plain(redactor(this.#options.secrets)(fact))}`);
+    const ignored = facts.length - MAX_FACTS;
+    return [
+      `**${facts.length} of ${MAX_FACTS} facts.** Remove one with \`/forget\`.`,
+      ...(ignored > 0 ? [`⚠️ Over the limit, so I ignore the last ${ignored}.`] : []),
+      ...lines,
+    ].join("\n");
   }
 
   #agents(): string {

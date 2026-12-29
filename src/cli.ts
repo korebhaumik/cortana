@@ -82,6 +82,7 @@ async function main([command, ...args]: string[]): Promise<void> {
         address: tailscaleAddress,
         secrets: [discordToken, workerKey],
         database: home.path("hub.db"),
+        memory: home.path("memory.md"),
         log,
       });
       log(`hub ready on port ${running.port}`);
