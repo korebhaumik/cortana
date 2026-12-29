@@ -3,17 +3,23 @@ import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { AgentCommand } from "../src/agents/commands.ts";
+import type { AgentCommand, AgentId } from "../src/agents/commands.ts";
 import type { Chat, Command, Message } from "../src/hub/chat.ts";
 import { Hub } from "../src/hub/hub.ts";
 import { Worker, type WorkerOptions } from "../src/worker/worker.ts";
 
 export const KEY = "k".repeat(64);
 export const OWNER = { guildId: "guild", channelId: "main", ownerId: "owner" };
-const FAKE_AGENT: AgentCommand = {
-  id: "claude",
+const fake = (id: AgentId): AgentCommand => ({
+  id,
   command: process.execPath,
-  args: [fileURLToPath(new URL("./fake-agent.ts", import.meta.url))],
+  args: [fileURLToPath(new URL("./fake-agent.ts", import.meta.url)), id],
+});
+const FAKE_AGENTS = {
+  claude: fake("claude"),
+  codex: fake("codex"),
+  antigravity: fake("antigravity"),
+  opencode: fake("opencode"),
 };
 
 export class FakeChat implements Chat {
@@ -53,10 +59,10 @@ export class FakeChat implements Chat {
   status = (n = 1) => this.statuses.get(`status-${n}`) ?? "";
 }
 
-export async function until(check: () => boolean, what: string, ms = 15_000): Promise<void> {
+export async function until(check: () => boolean, what: string | (() => string), ms = 15_000): Promise<void> {
   const deadline = Date.now() + ms;
   while (!check()) {
-    if (Date.now() > deadline) throw new Error(`timed out waiting for: ${what}`);
+    if (Date.now() > deadline) throw new Error(`timed out waiting for: ${typeof what === "string" ? what : what()}`);
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
 }
@@ -65,7 +71,7 @@ export async function until(check: () => boolean, what: string, ms = 15_000): Pr
 export async function setUp(
   t: { after(clean: () => Promise<void>): void },
   worker: Partial<WorkerOptions["config"]> = {},
-  agent = FAKE_AGENT,
+  options: Partial<WorkerOptions> = { agents: FAKE_AGENTS, check: async (id) => ({ id, ready: true, detail: "signed in" }) },
 ) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "cortana-test-")));
   const repo = join(dir, "repo");
@@ -82,16 +88,16 @@ export async function setUp(
   const startHub = (port = 0) =>
     Hub.start({ chat, owner: OWNER, port, key: KEY, secrets: [KEY], database: join(dir, "hub.db"), statusEveryMs: 10 });
   const env = { chat, dir, repo, git, hub: await startHub(), startHub, worker: undefined as unknown as Worker, startWorker };
-  function startWorker(options: Partial<WorkerOptions> = {}) {
+  function startWorker(more: Partial<WorkerOptions> = {}) {
     return new Worker({
-      config: { name: "air", maxTasks: 1, taskMinutes: 1, projects: { demo: { path: repo } }, ...worker },
+      config: { name: "air", maxTasks: 1, taskMinutes: 1, opencodeModel: "free/model", projects: { demo: { path: repo } }, ...worker },
       hubUrl: `ws://127.0.0.1:${env.hub.port}`,
       key: KEY,
-      agent,
       database: join(dir, "worker.db"),
       worktrees: join(dir, "worktrees"),
       retryMs: 50,
       ...options,
+      ...more,
     });
   }
   env.worker = startWorker();

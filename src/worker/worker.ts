@@ -1,15 +1,19 @@
 import { WebSocket } from "ws";
-import type { AgentCommand } from "../agents/commands.ts";
+import { AGENTS, type AgentCommand, type AgentId } from "../agents/commands.ts";
+import { checkAgent } from "../agents/readiness.ts";
 import type { WorkerConfig } from "../config.ts";
-import { PROTOCOL, toWorker, type TaskEvent, type ToHub, type ToWorker } from "../protocol.ts";
+import { PROTOCOL, toWorker, type AgentReport, type TaskEvent, type ToHub, type ToWorker } from "../protocol.ts";
 import { WorkerStore } from "../store/worker-store.ts";
 import { Runner } from "./runner.ts";
+
+const CHECK_EVERY_MS = 10 * 60_000;
 
 export interface WorkerOptions {
   config: WorkerConfig;
   hubUrl: string;
   key: string;
-  agent: AgentCommand;
+  agents?: Record<AgentId, AgentCommand>;
+  check?: typeof checkAgent;
   database: string;
   worktrees: string;
   log?(line: string): void;
@@ -23,6 +27,8 @@ export class Worker {
   readonly #runner: Runner;
   #socket: WebSocket | undefined;
   #welcomed = false;
+  #report: AgentReport | undefined;
+  readonly #checking: NodeJS.Timeout;
   #retry: NodeJS.Timeout | undefined;
   #closed = false;
   #closing: Promise<void> | undefined;
@@ -33,11 +39,14 @@ export class Worker {
     this.#runner = new Runner({
       config: options.config,
       store: this.#store,
-      agent: options.agent,
+      agents: options.agents ?? AGENTS,
+      check: options.check ?? checkAgent,
       worktrees: options.worktrees,
       emit: (taskId, event) => this.#emit(taskId, event),
     });
     this.#connect();
+    void this.#checkAgents();
+    this.#checking = setInterval(() => void this.#checkAgents(), CHECK_EVERY_MS);
   }
 
   close(): Promise<void> {
@@ -48,8 +57,19 @@ export class Worker {
     await this.#runner.close();
     this.#closed = true;
     clearTimeout(this.#retry);
+    clearInterval(this.#checking);
     this.#socket?.close();
     this.#store.close();
+  }
+
+  async #checkAgents(): Promise<void> {
+    const ids = Object.keys(AGENTS) as AgentId[];
+    this.#report = await Promise.all(ids.map((id) => (this.#options.check ?? checkAgent)(id)));
+    this.#sendReport();
+  }
+
+  #sendReport(): void {
+    if (this.#welcomed && this.#report) this.#send({ type: "agents", agents: this.#report });
   }
 
   #emit(taskId: string, event: TaskEvent): void {
@@ -100,6 +120,7 @@ export class Worker {
       case "welcome":
         this.#options.log?.("connected to the hub");
         this.#welcomed = true;
+        this.#sendReport();
         for (const event of this.#store.unconfirmed()) this.#send({ type: "event", ...event });
         break;
       case "start":

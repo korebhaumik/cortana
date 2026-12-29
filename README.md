@@ -2,11 +2,11 @@
 
 Talk to a private Discord bot, and it hands the work to a coding agent on your Mac. Each task runs in its own git worktree, on its own branch.
 
-**Works today:** Claude Code, on one Mac, through slash commands. Finished branches stay on this Mac; nothing is pushed.
+**Works today:** Claude Code, Codex, Antigravity and OpenCode, on one Mac, through slash commands. Finished branches stay on this Mac; nothing is pushed.
 
 ## Set up
 
-You need Node 24 and Claude Code signed in (`claude auth status`).
+You need Node 24 and at least one of the four agents installed and signed in. `/agents` shows which are ready.
 
 **1. Create the bot** in the [Discord Developer Portal](https://discord.com/developers/applications)
 1. Create an application. On its **Bot** page, turn on **Message Content Intent** and turn off **Public Bot**.
@@ -43,9 +43,19 @@ npm run cortana -- worker
 |---|---|
 | `/task project prompt [model] [reasoning]` | Starts a task and opens a thread. Defaults to Opus at medium reasoning. |
 | `/status` | Shows the worker and recent tasks |
+| `/agents` | Shows which agents are installed and signed in |
 | `/stop [task]` | Stops a task. Inside its thread, no ID is needed. |
 
-Reply in a task's thread to talk to its agent. If it is working, it gets the message right away. If it has finished, it continues on the same branch.
+Reply in a task's thread to talk to its agent. If it has finished, it continues on the same branch. If it is still working, Claude Code and Codex get the message right away, and the other two get it when their turn ends.
+
+| Model | Runs in | Uses |
+|---|---|---|
+| `opus`, `sonnet`, `haiku` | Claude Code | Its newest version |
+| `sol` | Codex | The newest GPT Sol it offers |
+| `helium` | Antigravity | The newest Gemini Helium it offers |
+| `opencode` | OpenCode | `opencodeModel` in `~/.cortana/config.json`, by default a free model |
+
+The task's post shows the exact model and reasoning level the agent reports. Free models may use your code for training, so check the provider's terms before giving OpenCode anything private.
 
 ## Safety
 
@@ -69,7 +79,7 @@ git worktree remove ~/.cortana/worktrees/PROJECT/TASK_ID
 ```bash
 npm run typecheck
 npm test
-npm run check:claude
+npm run check:agents
 ```
 
-`npm test` fakes Discord and the agent. `check:claude` runs real Claude Code and uses a little of your plan.
+`npm test` fakes Discord and the agent. `check:agents` gives all four real agents the same task and uses a little of each plan. Add model names after `--` to check only those.

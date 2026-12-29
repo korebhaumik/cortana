@@ -1,7 +1,7 @@
 import * as acp from "@agentclientprotocol/sdk";
 import type { AgentCommand } from "./commands.ts";
 import { startAgentProcess, type AgentProcess } from "./process.ts";
-import { configure, type Settings } from "./settings.ts";
+import { configure, type Applied, type Settings } from "./settings.ts";
 
 export interface OpenSession {
   agent: AgentCommand;
@@ -14,15 +14,25 @@ export interface OpenSession {
 /** One agent process holding one conversation. */
 export class AgentSession {
   readonly id: string;
+  /** What the agent says it is using. */
+  readonly applied: Applied;
+  /** Whether it can take a message while it is working. */
+  readonly canSteer: boolean;
   readonly #process: AgentProcess;
   readonly #ctx: acp.ClientContext;
-  readonly #canSteer: boolean;
 
-  private constructor(id: string, process: AgentProcess, ctx: acp.ClientContext, canSteer: boolean) {
+  private constructor(
+    id: string,
+    process: AgentProcess,
+    ctx: acp.ClientContext,
+    applied: Applied,
+    canSteer: boolean,
+  ) {
     this.id = id;
     this.#process = process;
     this.#ctx = ctx;
-    this.#canSteer = canSteer;
+    this.applied = applied;
+    this.canSteer = canSteer;
   }
 
   static async open({ agent, cwd, settings, resumeId, onUpdate }: OpenSession): Promise<AgentSession> {
@@ -60,10 +70,10 @@ export class AgentSession {
         id = created.sessionId;
         options = created.configOptions ?? [];
       }
-      await configure(ctx, id, options, settings);
+      const applied = await configure(ctx, id, options, settings);
       listening = true;
       const steering = init._meta?.steering as { supported?: boolean } | undefined;
-      return new AgentSession(id, child, ctx, steering?.supported === true);
+      return new AgentSession(id, child, ctx, applied, steering?.supported === true);
     };
     try {
       return await child.during(setUp());
@@ -83,7 +93,7 @@ export class AgentSession {
 
   /** Adds a message to the running turn. False means the caller should send it as the next turn. */
   async steer(text: string): Promise<boolean> {
-    if (!this.#canSteer) return false;
+    if (!this.canSteer) return false;
     try {
       const reply = await this.#ctx.request<{ outcome?: string }>("_session/steering", {
         sessionId: this.id,

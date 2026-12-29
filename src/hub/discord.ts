@@ -9,10 +9,10 @@ import {
   type ChatInputCommandInteraction,
   type TextChannel,
 } from "discord.js";
+import { MODEL_NAMES } from "../agents/profiles.ts";
 import type { Chat, Command, Message } from "./chat.ts";
 import { DISCORD_LIMIT, clip } from "./text.ts";
 
-const MODELS = ["opus", "sonnet", "haiku"];
 const REASONING = ["low", "medium", "high"];
 const choices = (values: string[]) => values.map((value) => ({ name: value, value }));
 
@@ -22,9 +22,10 @@ export const COMMANDS = [
     .setDescription("Give a coding agent a task on its own branch")
     .addStringOption((o) => o.setName("project").setDescription("Project name").setRequired(true))
     .addStringOption((o) => o.setName("prompt").setDescription("What to do").setRequired(true))
-    .addStringOption((o) => o.setName("model").setDescription("Default: opus").addChoices(...choices(MODELS)))
+    .addStringOption((o) => o.setName("model").setDescription("Default: opus").addChoices(...choices([...MODEL_NAMES])))
     .addStringOption((o) => o.setName("reasoning").setDescription("Default: medium").addChoices(...choices(REASONING))),
   new SlashCommandBuilder().setName("status").setDescription("Show the worker and recent tasks"),
+  new SlashCommandBuilder().setName("agents").setDescription("Show which coding agents are ready"),
   new SlashCommandBuilder()
     .setName("stop")
     .setDescription("Stop a task")

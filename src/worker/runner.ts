@@ -1,6 +1,8 @@
 import { join } from "node:path";
 import type { SessionUpdate } from "@agentclientprotocol/sdk";
-import type { AgentCommand } from "../agents/commands.ts";
+import type { AgentCommand, AgentId } from "../agents/commands.ts";
+import { profileFor } from "../agents/profiles.ts";
+import type { Readiness } from "../agents/readiness.ts";
 import { AgentSession } from "../agents/session.ts";
 import type { WorkerConfig } from "../config.ts";
 import type { FinalState, TaskEvent, TaskStart } from "../protocol.ts";
@@ -27,7 +29,8 @@ interface Run {
 export interface RunnerOptions {
   config: WorkerConfig;
   store: WorkerStore;
-  agent: AgentCommand;
+  agents: Record<AgentId, AgentCommand>;
+  check(id: AgentId): Promise<Readiness>;
   worktrees: string;
   emit(taskId: string, event: TaskEvent): void;
 }
@@ -75,6 +78,9 @@ export class Runner {
       // The run may have finished while we asked. If so, this message starts the next one.
       if (this.#runs.get(taskId) !== run) return this.message(taskId, text);
       run.waiting.push(text);
+      if (run.session && !run.session.canSteer) {
+        emit(taskId, { kind: "notice", text: "This agent can't take messages while it works, so it gets yours next." });
+      }
       return;
     }
     if (!task.path) return emit(taskId, { kind: "notice", text: "This task never started, so there is nothing to continue." });
@@ -114,7 +120,8 @@ export class Runner {
   }
 
   async #execute(taskId: string, run: Run, prepare: () => Promise<string>): Promise<void> {
-    const { store, config, agent, emit } = this.#options;
+    const { store, config, agents, check, emit } = this.#options;
+    const profile = profileFor(store.get(taskId)!.model, config.opencodeModel);
     const minutes = config.taskMinutes;
     const limit = setTimeout(
       () => this.#end(taskId, { state: "failed", reason: `Reached the ${minutes} minute limit. Reply here to continue.` }),
@@ -129,9 +136,9 @@ export class Runner {
       emit(taskId, { kind: "running", branch: task.branch! });
       if (!run.ending) {
         run.session = await AgentSession.open({
-          agent,
+          agent: agents[profile.agent],
           cwd: task.path!,
-          settings: { model: task.model, thought_level: task.reasoning, mode: "default" },
+          settings: { model: profile.model, thought_level: task.reasoning, mode: profile.mode },
           resumeId: task.session_id ?? undefined,
           onUpdate: (update) => {
             text = nextText(text, update);
@@ -141,6 +148,11 @@ export class Runner {
           },
         });
         store.setSession(taskId, run.session.id);
+        const { model = task.model, thought_level: reasoning = "default" } = run.session.applied;
+        emit(taskId, { kind: "settings", model, reasoning });
+        if (reasoning !== task.reasoning && task.reasoning !== "medium") {
+          emit(taskId, { kind: "notice", text: `${model} has no ${task.reasoning} reasoning, so it is using ${reasoning}.` });
+        }
       }
       let reminded = false;
       for (let next: string | undefined = first; next !== undefined && !run.ending; ) {
@@ -155,6 +167,8 @@ export class Runner {
       }
     } catch (error) {
       failure = error instanceof Error ? error.message : JSON.stringify(error);
+      const state = run.ending ? undefined : await check(profile.agent);
+      if (state && !state.ready) failure = `${profile.agent} is ${state.detail}`;
     } finally {
       clearTimeout(limit);
       await run.session?.close();

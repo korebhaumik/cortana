@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import type { ModelName } from "../agents/profiles.ts";
 import { taskEvent, type TaskEvent, type TaskState } from "../protocol.ts";
 import { openDatabase } from "./database.ts";
 
@@ -6,7 +7,7 @@ export interface WorkerTask {
   id: string;
   project: string;
   prompt: string;
-  model: string;
+  model: ModelName;
   reasoning: string;
   state: TaskState;
   branch: string | null;

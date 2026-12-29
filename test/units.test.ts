@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "node:test";
 import { agentEnv } from "../src/agents/commands.ts";
+import { newest } from "../src/agents/profiles.ts";
+import { expiryWarning } from "../src/agents/readiness.ts";
 import { branchName } from "../src/branch-name.ts";
 import { Home } from "../src/config.ts";
 import { split } from "../src/hub/text.ts";
@@ -32,6 +34,21 @@ it("never gives agents Cortana's secrets or provider keys", () => {
     NVIDIA_API_KEY: "x",
   });
   assert.deepEqual(env, { PATH: "/bin", HOME: "/home" });
+});
+
+it("picks the newest version by number, not by spelling", () => {
+  const sol = /^gpt-([\d.]+)-sol$/;
+  assert.equal(newest(["gpt-6.2-sol", "gpt-6.10-sol", "gpt-6-sol", "gpt-7-astra"], sol), "gpt-6.10-sol");
+  assert.equal(newest(["gpt-6.2-sol", "gpt-7-sol"], sol), "gpt-7-sol");
+  assert.equal(newest(["gemini-5-helium", "gemini-helium"], /^gemini-(?:([\d.]+)-)?helium$/), "gemini-helium");
+  assert.equal(newest(["other"], sol), undefined);
+});
+
+it("warns a week before the Claude login expires", () => {
+  const status = JSON.stringify({ loginExpiresAt: "2027-01-26T07:00:00Z" }, null, 2);
+  assert.equal(expiryWarning(status, Date.parse("2027-01-10T07:00:00Z")), undefined);
+  assert.match(expiryWarning(status, Date.parse("2027-01-23T07:00:00Z"))!, /in 3 days/);
+  assert.equal(expiryWarning("{}", Date.now()), undefined);
 });
 
 it("splits text without losing any, and keeps code blocks closed", () => {
