@@ -30,7 +30,7 @@ const PLUGGED_IN = async () => ({ portable: false, onBattery: false });
 export class FakeChat implements Chat {
   threads = new Map<string, string[]>();
   statuses = new Map<string, string>();
-  cards: { text: string; buttons: { id: string; label: string }[]; thread?: string | undefined }[] = [];
+  cards: { text: string; buttons: { id: string; label: string }[]; thread?: string | undefined; notify?: boolean | undefined }[] = [];
   #button!: (press: ButtonPress) => Promise<string>;
   #command!: (command: Command) => Promise<string>;
   #message!: (message: Message) => Promise<void>;
@@ -44,8 +44,8 @@ export class FakeChat implements Chat {
   onButton(handler: (press: ButtonPress) => Promise<string>) {
     this.#button = handler;
   }
-  async sendCard(text: string, buttons: { id: string; label: string }[], thread?: string) {
-    return `card-${this.cards.push({ text, buttons, thread })}`;
+  async sendCard(text: string, buttons: { id: string; label: string }[], thread?: string, notify?: boolean) {
+    return `card-${this.cards.push({ text, buttons, thread, notify })}`;
   }
   async closeCard(messageId: string, text: string, thread?: string) {
     this.cards[Number(messageId.slice(5)) - 1] = { text, buttons: [], thread };
@@ -106,6 +106,7 @@ export async function setUp(
   worker: Partial<WorkerOptions["config"]> = {},
   options: Partial<WorkerOptions> = { agents: FAKE_AGENTS, power: PLUGGED_IN, check: async (id) => ({ id, ready: true, detail: "signed in" }) },
   hubOptions: Partial<HubOptions> = {},
+  extra: Partial<WorkerOptions> = {},
 ) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "cortana-test-")));
   const repo = join(dir, "repo");
@@ -169,6 +170,7 @@ export async function setUp(
       worktrees: join(dir, "worktrees"),
       retryMs: 50,
       ...options,
+      ...extra,
       ...more,
     });
   }

@@ -21,6 +21,8 @@ export interface WorkerOptions {
   worktrees: string;
   log?(line: string): void;
   retryMs?: number;
+  /** How long a question may wait before the agent goes on without an answer. */
+  answerMs?: number;
 }
 
 /** Keeps a connection to the hub. Tasks carry on without it, and their events are sent when it returns. */
@@ -45,6 +47,7 @@ export class Worker {
       agents: options.agents ?? AGENTS,
       check: options.check ?? checkAgent,
       worktrees: options.worktrees,
+      answerMs: options.answerMs ?? 12 * 3_600_000,
       emit: (taskId, event) => this.#emit(taskId, event),
     });
     this.#connect();
@@ -153,6 +156,9 @@ export class Worker {
         break;
       case "message":
         void this.#runner.message(message.taskId, message.text);
+        break;
+      case "answer":
+        this.#runner.answer(message);
         break;
       case "stop":
         this.#runner.stop(message.taskId);

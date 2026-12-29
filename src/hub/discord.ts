@@ -16,6 +16,7 @@ import {
   type TextChannel,
 } from "discord.js";
 import { MODEL_NAMES } from "../agents/profiles.ts";
+import type { DiscordPlace } from "../config.ts";
 import { BRAIN_MODELS } from "./brain.ts";
 import type { ButtonPress, Chat, Command, Message } from "./chat.ts";
 import { DISCORD_LIMIT, clip, split } from "./text.ts";
@@ -77,7 +78,7 @@ export const COMMANDS = [
 /** The only file that talks to Discord. */
 export class DiscordChat implements Chat {
   readonly #token: string;
-  readonly #place: { guildId: string; channelId: string };
+  readonly #place: DiscordPlace;
   readonly #log: (line: string) => void;
   // No message can ping anyone, whatever an agent writes.
   readonly #client = new Client({
@@ -85,7 +86,7 @@ export class DiscordChat implements Chat {
     allowedMentions: { parse: [] },
   });
 
-  constructor(token: string, place: { guildId: string; channelId: string }, log: (line: string) => void) {
+  constructor(token: string, place: DiscordPlace, log: (line: string) => void) {
     this.#token = token;
     this.#place = place;
     this.#log = log;
@@ -163,7 +164,7 @@ export class DiscordChat implements Chat {
     await (await this.#channel()).sendTyping();
   }
 
-  async sendCard(text: string, buttons: { id: string; label: string }[], threadId?: string): Promise<string> {
+  async sendCard(text: string, buttons: { id: string; label: string }[], threadId?: string, notify = false): Promise<string> {
     const all = buttons.map(({ id, label }, n) =>
       new ButtonBuilder().setCustomId(id).setLabel(clip(label, 80)).setStyle(n ? ButtonStyle.Secondary : ButtonStyle.Primary),
     );
@@ -172,7 +173,10 @@ export class DiscordChat implements Chat {
       new ActionRowBuilder<ButtonBuilder>().addComponents(all.slice(row * 5, row * 5 + 5)),
     );
     const place = threadId ? await this.#thread(threadId) : await this.#channel();
-    return (await place.send({ content: clip(text, DISCORD_LIMIT), components })).id;
+    // The one message that may ping, and only you.
+    const { ownerId } = this.#place;
+    const content = clip(notify ? `<@${ownerId}> ${text}` : text, DISCORD_LIMIT);
+    return (await place.send({ content, components, allowedMentions: { users: notify ? [ownerId] : [] } })).id;
   }
 
   async closeCard(messageId: string, text: string, threadId?: string): Promise<void> {

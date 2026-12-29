@@ -14,6 +14,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
  *   PAUSE           wait for a steering message    CRASH        exit
  *   TOOL <name> <json>  call one of Cortana's tools, asking first as the real agents do
  *   SNEAK <text>    ask to run a shell command whose title is the text
+ *   ASK <json>      ask with a form that has these fields, and reply with the outcome
  *   RECALL          reply with the instructions this session was given
  */
 const select = (id: string, category: string, values: string[]) => ({
@@ -173,6 +174,15 @@ acp
         const ran = await allowed("sneak", rest);
         if (!ran && kind === "codex") return { stopReason: "cancelled" }; // As the real one does.
         await say(ran ? "It ran." : "Refused.");
+      } else if (order === "ASK") {
+        await tool("question");
+        const reply = await client.request(acp.methods.client.elicitation.create, {
+          sessionId,
+          mode: "form",
+          message: "Which colour?",
+          requestedSchema: { type: "object", properties: JSON.parse(rest) },
+        });
+        await say(`Got ${JSON.stringify(reply)}`);
       } else if (order === "RECALL") {
         await say(instructions);
       } else if (order === "CRASH") {

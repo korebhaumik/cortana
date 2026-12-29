@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
-import type { TaskState } from "../protocol.ts";
+import type { AnswerMessage, TaskState } from "../protocol.ts";
 import { openDatabase } from "./database.ts";
 
 export interface HubTask {
@@ -20,6 +20,8 @@ export interface HubTask {
   kind: TaskKind;
   /** The task this one reviews. It then has no thread of its own and speaks in that task's. */
   review_of: string | null;
+  /** The question its agent is waiting on. */
+  question: string | null;
 }
 
 export type TaskKind = "light" | "heavy" | "review";
@@ -55,10 +57,12 @@ const SCHEMA = `
   CREATE TABLE IF NOT EXISTS actions (
     id TEXT PRIMARY KEY, message_id TEXT NOT NULL, label TEXT NOT NULL, kind TEXT NOT NULL, task_id TEXT NOT NULL,
     data TEXT NOT NULL, text TEXT NOT NULL
-  );`;
+  );
+  CREATE TABLE IF NOT EXISTS answers (question_id TEXT PRIMARY KEY, task_id TEXT NOT NULL, message TEXT NOT NULL);`;
 const ADDED: [string, string, string][] = [
   ["tasks", "kind", "TEXT NOT NULL DEFAULT 'heavy'"],
   ["tasks", "review_of", "TEXT"],
+  ["tasks", "question", "TEXT"],
 ];
 
 export class HubStore {
@@ -67,7 +71,7 @@ export class HubStore {
     this.#db = openDatabase(path, SCHEMA, ADDED);
   }
 
-  add(task: Omit<HubTask, "state" | "branch" | "last_seq" | "created_at" | "stopping">): void {
+  add(task: Omit<HubTask, "state" | "branch" | "last_seq" | "created_at" | "stopping" | "question">): void {
     this.#db
       .prepare(
         `INSERT INTO tasks (id, project, host, prompt, model, reasoning, state, thread_id, status_id, created_at, kind, review_of)
@@ -82,6 +86,23 @@ export class HubStore {
 
   byThread(threadId: string): HubTask | undefined {
     return this.#db.prepare("SELECT * FROM tasks WHERE thread_id = ?").get(threadId) as unknown as HubTask | undefined;
+  }
+
+  setQuestion(id: string, question: string | null): void {
+    this.#db.prepare("UPDATE tasks SET question = ? WHERE id = ?").run(question, id);
+  }
+
+  /** Keeps an answer until the host confirms it, in case the link is down. */
+  addAnswer(answer: AnswerMessage): void {
+    this.#db.prepare("INSERT OR REPLACE INTO answers (question_id, task_id, message) VALUES (?, ?, ?)").run(answer.questionId, answer.taskId, JSON.stringify(answer));
+  }
+
+  answersFor(taskId: string): AnswerMessage[] {
+    return this.#db.prepare("SELECT message FROM answers WHERE task_id = ?").all(taskId).map((row) => JSON.parse(String(row.message)));
+  }
+
+  removeAnswer(questionId: string): void {
+    this.#db.prepare("DELETE FROM answers WHERE question_id = ?").run(questionId);
   }
 
   /** Unfinished reviews of a task. */

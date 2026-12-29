@@ -1,20 +1,28 @@
+import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import type { AgentCommand, AgentId } from "../agents/commands.ts";
 import { profileFor, reviewProfileFor } from "../agents/profiles.ts";
 import type { Readiness } from "../agents/readiness.ts";
+import type { Answer, Question } from "../agents/questions.ts";
 import { AgentSession, nextText } from "../agents/session.ts";
 import type { WorkerConfig } from "../config.ts";
-import type { FinalState, TaskEvent, TaskStart } from "../protocol.ts";
+import type { AnswerMessage, FinalState, TaskEvent, TaskStart } from "../protocol.ts";
 import type { WorkerStore, WorkerTask } from "../store/worker-store.ts";
 import { createReviewTree, createWorktree, summarize, type Worktree } from "./git.ts";
 
 const STOP_GRACE_MS = 5000;
 const MAX_TEXT = 100_000;
 
-const brief = (branch: string, request: string) => `${request}
+/** Codex carries on while it asks and can miss the answer, so it asks in its last message instead. */
+const HOW_TO_ASK = {
+  cards: "If you need a decision that only the user can make, ask with your question tool. They may take a while to answer. Otherwise decide yourself.",
+  text: "If you can't continue without an answer, don't use a question tool. Ask in your final message and stop.",
+};
+
+const brief = (branch: string, request: string, asks: keyof typeof HOW_TO_ASK) => `${request}
 
 ---
-You are working unattended in your own git worktree, on the branch ${branch}. Do the work, run the relevant checks, and commit it on this branch with a brief Conventional Commits message. Don't push, switch branches or open a pull request. If you can't continue without an answer, ask in your final message and stop. Finish with a short summary of what changed and how you checked it.`;
+You are working unattended in your own git worktree, on the branch ${branch}. Do the work, run the relevant checks, and commit it on this branch with a brief Conventional Commits message. Don't push, switch branches or open a pull request. ${HOW_TO_ASK[asks]} Finish with a short summary of what changed and how you checked it.`;
 
 const reviewBrief = (request: string, base: string, branch?: string | null) => `${request}
 
@@ -32,6 +40,7 @@ interface Run {
   session?: AgentSession;
   waiting: string[];
   ending?: { state: FinalState; reason: string };
+  question?: { id: string; settle(answer: Answer, how: string): void };
 }
 
 export interface RunnerOptions {
@@ -40,6 +49,7 @@ export interface RunnerOptions {
   agents: Record<AgentId, AgentCommand>;
   check(id: AgentId): Promise<Readiness>;
   worktrees: string;
+  answerMs: number;
   emit(taskId: string, event: TaskEvent): void;
 }
 
@@ -76,6 +86,7 @@ export class Runner {
     const run = this.#runs.get(taskId);
     if (run) {
       if (run.ending) return emit(taskId, { kind: "notice", text: "This task is stopping. Send that again once it has." });
+      if (run.question) return run.question.settle({ text }, "Answered in your own words");
       if (await run.session?.steer(text)) return;
       // The run may have finished while we asked. If so, this message starts the next one.
       if (this.#runs.get(taskId) !== run) return this.message(taskId, text);
@@ -94,6 +105,34 @@ export class Runner {
     }
     store.enqueue(taskId, text);
     this.#queued(taskId);
+  }
+
+  answer({ taskId, questionId: id, option, text }: AnswerMessage): void {
+    const { question } = this.#runs.get(taskId) ?? {};
+    if (question?.id !== id) {
+      if (this.#options.store.get(taskId)) this.#options.emit(taskId, { kind: "answered", id, text: "That question was already closed" });
+    } else if (option !== undefined) question.settle({ option }, "Answered");
+    else if (text !== undefined) question.settle({ text }, "Answered in your own words");
+    else question.settle(undefined, "Dismissed");
+  }
+
+  /** Puts a question to you and waits. */
+  #ask(taskId: string, run: Run, question: Question): Promise<Answer> {
+    if (run.ending) return Promise.resolve(undefined);
+    const { emit, answerMs } = this.#options;
+    const id = randomBytes(6).toString("hex");
+    return new Promise((resolve) => {
+      const settle = (answer: Answer, how: string) => {
+        clearTimeout(timer);
+        delete run.question;
+        emit(taskId, { kind: "answered", id, text: how });
+        resolve(answer);
+      };
+      const timer = setTimeout(() => settle(undefined, "Nobody answered, so the agent went on without"), answerMs);
+      run.question = { id, settle };
+      const options = question.options.map(({ label, description }) => ({ label, ...(description ? { description } : {}) }));
+      emit(taskId, { kind: "question", id, text: question.text, options, several: question.several });
+    });
   }
 
   stop(taskId: string): void {
@@ -117,6 +156,7 @@ export class Runner {
     const run = this.#runs.get(taskId);
     if (!run || run.ending) return;
     run.ending = ending;
+    run.question?.settle(undefined, "No longer needed");
     const { session } = run;
     if (!session) return; // Still starting: the run checks `ending` once the session opens.
     session.cancel().catch(() => {});
@@ -148,7 +188,7 @@ export class Runner {
   }
 
   /** Makes the worktree if this is the first run, and returns what to tell the agent. */
-  async #prepare(task: WorkerTask): Promise<string> {
+  async #prepare(task: WorkerTask, asks: keyof typeof HOW_TO_ASK): Promise<string> {
     const { store, config, worktrees } = this.#options;
     const review = reviewOf(task);
     let { branch, base } = task;
@@ -174,24 +214,34 @@ export class Runner {
     store.clearPending(task.id);
     if (task.session_id) return pending ?? "Continue.";
     const request = pending ? `${task.prompt}\n\n${pending}` : task.prompt;
-    return review ? reviewBrief(request, base!, reviewed) : brief(branch!, request);
+    return review ? reviewBrief(request, base!, reviewed) : brief(branch!, request, asks);
   }
 
   async #execute(taskId: string, run: Run): Promise<void> {
     const { store, config, agents, check, emit } = this.#options;
     const { model: wanted, review: reviewing } = store.get(taskId)!;
     const readOnly = reviewing !== null;
+    const profile = profileFor(wanted, config.opencodeModel);
     const minutes = config.taskMinutes;
-    const limit = setTimeout(
-      () => this.#end(taskId, { state: "failed", reason: `Reached the ${minutes} minute limit. Reply here to continue.` }),
-      minutes * 60_000,
+    // The clock stands still while the agent waits for you.
+    const clock = new Clock(minutes * 60_000, () =>
+      this.#end(taskId, { state: "failed", reason: `Reached the ${minutes} minute limit. Reply here to continue.` }),
     );
+    let asking: Promise<unknown> = Promise.resolve();
+    const ask = (question: Question) => {
+      const answer = asking.then(async () => {
+        clock.pause();
+        return this.#ask(taskId, run, question).finally(() => clock.start());
+      });
+      asking = answer;
+      return answer;
+    };
+    const asks = profile.agent === "codex" ? "text" : "cards";
     let text = "";
     let failure: string | undefined;
-    const profile = profileFor(wanted, config.opencodeModel);
     try {
       const { mode } = readOnly ? reviewProfileFor(wanted) : profile;
-      const first = await this.#prepare(store.get(taskId)!);
+      const first = await this.#prepare(store.get(taskId)!, asks);
       const task = store.get(taskId)!;
       emit(taskId, { kind: "running", ...(task.branch ? { branch: task.branch } : {}) });
       if (!run.ending) {
@@ -200,6 +250,7 @@ export class Runner {
           cwd: task.path!,
           settings: { model: profile.model, thought_level: task.reasoning, mode },
           readOnly,
+          ask: asks === "cards" && !readOnly ? ask : undefined,
           resumeId: task.session_id ?? undefined,
           onUpdate: (update) => {
             text = nextText(text, update);
@@ -237,7 +288,7 @@ export class Runner {
       const state = run.ending ? undefined : await check(profile.agent);
       if (state && !state.ready) failure = `${profile.agent} is ${state.detail}`;
     } finally {
-      clearTimeout(limit);
+      clock.pause();
       await run.session?.close();
     }
     const task = store.get(taskId)!;
@@ -258,6 +309,32 @@ export class Runner {
     store.setState(taskId, state);
     const branch = store.get(taskId)?.branch ?? undefined;
     emit(taskId, { kind: "finished", state, text: text.slice(0, MAX_TEXT), branch, commits: 0, files: [], uncommitted: 0, ...work });
+  }
+}
+
+/** A time limit that can stand still. */
+class Clock {
+  #left: number;
+  #since = 0;
+  #timer: NodeJS.Timeout | undefined;
+  readonly #ring: () => void;
+
+  constructor(ms: number, ring: () => void) {
+    this.#left = ms;
+    this.#ring = ring;
+    this.start();
+  }
+
+  start(): void {
+    this.#since = Date.now();
+    this.#timer = setTimeout(this.#ring, this.#left);
+  }
+
+  pause(): void {
+    if (!this.#timer) return;
+    clearTimeout(this.#timer);
+    this.#timer = undefined;
+    this.#left = Math.max(0, this.#left - (Date.now() - this.#since));
   }
 }
 

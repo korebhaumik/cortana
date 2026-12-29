@@ -15,6 +15,16 @@ export const taskEvent = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("settings"), model: z.string(), reasoning: z.string() }),
   z.object({ kind: z.literal("activity"), text: z.string() }),
   z.object({ kind: z.literal("notice"), text: z.string() }),
+  /** The agent waits for an answer. */
+  z.object({
+    kind: z.literal("question"),
+    id: z.string(),
+    text: z.string(),
+    options: z.array(z.object({ label: z.string(), description: z.string().optional() })),
+    several: z.boolean(),
+  }),
+  /** The question is closed. The text says how. */
+  z.object({ kind: z.literal("answered"), id: z.string(), text: z.string() }),
   z.object({
     kind: z.literal("finished"),
     state: z.enum(finalStates),
@@ -40,11 +50,22 @@ export const taskStart = z.object({
 });
 export type TaskStart = z.infer<typeof taskStart>;
 
+/** Without an option or text, you chose not to answer. */
+const answer = z.object({
+  type: z.literal("answer"),
+  taskId: z.string(),
+  questionId: z.string(),
+  option: z.number().int().optional(),
+  text: z.string().optional(),
+});
+export type AnswerMessage = z.infer<typeof answer>;
+
 export const toWorker = z.discriminatedUnion("type", [
   z.object({ type: z.literal("welcome") }),
   taskStart,
   z.object({ type: z.literal("message"), taskId: z.string(), text: z.string() }),
   z.object({ type: z.literal("stop"), taskId: z.string() }),
+  answer,
   z.object({ type: z.literal("ack"), taskId: z.string(), seq: z.number() }),
 ]);
 export type ToWorker = z.infer<typeof toWorker>;
