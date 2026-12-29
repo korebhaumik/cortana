@@ -2,6 +2,7 @@ import { mkdirSync } from "node:fs";
 import { AGENTS, type AgentCommand, type AgentId } from "../agents/commands.ts";
 import { profileFor } from "../agents/profiles.ts";
 import { AgentSession, nextText } from "../agents/session.ts";
+import type { FileLink } from "../protocol.ts";
 import type { BrainStore } from "../store/brain-store.ts";
 import { instructions, SUMMARISE } from "./instructions.ts";
 import type { Memory } from "./memory.ts";
@@ -17,6 +18,12 @@ export const BRAIN_MODELS = ["opus", "sonnet", "haiku", "sol"] as const;
 export type BrainModel = (typeof BRAIN_MODELS)[number];
 const DEFAULTS = { model: "opus", reasoning: "medium" } as const;
 
+export interface Heard {
+  text: string;
+  /** What you attached. Cortana sees only the names, and passes the files on to agents. */
+  files: FileLink[];
+}
+
 export interface BrainOptions {
   /** An empty folder for the session to start in. */
   dir: string;
@@ -31,7 +38,7 @@ export interface BrainOptions {
   say(text: string): Promise<void>;
   typing(): Promise<void>;
   /** Called when a message could not be answered at all. */
-  onStuck(message: string, reason: string): void;
+  onStuck(message: Heard, reason: string): void;
   log(line: string): void;
   agents?: Record<AgentId, AgentCommand>;
   turnsPerSession?: number;
@@ -53,7 +60,7 @@ export class Brain {
   #open: Open | undefined;
   #text = "";
   /** The message being answered. Tool calls count only while there is one. */
-  #message: string | undefined;
+  #message: Heard | undefined;
   #calls = 0;
   #queue: Promise<void> = Promise.resolve();
   #idle: NodeJS.Timeout | undefined;
@@ -84,8 +91,13 @@ export class Brain {
     this.#add(() => this.#renew());
   }
 
+  /** Files that came with the message being answered. */
+  get files(): FileLink[] {
+    return this.#message?.files ?? [];
+  }
+
   /** Answers in the main channel, one message at a time. */
-  hear(message: string): void {
+  hear(message: Heard): void {
     this.#add(() => this.#answer(message));
   }
 
@@ -106,7 +118,9 @@ export class Brain {
     });
   }
 
-  async #answer(message: string): Promise<void> {
+  async #answer(message: Heard): Promise<void> {
+    const names = message.files.map(({ name }) => name).join(", ");
+    const words = [message.text, ...(names ? [`[Attached: ${names}]`] : [])].filter(Boolean).join("\n");
     const { store, redact, say, typing, onStuck, now, turnsPerSession = 40, idleMs = 6 * 3_600_000 } = this.#options;
     clearTimeout(this.#idle);
     const show = () => void typing().catch(() => {});
@@ -115,12 +129,12 @@ export class Brain {
     let recorded = false;
     const attempt = async (): Promise<string> => {
       const open = await this.#ready();
-      if (!recorded) store.addMessage({ speaker: "User", text: redact(message) });
+      if (!recorded) store.addMessage({ speaker: "User", text: redact(words) });
       recorded = true;
       this.#message = message;
       this.#calls = 0;
       try {
-        return await this.#prompt(open, `<now>\n${now()}\n</now>\n\n${message}`);
+        return await this.#prompt(open, `<now>\n${now()}\n</now>\n\n${words}`);
       } finally {
         this.#message = undefined;
         open.memory = this.#options.memory.forPrompt(); // It knows what it saved itself.
@@ -232,7 +246,7 @@ export class Brain {
   #named(words: RegExp): boolean {
     const { store, memory } = this.#options;
     const said = store.messages().filter(({ speaker }) => speaker === "User").map(({ text }) => text);
-    return [this.#message ?? "", memory.forPrompt(), ...said].some((text) => words.test(text));
+    return [this.#message?.text ?? "", memory.forPrompt(), ...said].some((text) => words.test(text));
   }
 }
 

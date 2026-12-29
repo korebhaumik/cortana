@@ -1,5 +1,6 @@
 import {
   ActionRowBuilder,
+  AttachmentBuilder,
   ButtonBuilder,
   ButtonStyle,
   ChannelType,
@@ -18,7 +19,7 @@ import {
 import { MODEL_NAMES } from "../agents/profiles.ts";
 import type { DiscordPlace } from "../config.ts";
 import { BRAIN_MODELS } from "./brain.ts";
-import type { ButtonPress, Chat, Command, Message } from "./chat.ts";
+import type { ButtonPress, Chat, Command, Message, TextFile } from "./chat.ts";
 import { DISCORD_LIMIT, clip, split } from "./text.ts";
 
 const REASONING = ["low", "medium", "high"];
@@ -121,7 +122,7 @@ export class DiscordChat implements Chat {
         userId: message.author.id,
         guildId: message.guildId,
         channelId: message.channelId,
-        hasAttachments: message.attachments.size > 0,
+        files: message.attachments.first(10).map(({ name, url }) => ({ name, url })),
       }).catch((error: unknown) => this.#log(`could not handle a message: ${nameOf(error)}`));
     });
   }
@@ -152,8 +153,9 @@ export class DiscordChat implements Chat {
     await (await this.#channel()).messages.edit(messageId, clip(text, DISCORD_LIMIT));
   }
 
-  async send(threadId: string, text: string): Promise<void> {
-    await (await this.#thread(threadId)).send(text);
+  async send(threadId: string, content: string, files: TextFile[] = []): Promise<void> {
+    const attached = files.map(({ name, text }) => new AttachmentBuilder(Buffer.from(text), { name }));
+    await (await this.#thread(threadId)).send({ content, files: attached });
   }
 
   async post(text: string): Promise<void> {

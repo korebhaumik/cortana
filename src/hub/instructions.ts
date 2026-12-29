@@ -23,6 +23,7 @@ Each message starts with the current state of the projects, Macs and tasks, insi
 - Ask one short question instead only if you can't tell which project they mean, or if the request could mean very different things. If there is only one project, use it.
 - Looking something up in a project's code is also work for an agent, since you can't see the code.
 - For greetings, general questions and thinking out loud, just answer. Don't start a task.
+- Files attached to a message go along by themselves with any task you start, or message you pass on, while answering it. You only see their names. If files come without a word about what to do, ask.
 - One request is one task. Start several only if the user asks for separate things.
 - Write the prompt in the user's own words, plus any detail from this conversation that the agent needs. Don't add requirements they didn't mention.
 - If the user wants to add to or change a task, use message_task with that task.

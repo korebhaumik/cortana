@@ -1,10 +1,10 @@
 import { randomBytes } from "node:crypto";
 import { MODEL_NAMES, profileFor, REVIEW_MODELS } from "../agents/profiles.ts";
 import { branchName } from "../branch-name.ts";
-import { PROTOCOL, type AnswerMessage, type FinalState, type Hello, type JoinReply, type JoinRequest, type TaskEvent, type TaskStart } from "../protocol.ts";
+import { PROTOCOL, type AnswerMessage, type FileLink, type FinalState, type Hello, type JoinReply, type JoinRequest, type TaskEvent, type TaskStart } from "../protocol.ts";
 import { HubStore, threadOf, type HubTask, type TaskKind } from "../store/hub-store.ts";
 import { BrainStore } from "../store/brain-store.ts";
-import { Brain, BRAIN_MODELS, type BrainOptions } from "./brain.ts";
+import { Brain, BRAIN_MODELS, type BrainOptions, type Heard } from "./brain.ts";
 import { Cards } from "./cards.ts";
 import type { ButtonPress, Chat, Command, Message } from "./chat.ts";
 import { chooseHost, findHost, type HostView } from "./choose-host.ts";
@@ -138,7 +138,7 @@ export class Hub {
   }
 
   async #start({ project = "", prompt = "", model = "opus", reasoning = "medium", host: named }: Command["options"], more: Details): Promise<string> {
-    const { kind, title = prompt, note = "", review } = more;
+    const { kind, title = prompt, note = "", review, files = [] } = more;
     if (!this.#link.workers().length) return "No worker is connected. Start one with `cortana worker`.";
     const name = MODEL_NAMES.find((known) => known === model);
     if (!name) return `I don't know the model "${plain(model)}". Choose one of: ${MODEL_NAMES.join(", ")}.`;
@@ -163,7 +163,7 @@ export class Hub {
         );
     this.#store.add({ ...task, thread_id: threadId, status_id: messageId });
     const { id: taskId } = task;
-    if (!this.#link.send(host, { type: "start", taskId, project, prompt: prompt + note, branch: branchName(title), model: name, reasoning, ...(review ? { review } : {}) })) {
+    if (!this.#link.send(host, { type: "start", taskId, project, prompt: prompt + note, branch: branchName(title), model: name, reasoning, files, ...(review ? { review } : {}) })) {
       this.#fail(this.#store.get(taskId)!, "The worker disconnected before the task could start.");
     } else if (author) this.#relay.say(this.#store.get(taskId)!, `🔍 ${name} is reviewing this, at ${reasoning} reasoning. It can't change anything.`);
     return `${full ? "Queued" : "Started"} \`${taskId}\` on ${plain(host)} in <#${author ? threadOf(author) : threadId}>.`;
@@ -480,12 +480,13 @@ export class Hub {
     };
     return {
       start_task: ({ title, kind, review_of, branch, ...task }: ToolInput<"start_task">) => {
-        if (kind !== "review") return this.#start(task, { kind, title, note: kind === "light" ? KEEP_SMALL : "" });
-        return review_of ? this.#review(review_of, task) : this.#start(task, { kind, title, review: branch ? { branch } : {} });
+        const { files } = this.#brain!;
+        if (kind !== "review") return this.#start(task, { kind, title, files, note: kind === "light" ? KEEP_SMALL : "" });
+        return review_of ? this.#review(review_of, task) : this.#start(task, { kind, title, files, review: branch ? { branch } : {} });
       },
       message_task: ({ task: id, text }) =>
         withTask(id, (task) => {
-          if (!this.#link.send(task.host, { type: "message", taskId: task.id, text })) return `${task.host} isn't connected, so it wasn't delivered.`;
+          if (!this.#link.send(task.host, { type: "message", taskId: task.id, text, files: this.#brain!.files })) return `${task.host} isn't connected, so it wasn't delivered.`;
           this.#relay.say(task, `💬 Cortana passed this on: ${text}`);
           return `Delivered. Its answer will appear in <#${threadOf(task)}>.`;
         }),
@@ -541,7 +542,7 @@ export class Hub {
   }
 
   /** Cortana never switches models by itself. It says what went wrong and lets you choose. */
-  async #stuck(message: string, reason: string): Promise<void> {
+  async #stuck(message: Heard, reason: string): Promise<void> {
     const brain = this.#brain!;
     const { model } = brain.settings;
     const text = `⚠️ I couldn't answer that. My ${model} session failed: ${plain(reason)}\nCommands such as \`/task\` still work.`;
@@ -564,13 +565,11 @@ export class Hub {
     const task = this.#store.byThread(message.channelId);
     if (!task) {
       if (!this.#brain || message.channelId !== this.#options.owner.channelId) return;
-      if (message.hasAttachments) await this.#post("I can't open attachments yet, so I only see your text.");
-      if (message.text.trim()) this.#brain.hear(message.text);
+      if (message.text.trim() || message.files.length) this.#brain.hear({ text: message.text, files: message.files });
       return;
     }
-    if (message.hasAttachments) this.#relay.say(task, "I can't pass attachments on yet, so the agent only gets your text.");
-    if (!message.text.trim()) return;
-    if (!this.#link.send(task.host, { type: "message", taskId: task.id, text: message.text })) {
+    if (!message.text.trim() && !message.files.length) return;
+    if (!this.#link.send(task.host, { type: "message", taskId: task.id, text: message.text, files: message.files })) {
       this.#relay.say(task, `${task.host} isn't connected, so that message wasn't delivered. Send it again later.`);
     }
   }
@@ -636,6 +635,7 @@ interface Details {
   /** Goes to the agent only. */
   note?: string;
   review?: NonNullable<TaskStart["review"]>;
+  files?: FileLink[];
 }
 
 const KEEP_SMALL =

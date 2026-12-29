@@ -6,9 +6,10 @@ import type { Readiness } from "../agents/readiness.ts";
 import type { Answer, Question } from "../agents/questions.ts";
 import { AgentSession, nextText } from "../agents/session.ts";
 import type { WorkerConfig } from "../config.ts";
-import type { AnswerMessage, FinalState, TaskEvent, TaskStart } from "../protocol.ts";
+import type { AnswerMessage, FileLink, FinalState, TaskEvent, TaskStart } from "../protocol.ts";
 import type { WorkerStore, WorkerTask } from "../store/worker-store.ts";
-import { createReviewTree, createWorktree, summarize, type Worktree } from "./git.ts";
+import { saveFiles, type Fetch } from "./files.ts";
+import { createReviewTree, createWorktree, diffOf, summarize, type WorkSummary, type Worktree } from "./git.ts";
 
 const STOP_GRACE_MS = 5000;
 const MAX_TEXT = 100_000;
@@ -49,6 +50,8 @@ export interface RunnerOptions {
   agents: Record<AgentId, AgentCommand>;
   check(id: AgentId): Promise<Readiness>;
   worktrees: string;
+  attachments: string;
+  fetch?: Fetch;
   answerMs: number;
   emit(taskId: string, event: TaskEvent): void;
 }
@@ -58,6 +61,10 @@ export class Runner {
   readonly #options: RunnerOptions;
   readonly #runs = new Map<string, Run>();
   readonly #work = new Set<Promise<void>>();
+  /** Tasks whose attachments are still arriving. */
+  readonly #fetching = new Set<string>();
+  /** The latest message of each task that waits for its attachments. */
+  readonly #arriving = new Map<string, Promise<string>>();
   #creating: Promise<unknown> = Promise.resolve();
   #closing = false;
 
@@ -76,13 +83,41 @@ export class Runner {
     if (!Object.hasOwn(config.projects, request.project)) {
       return this.#finish(request.taskId, "failed", `This host has no project called "${request.project}".`);
     }
-    this.#queued(request.taskId);
+    if (!request.files?.length) return this.#queued(request.taskId);
+    this.#fetching.add(request.taskId);
+    void this.#attach(request.taskId, "", request.files).then((text) => {
+      this.#fetching.delete(request.taskId);
+      if (this.#closing || store.get(request.taskId)?.state !== "queued") return;
+      if (text) store.addPending(request.taskId, text);
+      this.#queued(request.taskId);
+    });
   }
 
-  async message(taskId: string, text: string): Promise<void> {
+  /** Saves attachments, and adds where they are to the message. */
+  async #attach(taskId: string, text: string, files: FileLink[]): Promise<string> {
+    if (!files.length) return text;
+    const { attachments, emit, fetch } = this.#options;
+    const { paths, failed } = await saveFiles(join(attachments, taskId), files, fetch);
+    if (failed.length && !this.#closing) emit(taskId, { kind: "notice", text: `I couldn't fetch ${failed.join(", ")}, so the agent doesn't have it.` });
+    const list = paths.length ? `The user attached these files. Open them:\n${paths.map((path) => `- ${path}`).join("\n")}` : "";
+    return [text, list].filter(Boolean).join("\n\n");
+  }
+
+  async message(taskId: string, words: string, files: FileLink[] = []): Promise<void> {
     const { store, config, emit } = this.#options;
-    const task = store.get(taskId);
-    if (!task) return;
+    if (!store.get(taskId)) return;
+    let text = words;
+    const earlier = this.#arriving.get(taskId);
+    // Only wait for files, or behind a message that does, so that messages stay in order.
+    if (files.length || earlier) {
+      const arriving = Promise.resolve(earlier).then(() => this.#attach(taskId, words, files));
+      this.#arriving.set(taskId, arriving);
+      text = await arriving;
+      if (this.#arriving.get(taskId) === arriving) this.#arriving.delete(taskId);
+      if (this.#closing) return;
+    }
+    if (!text) return;
+    const task = store.get(taskId)!;
     const run = this.#runs.get(taskId);
     if (run) {
       if (run.ending) return emit(taskId, { kind: "notice", text: "This task is stopping. Send that again once it has." });
@@ -176,6 +211,7 @@ export class Runner {
     const { store, config } = this.#options;
     for (const task of store.inState("queued")) {
       if (this.#closing || this.#runs.size >= config.maxTasks) return;
+      if (this.#fetching.has(task.id)) continue;
       const run: Run = { waiting: [] };
       this.#runs.set(task.id, run);
       store.setState(task.id, "running");
@@ -292,10 +328,12 @@ export class Runner {
       await run.session?.close();
     }
     const task = store.get(taskId)!;
-    const work = task.path && task.branch ? await summarize(worktreeOf(task)).catch(() => undefined) : undefined;
-    if (run.ending) this.#finish(taskId, run.ending.state, run.ending.reason, work);
-    else if (failure) this.#finish(taskId, "failed", failure, work);
-    else this.#finish(taskId, "done", text.trim() || "Finished without a summary.", work);
+    const tree = task.path && task.branch ? worktreeOf(task) : undefined;
+    const work = tree && (await summarize(tree).catch(() => undefined));
+    const diff = tree && work?.commits ? await diffOf(tree) : undefined;
+    if (run.ending) this.#finish(taskId, run.ending.state, run.ending.reason, { ...work, diff });
+    else if (failure) this.#finish(taskId, "failed", failure, { ...work, diff });
+    else this.#finish(taskId, "done", text.trim() || "Finished without a summary.", { ...work, diff });
 
     // Only now, so a message that arrives during the summary can't start a second run beside this one.
     this.#runs.delete(taskId);
@@ -304,7 +342,7 @@ export class Runner {
     else await this.message(taskId, run.waiting.join("\n\n"));
   }
 
-  #finish(taskId: string, state: FinalState, text: string, work?: Awaited<ReturnType<typeof summarize>>): void {
+  #finish(taskId: string, state: FinalState, text: string, work: Partial<WorkSummary> & { diff?: string | undefined } = {}): void {
     const { store, emit } = this.#options;
     store.setState(taskId, state);
     const branch = store.get(taskId)?.branch ?? undefined;

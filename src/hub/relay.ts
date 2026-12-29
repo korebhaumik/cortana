@@ -1,10 +1,13 @@
 import type { TaskEvent } from "../protocol.ts";
 import { randomBytes } from "node:crypto";
 import { threadOf, type Action, type HubTask } from "../store/hub-store.ts";
-import type { Chat } from "./chat.ts";
+import type { Chat, TextFile } from "./chat.ts";
 import { clip, plain, split } from "./text.ts";
 
 const ICONS = { queued: "⏳", running: "⚙️", done: "✅", failed: "❌", stopped: "⏹️", interrupted: "⚠️" };
+
+/** Longer answers than this come as a file. */
+const LONG = 6000;
 
 /** Shows task progress as one edited post, and answers as messages in the task's thread. */
 export class Relay {
@@ -76,9 +79,35 @@ export class Relay {
       case "finished":
         this.#activity.delete(task.id);
         this.#refresh(task, true);
-        this.say(task, `${ICONS[event.state]} ${event.text}\n\n${result(event)}`.trim());
+        this.#finished(task, event);
         break;
     }
+  }
+
+  #finished(task: HubTask, event: Extract<TaskEvent, { kind: "finished" }>): void {
+    const answer = this.#redact(`${ICONS[event.state]} ${event.text}`);
+    const files: TextFile[] = [];
+    let shown = answer;
+    if (answer.length > LONG) {
+      shown = `${clip(answer, 1500)}\n\n*The full answer is attached.*`;
+      files.push({ name: "answer.md", text: answer });
+    }
+    if (event.diff) files.push({ name: "changes.diff", text: this.#redact(event.diff) });
+    const parts = split(`${shown}\n\n${result(event)}`);
+    const last = parts.pop()!;
+    for (const part of parts) this.#queue(() => this.#chat.send(threadOf(task), part));
+    this.#queue(async () => {
+      try {
+        await this.#chat.send(threadOf(task), last, files);
+      } catch (error) {
+        if (!files.length) throw error;
+        // Most likely the bot may not attach files. The words matter more.
+        this.#log(`Discord did not accept the attachments: ${error instanceof Error ? error.message : "unknown error"}`);
+        for (const part of split(`${last}\n\n⚠️ I couldn't attach ${files.map(({ name }) => name).join(" and ")}. Does the bot have the Attach Files permission?`)) {
+          await this.#chat.send(threadOf(task), part);
+        }
+      }
+    });
   }
 
   say(task: HubTask, text: string): void {

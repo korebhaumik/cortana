@@ -1,3 +1,10 @@
+import type { FileLink } from "../protocol.ts";
+
+export interface TextFile {
+  name: string;
+  text: string;
+}
+
 /** What the hub needs from Discord. Tests put a fake in its place. */
 export interface Chat {
   onCommand(handler: (command: Command) => Promise<string>): void;
@@ -8,7 +15,7 @@ export interface Chat {
   openThread(title: string, text: string): Promise<{ threadId: string; messageId: string }>;
   /** Edits the main channel post a thread hangs from. */
   editStatus(messageId: string, text: string): Promise<void>;
-  send(threadId: string, text: string): Promise<void>;
+  send(threadId: string, text: string, files?: TextFile[]): Promise<void>;
   /** Posts in the main channel. */
   post(text: string): Promise<void>;
   /** Shows that Cortana is writing in the main channel, for about 10 seconds. */
@@ -40,5 +47,5 @@ export interface Message {
   userId: string;
   guildId: string | null;
   channelId: string;
-  hasAttachments: boolean;
+  files: FileLink[];
 }
