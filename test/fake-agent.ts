@@ -118,6 +118,14 @@ acp
       });
       return outcome.outcome === "selected" && outcome.optionId === "yes";
     };
+    if (text.includes("You are the reviewer")) {
+      if (await allowed("sneak", "echo x > reviewed.txt")) writeFileSync(join(cwd, "reviewed.txt"), "x");
+      else if (kind === "codex") return { stopReason: "cancelled" };
+      const head = execFileSync("git", ["log", "-1", "--format=%s"], { cwd, encoding: "utf8" }).trim();
+      await say(`${kind} saw: ${head}\nWRITE fix.txt`);
+      return { stopReason: "end_turn" };
+    }
+    if (text.startsWith("That was refused")) await say("codex carried on\nWRITE fix.txt");
     if (text.startsWith("There are uncommitted changes")) {
       git("add", "-A");
       git("commit", "-m", "chore: tidy up");

@@ -15,6 +15,8 @@ export const TOOLS = {
       kind: z.enum(["light", "heavy", "review"]),
       model: z.enum(MODEL_NAMES),
       reasoning: z.enum(["low", "medium", "high"]),
+      review_of: z.string().optional().describe("For a review of a task's work: that task's ID"),
+      branch: z.string().optional().describe("For a review of a branch that isn't from a task here"),
       host: z.string().optional().describe("Only if the user named a Mac, or the work depends on a branch that is on one"),
     }),
   },

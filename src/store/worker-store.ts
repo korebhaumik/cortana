@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { ModelName } from "../agents/profiles.ts";
-import { taskEvent, type TaskEvent, type TaskState } from "../protocol.ts";
+import { taskEvent, type TaskEvent, type TaskStart, type TaskState } from "../protocol.ts";
 import { openDatabase } from "./database.ts";
 
 export interface WorkerTask {
@@ -18,6 +18,8 @@ export interface WorkerTask {
   wanted: string;
   /** Replies to give the agent when the task next runs. */
   pending: string | null;
+  /** What to review, as JSON. Null for ordinary work. */
+  review: string | null;
 }
 
 const SCHEMA = `
@@ -34,14 +36,14 @@ const SCHEMA = `
 export class WorkerStore {
   readonly #db: DatabaseSync;
   constructor(path: string) {
-    this.#db = openDatabase(path, SCHEMA);
+    this.#db = openDatabase(path, SCHEMA, [["tasks", "review", "TEXT"]]);
   }
 
   /** Adds a task at the end of the queue. */
-  add(task: Pick<WorkerTask, "id" | "project" | "prompt" | "model" | "reasoning" | "wanted">): void {
+  add(task: Pick<WorkerTask, "id" | "project" | "prompt" | "model" | "reasoning" | "wanted">, review?: TaskStart["review"]): void {
     this.#db
-      .prepare("INSERT INTO tasks (id, project, prompt, model, reasoning, wanted, state) VALUES (?, ?, ?, ?, ?, ?, 'queued')")
-      .run(task.id, task.project, task.prompt, task.model, task.reasoning, task.wanted);
+      .prepare("INSERT INTO tasks (id, project, prompt, model, reasoning, wanted, review, state) VALUES (?, ?, ?, ?, ?, ?, ?, 'queued')")
+      .run(task.id, task.project, task.prompt, task.model, task.reasoning, task.wanted, review ? JSON.stringify(review) : null);
     this.enqueue(task.id);
   }
 
@@ -81,7 +83,7 @@ export class WorkerStore {
     this.#db.prepare("UPDATE tasks SET state = ? WHERE id = ?").run(state, id);
   }
 
-  setWorktree(id: string, tree: { branch: string; path: string; base: string }): void {
+  setWorktree(id: string, tree: { branch: string | null; path: string; base: string }): void {
     this.#db
       .prepare("UPDATE tasks SET branch = ?, path = ?, base = ? WHERE id = ?")
       .run(tree.branch, tree.path, tree.base, id);

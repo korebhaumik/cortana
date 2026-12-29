@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { MODEL_NAMES } from "./agents/profiles.ts";
 
-export const PROTOCOL = 5;
+export const PROTOCOL = 6;
 
 const finalStates = ["done", "failed", "stopped", "interrupted"] as const;
 export type FinalState = (typeof finalStates)[number];
@@ -9,7 +9,8 @@ export type TaskState = "queued" | "running" | FinalState;
 
 export const taskEvent = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("queued"), ahead: z.number() }),
-  z.object({ kind: z.literal("running"), branch: z.string() }),
+  /** A review has no branch of its own. */
+  z.object({ kind: z.literal("running"), branch: z.string().optional() }),
   /** What the agent reports it is using, which can differ from what was asked for. */
   z.object({ kind: z.literal("settings"), model: z.string(), reasoning: z.string() }),
   z.object({ kind: z.literal("activity"), text: z.string() }),
@@ -34,6 +35,8 @@ export const taskStart = z.object({
   branch: z.string().regex(/^[a-z]+\/[a-z0-9-]+$/),
   model: z.enum(MODEL_NAMES),
   reasoning: z.string(),
+  /** Look but don't touch. Without a task or branch, it looks at the project as it is. */
+  review: z.object({ task: z.string().optional(), branch: z.string().optional() }).optional(),
 });
 export type TaskStart = z.infer<typeof taskStart>;
 

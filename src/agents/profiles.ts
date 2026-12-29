@@ -28,6 +28,16 @@ export function profileFor(name: ModelName, opencodeModel: string): Profile {
   return { agent: "opencode", mode: "build", model: opencodeModel };
 }
 
+/** Models whose agent can be kept from changing files. Antigravity and OpenCode act without asking. */
+export const REVIEW_MODELS = ["opus", "sonnet", "haiku", "sol"] as const satisfies ModelName[];
+
+/** The same model, in the mode that lets it look but not change anything. */
+export function reviewProfileFor(name: ModelName): Profile {
+  if (!REVIEW_MODELS.some((known) => known === name)) throw new Error(`${name} can't be kept from editing, so it can't review.`);
+  const profile = profileFor(name, "");
+  return { ...profile, mode: profile.agent === "codex" ? "read-only" : "default" };
+}
+
 /** The newest offered model that matches. A name without a version is the agent's own "latest". */
 export function newest(offered: string[], pattern: RegExp): string | undefined {
   const version = (id: string) => pattern.exec(id)?.[1]?.split(".").map(Number) ?? [Infinity];

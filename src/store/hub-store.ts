@@ -17,7 +17,24 @@ export interface HubTask {
   created_at: number;
   /** You asked for a stop that the host has not confirmed. */
   stopping: number;
+  kind: TaskKind;
+  /** The task this one reviews. It then has no thread of its own and speaks in that task's. */
+  review_of: string | null;
 }
+
+export type TaskKind = "light" | "heavy" | "review";
+
+/** A button that keeps working after a restart. It is used once, and only from the message it is on. */
+export interface Action {
+  id: string;
+  label: string;
+  kind: string;
+  task_id: string;
+  data: string;
+}
+
+/** Where a task speaks. */
+export const threadOf = (task: Pick<HubTask, "thread_id">) => task.thread_id.split("#")[0]!;
 
 export interface Host {
   name: string;
@@ -34,21 +51,29 @@ const SCHEMA = `
     reasoning TEXT NOT NULL, state TEXT NOT NULL, branch TEXT, thread_id TEXT NOT NULL UNIQUE, status_id TEXT NOT NULL,
     last_seq INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL,
     stopping INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE TABLE IF NOT EXISTS actions (
+    id TEXT PRIMARY KEY, message_id TEXT NOT NULL, label TEXT NOT NULL, kind TEXT NOT NULL, task_id TEXT NOT NULL,
+    data TEXT NOT NULL, text TEXT NOT NULL
   );`;
+const ADDED: [string, string, string][] = [
+  ["tasks", "kind", "TEXT NOT NULL DEFAULT 'heavy'"],
+  ["tasks", "review_of", "TEXT"],
+];
 
 export class HubStore {
   readonly #db: DatabaseSync;
   constructor(path: string) {
-    this.#db = openDatabase(path, SCHEMA);
+    this.#db = openDatabase(path, SCHEMA, ADDED);
   }
 
   add(task: Omit<HubTask, "state" | "branch" | "last_seq" | "created_at" | "stopping">): void {
     this.#db
       .prepare(
-        `INSERT INTO tasks (id, project, host, prompt, model, reasoning, state, thread_id, status_id, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?)`,
+        `INSERT INTO tasks (id, project, host, prompt, model, reasoning, state, thread_id, status_id, created_at, kind, review_of)
+         VALUES (?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?)`,
       )
-      .run(task.id, task.project, task.host, task.prompt, task.model, task.reasoning, task.thread_id, task.status_id, Date.now());
+      .run(task.id, task.project, task.host, task.prompt, task.model, task.reasoning, task.thread_id, task.status_id, Date.now(), task.kind, task.review_of);
   }
 
   get(id: string): HubTask | undefined {
@@ -57,6 +82,36 @@ export class HubStore {
 
   byThread(threadId: string): HubTask | undefined {
     return this.#db.prepare("SELECT * FROM tasks WHERE thread_id = ?").get(threadId) as unknown as HubTask | undefined;
+  }
+
+  /** Unfinished reviews of a task. */
+  reviewsOf(id: string): HubTask[] {
+    return this.active().filter((task) => task.review_of === id);
+  }
+
+  addActions(messageId: string, text: string, actions: Action[]): void {
+    const add = this.#db.prepare("INSERT INTO actions (id, message_id, label, kind, task_id, data, text) VALUES (?, ?, ?, ?, ?, ?, ?)");
+    for (const { id, label, kind, task_id, data } of actions) add.run(id, messageId, label, kind, task_id, data, text);
+  }
+
+  /** The button, if it is still open and really on that message. */
+  action(id: string, messageId: string): (Action & { text: string }) | undefined {
+    return this.#db.prepare("SELECT * FROM actions WHERE id = ? AND message_id = ?").get(id, messageId) as unknown as
+      | (Action & { text: string })
+      | undefined;
+  }
+
+  /** Closes a message's buttons. False if they already were, so that two quick presses count once. */
+  closeActions(messageId: string): boolean {
+    return this.#db.prepare("DELETE FROM actions WHERE message_id = ?").run(messageId).changes > 0;
+  }
+
+  /** Messages with open buttons about a task. */
+  openMessages(taskId: string): { message_id: string; text: string }[] {
+    return this.#db.prepare("SELECT DISTINCT message_id, text FROM actions WHERE task_id = ?").all(taskId) as unknown as {
+      message_id: string;
+      text: string;
+    }[];
   }
 
   active(host?: string): HubTask[] {

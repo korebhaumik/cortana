@@ -30,7 +30,7 @@ const PLUGGED_IN = async () => ({ portable: false, onBattery: false });
 export class FakeChat implements Chat {
   threads = new Map<string, string[]>();
   statuses = new Map<string, string>();
-  cards: { text: string; buttons: { id: string; label: string }[] }[] = [];
+  cards: { text: string; buttons: { id: string; label: string }[]; thread?: string | undefined }[] = [];
   #button!: (press: ButtonPress) => Promise<string>;
   #command!: (command: Command) => Promise<string>;
   #message!: (message: Message) => Promise<void>;
@@ -44,15 +44,22 @@ export class FakeChat implements Chat {
   onButton(handler: (press: ButtonPress) => Promise<string>) {
     this.#button = handler;
   }
-  async sendCard(text: string, buttons: { id: string; label: string }[]) {
-    return `card-${this.cards.push({ text, buttons })}`;
+  async sendCard(text: string, buttons: { id: string; label: string }[], thread?: string) {
+    return `card-${this.cards.push({ text, buttons, thread })}`;
   }
-  async closeCard(messageId: string, text: string) {
-    this.cards[Number(messageId.slice(5)) - 1] = { text, buttons: [] };
+  async closeCard(messageId: string, text: string, thread?: string) {
+    this.cards[Number(messageId.slice(5)) - 1] = { text, buttons: [], thread };
   }
   /** Presses a button on the nth card, as it looked when it was posted. */
   press(n: number, id: string, from: Partial<ButtonPress> = {}) {
     return this.#button({ id, messageId: `card-${n}`, userId: "owner", guildId: "guild", ...from });
+  }
+  /** Waits for the nth card and presses the button with that label. */
+  async choose(n: number, label: string, from: Partial<ButtonPress> = {}) {
+    const button = () => this.cards[n - 1]?.buttons.find((b) => b.label === label);
+    await until(() => !!button(), () => `the button ${label} on card ${n}. Cards: ${JSON.stringify(this.cards)}`);
+    await new Promise((resolve) => setTimeout(resolve, 20)); // It is saved just after it is posted.
+    return this.press(n, button()!.id, from);
   }
   async start() {}
   async stop() {}

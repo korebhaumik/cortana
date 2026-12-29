@@ -1,5 +1,6 @@
 import type { TaskEvent } from "../protocol.ts";
-import type { HubTask } from "../store/hub-store.ts";
+import { randomBytes } from "node:crypto";
+import { threadOf, type Action, type HubTask } from "../store/hub-store.ts";
 import type { Chat } from "./chat.ts";
 import { clip, plain, split } from "./text.ts";
 
@@ -76,7 +77,18 @@ export class Relay {
   }
 
   say(task: HubTask, text: string): void {
-    for (const part of split(this.#redact(text))) this.#queue(() => this.#chat.send(task.thread_id, part));
+    for (const part of split(this.#redact(text))) this.#queue(() => this.#chat.send(threadOf(task), part));
+  }
+
+  /** Posts buttons in the task's thread, after everything already said there. */
+  offer(task: HubTask, text: string, buttons: Omit<Action, "id">[], posted: (messageId: string, text: string, actions: Action[]) => void): void {
+    const actions = buttons.map((button) => ({ ...button, id: randomBytes(8).toString("hex") }));
+    const shown = clip(this.#redact(text), 1900);
+    this.#queue(async () => posted(await this.#chat.sendCard(shown, actions, threadOf(task)), shown, actions));
+  }
+
+  closeOffer(task: HubTask, messageId: string, text: string): void {
+    this.#queue(() => this.#chat.closeCard(messageId, text, threadOf(task)));
   }
 
   /** Waits for everything queued so far. */
@@ -87,6 +99,7 @@ export class Relay {
   }
 
   #refresh(task: HubTask, now: boolean): void {
+    if (task.review_of) return; // It speaks in the other task's thread, whose status isn't its own.
     const edit = () => {
       this.#timers.delete(task.id);
       this.#queue(() => this.#chat.editStatus(task.status_id, this.status(task)));

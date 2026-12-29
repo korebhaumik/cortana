@@ -13,10 +13,10 @@ export interface Chat {
   post(text: string): Promise<void>;
   /** Shows that Cortana is writing in the main channel, for about 10 seconds. */
   typing(): Promise<void>;
-  /** Posts a question with buttons in the main channel, and returns the message's ID. */
-  sendCard(text: string, buttons: { id: string; label: string }[]): Promise<string>;
-  /** Replaces a question's text and removes its buttons. */
-  closeCard(messageId: string, text: string): Promise<void>;
+  /** Posts a message with buttons, in a thread or else the main channel, and returns its ID. */
+  sendCard(text: string, buttons: { id: string; label: string }[], threadId?: string): Promise<string>;
+  /** Replaces the message's text and removes its buttons. */
+  closeCard(messageId: string, text: string, threadId?: string): Promise<void>;
   onButton(handler: (press: ButtonPress) => Promise<string>): void;
 }
 

@@ -1,12 +1,12 @@
 import { join } from "node:path";
 import type { AgentCommand, AgentId } from "../agents/commands.ts";
-import { profileFor } from "../agents/profiles.ts";
+import { profileFor, reviewProfileFor } from "../agents/profiles.ts";
 import type { Readiness } from "../agents/readiness.ts";
 import { AgentSession, nextText } from "../agents/session.ts";
 import type { WorkerConfig } from "../config.ts";
 import type { FinalState, TaskEvent, TaskStart } from "../protocol.ts";
 import type { WorkerStore, WorkerTask } from "../store/worker-store.ts";
-import { createWorktree, summarize, type Worktree } from "./git.ts";
+import { createReviewTree, createWorktree, summarize, type Worktree } from "./git.ts";
 
 const STOP_GRACE_MS = 5000;
 const MAX_TEXT = 100_000;
@@ -15,6 +15,15 @@ const brief = (branch: string, request: string) => `${request}
 
 ---
 You are working unattended in your own git worktree, on the branch ${branch}. Do the work, run the relevant checks, and commit it on this branch with a brief Conventional Commits message. Don't push, switch branches or open a pull request. If you can't continue without an answer, ask in your final message and stop. Finish with a short summary of what changed and how you checked it.`;
+
+const reviewBrief = (request: string, base: string, branch?: string | null) => `${request}
+
+---
+You are the reviewer, working unattended in a separate copy of the project.${branch ? ` It is at the tip of the branch ${branch}. See its changes with: git diff ${base} HEAD` : ""}
+You can read files and run commands that change nothing. Anything else is refused, so don't try to fix things.
+Look for real problems: wrong behaviour, missed cases, security, lost data, and work that doesn't do what was asked. Check each one against the code before you report it. List them most serious first, each with its file and line, what goes wrong and when, and a suggested fix. Leave out matters of taste. If you find nothing, say so plainly. Finish with what you couldn't check.`;
+
+const REFUSED = "That was refused, because a review can't change anything. Carry on without it.";
 
 const COMMIT_REMINDER =
   "There are uncommitted changes. Commit the ones that belong to this task and remove anything temporary you created. Then repeat your short summary.";
@@ -53,7 +62,7 @@ export class Runner {
   start(request: TaskStart): void {
     const { store, config } = this.#options;
     if (store.get(request.taskId)) return; // Already have it: never do the same work twice.
-    store.add({ ...request, id: request.taskId, wanted: request.branch });
+    store.add({ ...request, id: request.taskId, wanted: request.branch }, request.review);
     if (!Object.hasOwn(config.projects, request.project)) {
       return this.#finish(request.taskId, "failed", `This host has no project called "${request.project}".`);
     }
@@ -141,28 +150,37 @@ export class Runner {
   /** Makes the worktree if this is the first run, and returns what to tell the agent. */
   async #prepare(task: WorkerTask): Promise<string> {
     const { store, config, worktrees } = this.#options;
-    let { branch } = task;
+    const review = reviewOf(task);
+    let { branch, base } = task;
+    // The branch being reviewed: another task's, or one that was named.
+    const reviewed = review && (review.task ? store.get(review.task)?.branch : review.branch);
+    if (review?.task && !reviewed) throw new Error("This Mac doesn't have the work to review.");
     if (!task.path) {
       const project = Object.hasOwn(config.projects, task.project) && config.projects[task.project];
       if (!project) throw new Error(`This host has no project called "${task.project}".`);
       // One at a time, so two tasks can't pick the same branch name.
-      const creating = this.#creating.then(() =>
-        createWorktree(project.path, join(worktrees, task.project, task.id), task.wanted, project.base),
+      const path = join(worktrees, task.project, task.id);
+      const creating = this.#creating.then(async () =>
+        review
+          ? { ...(await createReviewTree(project.path, path, reviewed || undefined, project.base)), branch: null }
+          : createWorktree(project.path, path, task.wanted, project.base),
       );
       this.#creating = creating.catch(() => {});
       const tree = await creating;
       store.setWorktree(task.id, tree);
-      ({ branch } = tree);
+      ({ branch, base } = tree);
     }
     const { pending } = store.get(task.id)!;
     store.clearPending(task.id);
     if (task.session_id) return pending ?? "Continue.";
-    return brief(branch!, pending ? `${task.prompt}\n\n${pending}` : task.prompt);
+    const request = pending ? `${task.prompt}\n\n${pending}` : task.prompt;
+    return review ? reviewBrief(request, base!, reviewed) : brief(branch!, request);
   }
 
   async #execute(taskId: string, run: Run): Promise<void> {
     const { store, config, agents, check, emit } = this.#options;
-    const profile = profileFor(store.get(taskId)!.model, config.opencodeModel);
+    const { model: wanted, review: reviewing } = store.get(taskId)!;
+    const readOnly = reviewing !== null;
     const minutes = config.taskMinutes;
     const limit = setTimeout(
       () => this.#end(taskId, { state: "failed", reason: `Reached the ${minutes} minute limit. Reply here to continue.` }),
@@ -170,15 +188,18 @@ export class Runner {
     );
     let text = "";
     let failure: string | undefined;
+    const profile = profileFor(wanted, config.opencodeModel);
     try {
+      const { mode } = readOnly ? reviewProfileFor(wanted) : profile;
       const first = await this.#prepare(store.get(taskId)!);
       const task = store.get(taskId)!;
-      emit(taskId, { kind: "running", branch: task.branch! });
+      emit(taskId, { kind: "running", ...(task.branch ? { branch: task.branch } : {}) });
       if (!run.ending) {
         run.session = await AgentSession.open({
           agent: agents[profile.agent],
           cwd: task.path!,
-          settings: { model: profile.model, thought_level: task.reasoning, mode: profile.mode },
+          settings: { model: profile.model, thought_level: task.reasoning, mode },
+          readOnly,
           resumeId: task.session_id ?? undefined,
           onUpdate: (update) => {
             text = nextText(text, update);
@@ -197,10 +218,16 @@ export class Runner {
       let reminded = false;
       for (let next: string | undefined = first; next !== undefined && !run.ending; ) {
         text = "";
+        const { refusals } = run.session!;
         const reason = await run.session!.prompt(next);
+        // Codex ends its turn when it is refused something. The review itself can go on.
+        if (reason === "cancelled" && !run.ending && run.session!.refusals > refusals && run.session!.refusals < 4) {
+          next = [REFUSED, ...run.waiting.splice(0)].join("\n\n");
+          continue;
+        }
         if (reason !== "end_turn" && !run.ending) failure = `The agent stopped early (${reason}).`;
         next = run.waiting.shift();
-        if (next === undefined && !failure && !reminded && (await summarize(worktreeOf(task))).uncommitted > 0) {
+        if (next === undefined && !failure && !reminded && !readOnly && (await summarize(worktreeOf(task))).uncommitted > 0) {
           reminded = true;
           next = run.waiting.shift() ?? COMMIT_REMINDER;
         }
@@ -214,7 +241,7 @@ export class Runner {
       await run.session?.close();
     }
     const task = store.get(taskId)!;
-    const work = task.path ? await summarize(worktreeOf(task)).catch(() => undefined) : undefined;
+    const work = task.path && task.branch ? await summarize(worktreeOf(task)).catch(() => undefined) : undefined;
     if (run.ending) this.#finish(taskId, run.ending.state, run.ending.reason, work);
     else if (failure) this.#finish(taskId, "failed", failure, work);
     else this.#finish(taskId, "done", text.trim() || "Finished without a summary.", work);
@@ -233,5 +260,7 @@ export class Runner {
     emit(taskId, { kind: "finished", state, text: text.slice(0, MAX_TEXT), branch, commits: 0, files: [], uncommitted: 0, ...work });
   }
 }
+
+const reviewOf = (task: WorkerTask) => (task.review ? (JSON.parse(task.review) as NonNullable<TaskStart["review"]>) : undefined);
 
 const worktreeOf = (task: WorkerTask): Worktree => ({ path: task.path!, branch: task.branch!, base: task.base! });
