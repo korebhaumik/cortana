@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { MODEL_NAMES } from "./agents/profiles.ts";
 
-export const PROTOCOL = 4;
+export const PROTOCOL = 5;
 
 const finalStates = ["done", "failed", "stopped", "interrupted"] as const;
 export type FinalState = (typeof finalStates)[number];
@@ -58,7 +58,15 @@ export type Hello = z.infer<typeof hello>;
 
 const agentList = z.array(z.object({ id: z.string(), ready: z.boolean(), detail: z.string() }));
 export type AgentReport = z.infer<typeof agentList>;
-const agentReport = z.object({ type: z.literal("agents"), agents: agentList });
+/** What the hub needs to know to pick a host. Sent when it changes. */
+const condition = z.object({
+  type: z.literal("condition"),
+  portable: z.boolean(),
+  savingPower: z.boolean(),
+  /** Missing while the host is still checking. */
+  agents: agentList.optional(),
+});
+export type Condition = Omit<z.infer<typeof condition>, "type">;
 
 export const hostName = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/, "use letters, digits, dots and hyphens");
 
@@ -81,7 +89,7 @@ export type JoinReply = z.infer<typeof joinReply>;
 
 export const toHub = z.discriminatedUnion("type", [
   hello,
-  agentReport,
+  condition,
   z.object({ type: z.literal("event"), taskId: z.string(), seq: z.number(), event: taskEvent }),
 ]);
 export type ToHub = z.infer<typeof toHub>;

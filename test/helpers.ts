@@ -1,12 +1,14 @@
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { connect, createServer, type AddressInfo, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { AgentCommand, AgentId } from "../src/agents/commands.ts";
 import type { ButtonPress, Chat, Command, Message } from "../src/hub/chat.ts";
-import { Hub } from "../src/hub/hub.ts";
+import { Hub, type HubOptions } from "../src/hub/hub.ts";
+import { join as joinHub } from "../src/worker/join.ts";
 import { Worker, type WorkerOptions } from "../src/worker/worker.ts";
 
 export const KEY = "k".repeat(64);
@@ -22,6 +24,8 @@ const FAKE_AGENTS = {
   antigravity: fake("antigravity"),
   opencode: fake("opencode"),
 };
+
+const PLUGGED_IN = async () => ({ portable: false, onBattery: false });
 
 export class FakeChat implements Chat {
   threads = new Map<string, string[]>();
@@ -87,7 +91,8 @@ export async function until(check: () => boolean, what: string | (() => string),
 export async function setUp(
   t: { after(clean: () => Promise<void>): void },
   worker: Partial<WorkerOptions["config"]> = {},
-  options: Partial<WorkerOptions> = { agents: FAKE_AGENTS, check: async (id) => ({ id, ready: true, detail: "signed in" }) },
+  options: Partial<WorkerOptions> = { agents: FAKE_AGENTS, power: PLUGGED_IN, check: async (id) => ({ id, ready: true, detail: "signed in" }) },
+  hubOptions: Partial<HubOptions> = {},
 ) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "cortana-test-")));
   const repo = join(dir, "repo");
@@ -102,7 +107,7 @@ export async function setUp(
 
   const chat = new FakeChat();
   const startHub = (port = 0) =>
-    Hub.start({ chat, owner: OWNER, port, local: { name: "air", key: KEY }, address: () => "127.0.0.1", secrets: [KEY], database: join(dir, "hub.db"), statusEveryMs: 10 });
+    Hub.start({ chat, owner: OWNER, port, local: { name: "air", key: KEY }, address: () => "127.0.0.1", secrets: [KEY], database: join(dir, "hub.db"), statusEveryMs: 10, ...hubOptions });
   const env = { chat, dir, repo, git, hub: await startHub(), startHub, worker: undefined as unknown as Worker, startWorker, secondMac };
   const others: Worker[] = [];
   /** A second Mac: its own folder, repository copy and key. It has not joined yet. */
@@ -118,7 +123,7 @@ export async function setUp(
     const start = (more: Partial<WorkerOptions> = {}, config: Partial<WorkerOptions["config"]> = {}) => {
       const worker = startWorker({
         key,
-        config: { name, maxTasks: 1, taskMinutes: 1, opencodeModel: "free/model", projects: { demo: { path: copy } }, ...config },
+        config: { name, maxTasks: 1, workOnBattery: false, taskMinutes: 1, opencodeModel: "free/model", projects: { demo: { path: copy } }, ...config },
         database: join(home, "worker.db"),
         worktrees: join(home, "worktrees"),
         ...more,
@@ -126,11 +131,25 @@ export async function setUp(
       others.push(worker);
       return worker;
     };
-    return { copy, key, request, start };
+    /** Joins the way you would, and starts it. */
+    const add = async (more: Partial<WorkerOptions> = {}, config: Partial<WorkerOptions["config"]> = {}) => {
+      const code = /[A-Z2-9]{4}-[A-Z2-9]{4}/.exec(await chat.command("hosts", { action: "add" }))![0];
+      const card = chat.cards.length;
+      const joining = joinHub({ ...request, code });
+      await until(() => chat.cards.length > card, "the question");
+      await chat.press(card + 1, chat.cards[card]!.buttons[0]!.id);
+      await joining;
+      let ready = () => {};
+      const connected = new Promise<void>((resolve) => (ready = resolve));
+      const worker = start({ log: (line) => line === "connected to the hub" && ready(), ...more }, config);
+      await connected;
+      return worker;
+    };
+    return { copy, key, request, start, add };
   }
   function startWorker(more: Partial<WorkerOptions> = {}) {
     return new Worker({
-      config: { name: "air", maxTasks: 1, taskMinutes: 1, opencodeModel: "free/model", projects: { demo: { path: repo } }, ...worker },
+      config: { name: "air", maxTasks: 1, workOnBattery: false, taskMinutes: 1, opencodeModel: "free/model", projects: { demo: { path: repo } }, ...worker },
       hubUrl: `ws://127.0.0.1:${env.hub.port}`,
       key: KEY,
       database: join(dir, "worker.db"),
@@ -159,4 +178,30 @@ async function workerLine(chat: FakeChat, expected: string): Promise<void> {
     if (Date.now() > deadline) throw new Error(`the status never showed: ${expected}`);
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
+}
+
+/** A connection you can cut, standing in for the network between two Macs. */
+export async function cable(port: number) {
+  const open = new Set<Socket>();
+  let cut = false;
+  const server = createServer((near) => {
+    if (cut) return near.destroy();
+    const far = connect(port, "127.0.0.1");
+    for (const [from, to] of [[near, far], [far, near]] as const) {
+      open.add(from);
+      from.on("error", () => {});
+      from.on("close", () => (open.delete(from), to.destroy()));
+      from.pipe(to);
+    }
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  return {
+    url: `ws://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    cut() {
+      cut = true;
+      for (const socket of open) socket.destroy();
+    },
+    mend: () => (cut = false),
+    close: () => server.close(),
+  };
 }

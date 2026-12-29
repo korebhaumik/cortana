@@ -9,6 +9,7 @@ import { DiscordChat } from "./hub/discord.ts";
 import { Hub } from "./hub/hub.ts";
 import { hubUrl, tailscaleAddress } from "./network.ts";
 import { join } from "./worker/join.ts";
+import { readPower } from "./worker/power.ts";
 import { Worker } from "./worker/worker.ts";
 import { git } from "./worker/git.ts";
 
@@ -35,7 +36,7 @@ const log = (line: string) => console.log(`${new Date().toLocaleTimeString()} ${
 async function main([command, ...args]: string[]): Promise<void> {
   switch (command) {
     case "init":
-      home.init();
+      await initialise();
       return console.log(`Settings are in ${home.dir}`);
     case "discord": {
       const { server, channel, owner } = values;
@@ -101,9 +102,14 @@ async function main([command, ...args]: string[]): Promise<void> {
   }
 }
 
+/** A laptop runs one task at a time, and a desktop two. */
+async function initialise(): Promise<void> {
+  home.init((await readPower()).portable ? 1 : 2);
+}
+
 async function joinHub(hub?: string, code?: string): Promise<void> {
   if (!hub || !code) throw new Error(USAGE);
-  home.init();
+  await initialise();
   const config = home.config();
   const { name, projects } = config.worker;
   const address = hubUrl(hub, config.hub.port);

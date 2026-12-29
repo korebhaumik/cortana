@@ -21,6 +21,8 @@ export const configSchema = z.object({
     /** The hub's address, once this Mac has joined one. Without it, the hub is on this Mac. */
     hub: z.string().optional(),
     maxTasks: z.number().int().positive().default(1),
+    /** Take new work while on battery, without being named. */
+    workOnBattery: z.boolean().default(false),
     taskMinutes: z.number().positive().default(60),
     opencodeModel: z.string().default("opencode/deepseek-v4.1-flash-free"),
     projects: z.record(
@@ -47,10 +49,10 @@ export class Home {
   }
 
   /** Creates what is missing and leaves existing settings alone. */
-  init(): void {
+  init(maxTasks = 1): void {
     mkdirSync(this.dir, { recursive: true, mode: 0o700 });
     if (!existsSync(this.path("config.json"))) {
-      this.saveConfig(configSchema.parse({ worker: { name: hostname().split(".")[0], projects: {} } }));
+      this.saveConfig(configSchema.parse({ worker: { name: hostname().split(".")[0], maxTasks, projects: {} } }));
     }
     if (!existsSync(this.path("secrets.json"))) {
       this.saveSecrets({ workerKey: randomBytes(32).toString("hex") });

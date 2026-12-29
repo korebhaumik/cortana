@@ -8,7 +8,7 @@ import {
   joinRequest,
   PROTOCOL,
   toHub,
-  type AgentReport,
+  type Condition,
   type Hello,
   type JoinReply,
   type JoinRequest,
@@ -29,6 +29,9 @@ export interface WorkerLinkOptions {
   /** The reply says whether it was delivered. */
   onJoin(request: JoinRequest, reply: (reply: JoinReply) => boolean): void;
   onHello(host: string, hello: Hello): void;
+  /** After the welcome, when the host accepts orders. */
+  onReady(host: string): void;
+  onLost(host: string): void;
   onEvent(host: string, taskId: string, seq: number, event: TaskEvent): void;
   log?(line: string): void;
   heartbeatMs?: number;
@@ -37,7 +40,7 @@ export interface WorkerLinkOptions {
 interface Connected {
   socket: WebSocket;
   hello: Hello;
-  agents?: AgentReport;
+  condition?: Condition;
 }
 
 /** The hub's end of the worker connections. Never listens on an address the internet can reach. */
@@ -49,15 +52,13 @@ export class WorkerLink {
   readonly #workers = new Map<string, Connected>();
   #looking: NodeJS.Timeout | undefined;
 
-  private constructor(options: WorkerLinkOptions) {
+  constructor(options: WorkerLinkOptions) {
     this.#options = options;
   }
 
-  static async listen(options: WorkerLinkOptions): Promise<WorkerLink> {
-    const link = new WorkerLink(options);
-    await link.#listen("127.0.0.1", options.port);
-    await link.#listenToOthers();
-    return link;
+  async start(): Promise<void> {
+    await this.#listen("127.0.0.1", this.#options.port);
+    await this.#listenToOthers();
   }
 
   get port(): number {
@@ -72,9 +73,9 @@ export class WorkerLink {
     return this.#workers.get(host)?.hello;
   }
 
-  /** Undefined until the host has finished checking. */
-  agents(host: string): AgentReport | undefined {
-    return this.#workers.get(host)?.agents;
+  /** Undefined until the host has reported it. */
+  condition(host: string): Condition | undefined {
+    return this.#workers.get(host)?.condition;
   }
 
   /** False when the host is not connected. */
@@ -168,7 +169,7 @@ export class WorkerLink {
   }
 
   #connected(socket: WebSocket, host: string): void {
-    const { log, onHello, onEvent } = this.#options;
+    const { log, onHello, onReady, onLost, onEvent } = this.#options;
     this.#keepAlive(socket);
     const current = () => this.#workers.get(host)?.socket === socket;
     socket.on("error", (error) => log?.(`${host}: ${error.message}`));
@@ -189,10 +190,11 @@ export class WorkerLink {
         log?.(`${host} connected`);
         onHello(host, message);
         this.send(host, { type: "welcome" });
+        onReady(host);
       } else if (!current()) {
         return; // An older connection, or one that never introduced itself.
-      } else if (message.type === "agents") {
-        this.#workers.get(host)!.agents = message.agents;
+      } else if (message.type === "condition") {
+        this.#workers.get(host)!.condition = message;
       } else {
         onEvent(host, message.taskId, message.seq, message.event);
         this.send(host, { type: "ack", taskId: message.taskId, seq: message.seq });
@@ -202,6 +204,7 @@ export class WorkerLink {
       if (!current()) return;
       this.#workers.delete(host);
       log?.(`${host} disconnected`);
+      onLost(host);
     });
   }
 
