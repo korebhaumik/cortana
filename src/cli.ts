@@ -83,6 +83,7 @@ async function main([command, ...args]: string[]): Promise<void> {
         secrets: [discordToken, workerKey],
         database: home.path("hub.db"),
         memory: home.path("memory.md"),
+        brain: { dir: home.path("brain"), socket: home.path("cortana.sock") },
         log,
       });
       log(`hub ready on port ${running.port}`);

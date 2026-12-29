@@ -1,0 +1,52 @@
+import { z } from "zod";
+import { MODEL_NAMES } from "../agents/profiles.ts";
+import { MAX_FACT_LENGTH } from "./memory.ts";
+
+const taskId = z.string().describe("The task's 6-character ID");
+
+/** Everything Cortana can do. Its session has no other tools. */
+export const TOOLS = {
+  start_task: {
+    description: "Starts a coding agent on its own branch, in a new thread. Returns the task's ID, Mac and thread, or why it can't start.",
+    input: z.object({
+      project: z.string(),
+      title: z.string().max(80).describe('What the task does, in 3 to 7 words, like "Fix login redirect". Names the thread and branch.'),
+      prompt: z.string().describe("Everything the agent needs. It sees nothing else of this conversation."),
+      kind: z.enum(["light", "heavy", "review"]),
+      model: z.enum(MODEL_NAMES),
+      reasoning: z.enum(["low", "medium", "high"]),
+      host: z.string().optional().describe("Only if the user named a Mac, or the work depends on a branch that is on one"),
+    }),
+  },
+  message_task: {
+    description: "Sends a message to a task's agent. Works while it is running and after it has finished, when it continues on the same branch.",
+    input: z.object({ task: taskId, text: z.string() }),
+  },
+  task_status: {
+    description: "Lists recent tasks, finished ones included, with their state, branch, Mac and thread.",
+    input: z.object({}),
+  },
+  stop_task: { description: "Stops a queued or running task.", input: z.object({ task: taskId }) },
+  remember: {
+    description: "Saves one lasting fact.",
+    input: z.object({ fact: z.string().describe(`One short sentence, under ${MAX_FACT_LENGTH} characters`) }),
+  },
+  forget: {
+    description: "Removes one saved fact.",
+    input: z.object({ fact: z.string().describe("The fact's exact text") }),
+  },
+} as const;
+
+export type ToolName = keyof typeof TOOLS;
+export type ToolInput<N extends ToolName> = z.infer<(typeof TOOLS)[N]["input"]>;
+/** What each tool does. The text goes back to Cortana. */
+export type ToolHandlers = { [N in ToolName]: (input: ToolInput<N>) => string | Promise<string> };
+
+/** Checks a call before running it, since it comes from a model. */
+export async function callTool(handlers: ToolHandlers, name: string, input: unknown): Promise<string> {
+  if (!Object.hasOwn(TOOLS, name)) return "There is no such tool.";
+  const known = name as ToolName;
+  const parsed = TOOLS[known].input.safeParse(input);
+  if (!parsed.success) return `That call isn't valid:\n${z.prettifyError(parsed.error)}`;
+  return (handlers[known] as (input: unknown) => string | Promise<string>)(parsed.data);
+}

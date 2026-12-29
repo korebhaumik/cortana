@@ -1,8 +1,8 @@
 # Cortana
 
-Talk to a private Discord bot, and it hands the work to a coding agent on your Mac. Each task runs in its own git worktree, on its own branch.
+Tell a private Discord bot what you want, and it hands the work to the right coding agent on one of your Macs. Each task runs in its own git worktree, on its own branch.
 
-**Works today:** Claude Code, Codex, Antigravity and OpenCode, on one or more Macs, through slash commands. Finished branches stay on the Mac that made them; nothing is pushed.
+**Works today:** Claude Code, Codex, Antigravity and OpenCode, on one or more Macs, through plain messages or slash commands. Finished branches stay on the Mac that made them; nothing is pushed.
 
 ## Set up
 
@@ -58,9 +58,33 @@ If the hub's Mac has its firewall on, allow incoming connections for Node.
 
 ## Use
 
+**Just write in Cortana's channel.** For example:
+
+- "fix the typo in the scratch readme"
+- "add saved filters to tackle, on the mini, high reasoning"
+- "tell the dark mode task to cover the settings page too"
+- "from now on use helium for docs"
+
+Cortana picks the model and the Mac, opens a thread, and gives its reason in one line. What you say about model, reasoning or Mac always wins.
+
+| Kind of work | Model | Reasoning |
+|---|---|---|
+| Light: quick fixes, small edits, simple questions | Haiku, Sol or Helium | Medium |
+| Heavy: features, refactors, hard bugs | Opus | Medium, or high if you ask or a mistake would be costly |
+| Review | Sol | High |
+
+Sonnet and OpenCode run only when you name them. A reviewing agent is told not to change anything, but nothing enforces that yet.
+
+**Cortana's own session** runs in Claude Code on the hub's Mac, on Opus at medium reasoning, and uses your Claude plan. It can only start, message, stop and list tasks, and save facts. It starts a clean session after 40 messages or 6 idle hours and carries a short summary over. If it stops working, it tells you why and offers another model, and the commands below still work.
+
+**Its memory** is `~/.cortana/memory.md`: up to 60 short facts, which you can also edit by hand. It also keeps the last 20 messages. Removing a fact doesn't remove messages that mention it, so those fade out as you keep talking.
+
 | Command | What it does |
 |---|---|
 | `/task project prompt [model] [reasoning] [host]` | Starts a task and opens a thread. Defaults to Opus at medium reasoning. Part of a host's name is enough, such as `mini`. |
+| `/brain [model] [reasoning]` | Shows or changes the model Cortana itself runs on. `reset` goes back to Opus, medium. |
+| `/memory` | Shows what Cortana remembers |
+| `/forget fact` | Removes a fact, by its number or some of its words |
 | `/status` | Shows connected hosts and recent tasks |
 | `/hosts list` | Shows each Mac, its projects and how busy it is |
 | `/hosts add`, `remove` | Adds a Mac, or revokes its access at once |
@@ -89,6 +113,7 @@ The task's post shows the exact model and reasoning level the agent reports. Fre
 Agents work **without asking permission**. A worktree keeps changes apart, but it is not a sandbox: an agent can reach anything your account can. Anyone who controls your Discord account can give it work, so turn on two-factor sign-in there.
 
 - Only your Discord user, in your server, is accepted.
+- Cortana's own session has no shell or file tools on Claude models. On `sol` it can't change files, but it could read files outside its folder, and it may have other tools you added to Codex.
 - Only projects you added can be used, and each Mac checks that itself.
 - Each Mac has its own key. The hub keeps only a hash of it.
 - Tasks stop after 60 minutes, and one runs at a time while the rest queue. Change `taskMinutes` and `maxTasks` in `~/.cortana/config.json`.
@@ -108,6 +133,7 @@ git worktree remove ~/.cortana/worktrees/PROJECT/TASK_ID
 npm run typecheck
 npm test
 npm run check:agents
+npm run check:cortana
 ```
 
-`npm test` fakes Discord and the agent. `check:agents` gives all four real agents the same task and uses a little of each plan. Add model names after `--` to check only those.
+`npm test` fakes Discord and the agent. `check:agents` gives all four real agents the same task and uses a little of each plan. Add model names after `--` to check only those. `check:cortana` gives the real Cortana 24 requests and checks what it chooses, without starting anything. Run it after changing `src/hub/instructions.ts`.

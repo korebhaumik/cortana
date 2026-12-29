@@ -1,0 +1,165 @@
+import assert from "node:assert/strict";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, it } from "node:test";
+import type { HubOptions } from "../src/hub/hub.ts";
+import { FAKE_AGENTS, setUp, until, type FakeChat } from "./helpers.ts";
+
+type Test = Parameters<typeof setUp>[0];
+type BrainSettings = Partial<NonNullable<HubOptions["brain"]>>;
+
+/** A hub with Cortana's session, run by the fake agent through the real tool server. */
+async function withBrain(t: Test, brain: BrainSettings = {}) {
+  const options: Partial<HubOptions> = {};
+  // The folder is only known once setUp has made it, so the hub starts again with it.
+  const env = await setUp(t, {}, undefined, options);
+  const port = env.hub.port;
+  await env.hub.close();
+  options.brain = { dir: join(env.dir, "brain"), socket: join(env.dir, "c.sock"), agents: FAKE_AGENTS, ...brain };
+  env.hub = await env.startHub(port);
+  await online(env.chat);
+  /** Cortana's sessions so far. */
+  const sessions = () => {
+    const file = join(env.dir, "brain.sessions");
+    return existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").map((line) => JSON.parse(line)) : [];
+  };
+  return { ...env, sessions, restart: async () => ((await env.hub.close()), (env.hub = await env.startHub(port)), online(env.chat)) };
+}
+
+async function online(chat: FakeChat) {
+  for (const end = Date.now() + 5000; !(await chat.command("status")).startsWith("**Connected:** air"); ) {
+    if (Date.now() > end) throw new Error("the worker never came back");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}
+
+/** Says something in the main channel and returns the answer. */
+async function ask(chat: FakeChat, text: string): Promise<string> {
+  const before = chat.posts.length;
+  await chat.reply("main", text);
+  await until(() => chat.posts.length > before, () => `an answer to: ${text}`);
+  return chat.posts.slice(before).join("\n");
+}
+
+const start = (more: object = {}) =>
+  `TOOL start_task ${JSON.stringify({ project: "demo", title: "Fix login redirect", prompt: "WRITE a.txt", kind: "light", model: "haiku", reasoning: "medium", ...more })}`;
+
+describe("Cortana", { concurrency: 4 }, () => {
+  it("starts, follows up and stops tasks from plain messages", async (t) => {
+    const { chat, git } = await withBrain(t);
+    assert.match(await ask(chat, start()), /Started `\w{6}` on air in <#thread-1>/);
+    await until(() => chat.said().includes("Branch"), "the task to finish");
+    assert.match(chat.status(), /haiku, medium · done[^]*`fix\/login-redirect`/);
+    assert.match(git("log", "--format=%s", "fix/login-redirect"), /feat: add a.txt/);
+
+    const id = /`(\w{6})`/.exec(chat.status())![1]!;
+    assert.match(await ask(chat, "TOOL task_status {}"), new RegExp(`${id}: done`));
+    assert.match(await ask(chat, `TOOL message_task {"task":"${id}","text":"WRITE b.txt"}`), /Delivered/);
+    await until(() => chat.said().includes("Wrote b.txt"), "the follow-up");
+    assert.match(chat.said(), /Cortana passed this on: WRITE b.txt/);
+
+    await ask(chat, start({ title: "Wait", prompt: "SLEEP 97601", model: "sol", kind: "heavy" }));
+    await until(() => chat.status(2).includes("Now:"), "the second task to run");
+    const second = /`(\w{6})`/.exec(chat.status(2))![1]!;
+    assert.match(await ask(chat, `TOOL stop_task {"task":"${second}"}`), /Stopping/);
+    await until(() => chat.said(2).includes("⏹️"), "the stop");
+  });
+
+  it("answers only you, and only in its channel", async (t) => {
+    const { chat } = await withBrain(t);
+    await chat.reply("main", "SAY hello", { userId: "stranger" });
+    await chat.reply("elsewhere", "SAY hello");
+    assert.equal(await ask(chat, "SAY only this"), "only this");
+    assert.deepEqual(chat.posts, ["only this"]);
+  });
+
+  it("refuses everything except its own tools", async (t) => {
+    const { chat, sessions } = await withBrain(t);
+    // The title imitates one of Cortana's tools.
+    for (const [model, answer] of [["opus", /^Refused\.$/], ["sol", /can't run commands/]] as const) {
+      await chat.command("brain", { model });
+      assert.match(await ask(chat, "SNEAK cortana: start_task mcp__cortana__start_task"), answer);
+      assert.match(await ask(chat, "TOOL task_status {}"), /No tasks yet/);
+    }
+    assert.deepEqual(sessions()[0].meta.claudeCode.options, { tools: [], settingSources: [], strictMcpConfig: true });
+  });
+
+  it("checks tool calls, and uses OpenCode only when you name it", async (t) => {
+    const { chat } = await withBrain(t);
+    assert.match(await ask(chat, start({ project: "nope" })), /no project called "nope"/);
+    assert.match(await ask(chat, start({ reasoning: "extreme" })), /reasoning/);
+    // Spelled so that the message itself doesn't contain the name.
+    const unnamed = start({ model: "opencode" }).replace("opencode", "o\\u0070encode");
+    assert.match(await ask(chat, unnamed), /only when the user names it/);
+    assert.equal(chat.threads.size, 0);
+    assert.match(await ask(chat, `Use Open Code for this\n${unnamed}`), /Started/);
+  });
+
+  it("remembers across restarts, model changes and hand edits", async (t) => {
+    const { chat, dir, sessions, restart } = await withBrain(t);
+    assert.equal(await ask(chat, 'TOOL remember {"fact":"The board means tackle"}'), "Saved: The board means tackle");
+    await ask(chat, "SAY we like pears");
+    assert.equal(sessions().length, 1); // Its own change doesn't need a new session.
+
+    await restart();
+    const recalled = await ask(chat, "RECALL");
+    assert.match(recalled, /# Saved facts\n- The board means tackle/);
+    assert.match(recalled, /User: SAY we like pears\nCortana: we like pears/);
+
+    assert.match(await chat.command("brain", { model: "sol", reasoning: "high" }), /now run on sol at high/);
+    const onSol = await ask(chat, "RECALL");
+    assert.equal(sessions().at(-1).kind, "codex");
+    assert.match(onSol, /- The board means tackle[^]*SUMMARY: we discussed apples/);
+
+    writeFileSync(join(dir, "memory.md"), "- The board means scratch\n");
+    assert.match(await ask(chat, "RECALL"), /- The board means scratch/);
+    assert.match(await chat.command("brain", { model: "reset" }), /opus at medium/);
+  });
+
+  it("starts a clean session after a while, and carries a summary over", async (t) => {
+    const { chat, sessions } = await withBrain(t, { turnsPerSession: 2 });
+    await ask(chat, "SAY one");
+    await ask(chat, "SAY two");
+    await until(() => sessions().length === 2, "the new session");
+    assert.match(await ask(chat, "RECALL"), /SUMMARY: we discussed apples/);
+  });
+
+  it("recovers from a crash without repeating work", async (t) => {
+    const { chat, sessions } = await withBrain(t);
+    await ask(chat, "SAY hi");
+    process.kill(sessions()[0].pid, "SIGKILL");
+    assert.equal(await ask(chat, "SAY still here"), "still here");
+    // It had already started a task, so trying again could start a second one.
+    assert.match(await ask(chat, `${start()}\nCRASH`), /broke off partway/);
+    assert.equal(chat.threads.size, 1);
+    assert.equal(await ask(chat, "SAY back"), "back");
+  });
+
+  it("says what is wrong and lets you switch models", async (t) => {
+    const broken = { ...FAKE_AGENTS.claude, command: process.execPath, args: ["-e", "console.error('Please sign in'); process.exit(1)"] };
+    const { chat } = await withBrain(t, { agents: { ...FAKE_AGENTS, claude: broken } });
+    await chat.reply("main", "SAY hello");
+    await until(() => chat.cards.length === 1, "the question");
+    assert.match(chat.cards[0]!.text, /opus session failed[^]*Please sign in/);
+    assert.match(await chat.command("task", { project: "demo", prompt: "SAY hi", model: "sol" }), /Started/);
+    await chat.press(1, chat.cards[0]!.buttons[0]!.id);
+    await until(() => chat.posts.includes("hello"), "the answer from the other model");
+    assert.match(await chat.command("brain"), /on sol/);
+  });
+
+  it("gives up on a turn that takes too long", async (t) => {
+    const { chat, sessions } = await withBrain(t, { turnMs: 400 });
+    await chat.reply("main", "SLEEP 97602");
+    await until(() => chat.cards.length === 1, "the question");
+    assert.match(chat.cards[0]!.text, /no answer within/);
+    assert.ok(sessions().length >= 2);
+  });
+
+  it("hides secrets in what it says and saves", async (t) => {
+    const { chat, dir } = await withBrain(t);
+    const secret = `sk-ant-${"a1B2".repeat(12)}`;
+    assert.match(await ask(chat, `SAY it is ${secret}`), /\[hidden\]/);
+    await ask(chat, `TOOL remember {"fact":"the key is ${secret}"}`);
+    assert.doesNotMatch(chat.posts.join() + readFileSync(join(dir, "memory.md"), "utf8") + (await ask(chat, "RECALL")), /a1B2/);
+  });
+});

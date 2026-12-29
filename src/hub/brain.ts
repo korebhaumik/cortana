@@ -1,0 +1,244 @@
+import { mkdirSync } from "node:fs";
+import { AGENTS, type AgentCommand, type AgentId } from "../agents/commands.ts";
+import { profileFor } from "../agents/profiles.ts";
+import { AgentSession, nextText } from "../agents/session.ts";
+import type { BrainStore } from "../store/brain-store.ts";
+import { instructions, SUMMARISE } from "./instructions.ts";
+import type { Memory } from "./memory.ts";
+import { clip } from "./text.ts";
+import { ToolLink } from "./tool-link.ts";
+import { callTool, type ToolHandlers } from "./tools.ts";
+
+/**
+ * Models that can run Cortana. Only agents that can be kept from changing files: Antigravity
+ * could still write in its most restricted mode, and OpenCode was never checked.
+ */
+export const BRAIN_MODELS = ["opus", "sonnet", "haiku", "sol"] as const;
+export type BrainModel = (typeof BRAIN_MODELS)[number];
+const DEFAULTS = { model: "opus", reasoning: "medium" } as const;
+
+export interface BrainOptions {
+  /** An empty folder for the session to start in. */
+  dir: string;
+  /** Where its tool calls arrive. A path of at most 100 bytes. */
+  socket: string;
+  store: BrainStore;
+  memory: Memory;
+  redact(text: string): string;
+  tools: ToolHandlers;
+  /** The current projects, Macs and tasks. */
+  now(): string;
+  say(text: string): Promise<void>;
+  typing(): Promise<void>;
+  /** Called when a message could not be answered at all. */
+  onStuck(message: string, reason: string): void;
+  log(line: string): void;
+  agents?: Record<AgentId, AgentCommand>;
+  turnsPerSession?: number;
+  idleMs?: number;
+  turnMs?: number;
+}
+
+interface Open {
+  session: AgentSession;
+  key: string;
+  memory: string;
+  turns: number;
+}
+
+/** Cortana's own agent session: always warm, limited to its own tools, and replaced now and then. */
+export class Brain {
+  readonly #options: BrainOptions;
+  #link!: ToolLink;
+  #open: Open | undefined;
+  #text = "";
+  /** The message being answered. Tool calls count only while there is one. */
+  #message: string | undefined;
+  #calls = 0;
+  #queue: Promise<void> = Promise.resolve();
+  #idle: NodeJS.Timeout | undefined;
+  #closing = false;
+
+  private constructor(options: BrainOptions) {
+    this.#options = options;
+  }
+
+  static async start(options: BrainOptions): Promise<Brain> {
+    mkdirSync(options.dir, { recursive: true, mode: 0o700 });
+    const brain = new Brain(options);
+    brain.#link = await ToolLink.start(options.socket, (tool, input) => brain.#call(tool, input));
+    brain.#warm();
+    return brain;
+  }
+
+  get settings(): { model: BrainModel; reasoning: string } {
+    const { store } = this.#options;
+    const model = BRAIN_MODELS.find((name) => name === store.note("model")) ?? DEFAULTS.model;
+    return { model, reasoning: store.note("reasoning") ?? DEFAULTS.reasoning };
+  }
+
+  /** Takes effect from the next message. What was said so far carries over. */
+  use(model: BrainModel = DEFAULTS.model, reasoning: string = DEFAULTS.reasoning): void {
+    this.#options.store.setNote("model", model);
+    this.#options.store.setNote("reasoning", reasoning);
+    this.#add(() => this.#renew());
+  }
+
+  /** Answers in the main channel, one message at a time. */
+  hear(message: string): void {
+    this.#add(() => this.#answer(message));
+  }
+
+  async close(): Promise<void> {
+    this.#closing = true;
+    clearTimeout(this.#idle);
+    await this.#open?.session.close();
+    await this.#queue;
+    await this.#open?.session.close(); // One that was still opening.
+    await this.#link.close();
+  }
+
+  #add(work: () => Promise<void>): void {
+    this.#queue = this.#queue.then(async () => {
+      if (!this.#closing) await work();
+    }).catch((error: unknown) => {
+      if (!this.#closing) this.#options.log(`Cortana: ${reasonOf(error)}`);
+    });
+  }
+
+  async #answer(message: string): Promise<void> {
+    const { store, redact, say, typing, onStuck, now, turnsPerSession = 40, idleMs = 6 * 3_600_000 } = this.#options;
+    clearTimeout(this.#idle);
+    const show = () => void typing().catch(() => {});
+    show();
+    const showing = setInterval(show, 8000); // Discord hides it after 10 seconds.
+    let recorded = false;
+    const attempt = async (): Promise<string> => {
+      const open = await this.#ready();
+      if (!recorded) store.addMessage({ speaker: "User", text: redact(message) });
+      recorded = true;
+      this.#message = message;
+      this.#calls = 0;
+      try {
+        return await this.#prompt(open, `<now>\n${now()}\n</now>\n\n${message}`);
+      } finally {
+        this.#message = undefined;
+        open.memory = this.#options.memory.forPrompt(); // It knows what it saved itself.
+      }
+    };
+    try {
+      let reply: string;
+      try {
+        reply = await attempt();
+      } catch (error) {
+        await this.#drop();
+        if (this.#closing) return;
+        this.#options.log(`Cortana's session failed: ${reasonOf(error)}`);
+        if (this.#calls) {
+          await say("⚠️ My session broke off partway through that. Anything I'd already started is in `/status`, so check there before asking again.");
+          return;
+        }
+        reply = await attempt(); // Nothing had happened yet, so it is safe to try again.
+      }
+      const text = redact(reply.trim()) || "Done.";
+      store.addMessage({ speaker: "Cortana", text });
+      await say(text);
+      if (this.#open && this.#open.turns >= turnsPerSession) this.#add(() => this.#renew());
+    } catch (error) {
+      await this.#drop();
+      if (!this.#closing) onStuck(message, redact(reasonOf(error)));
+    } finally {
+      clearInterval(showing);
+      if (!this.#closing) this.#idle = setTimeout(() => this.#add(() => this.#renew()), idleMs).unref();
+    }
+  }
+
+  async #prompt(open: Open, text: string): Promise<string> {
+    const limit = this.#options.turnMs ?? 180_000;
+    open.turns++;
+    this.#text = "";
+    const { refusals } = open.session;
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`no answer within ${Math.round(limit / 1000)} seconds`)), limit);
+    });
+    try {
+      const reason = await Promise.race([open.session.prompt(text), late]);
+      // Codex ends its turn when it is refused something, which is no fault of the session.
+      if (reason === "cancelled" && open.session.refusals > refusals) return this.#text.trim() || NOT_ALLOWED;
+      if (reason !== "end_turn") throw new Error(`the agent stopped early (${reason})`);
+      return this.#text;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /** The current session, or a new one if its settings or the saved facts have changed. */
+  async #ready(): Promise<Open> {
+    const { memory, store, dir, agents = AGENTS } = this.#options;
+    const { model, reasoning } = this.settings;
+    const key = `${model} ${reasoning}`;
+    const facts = memory.forPrompt();
+    if (this.#open?.key === key && this.#open.memory === facts) return this.#open;
+    await this.#drop();
+    const profile = profileFor(model, "");
+    const recent = store.messages().map(({ speaker, text }) => `${speaker}: ${clip(text, 1000)}`).join("\n");
+    const session = await AgentSession.open({
+      agent: agents[profile.agent],
+      cwd: dir,
+      settings: { model: profile.model, thought_level: reasoning, mode: profile.agent === "codex" ? "read-only" : "default" },
+      only: { instructions: instructions({ memory: facts, summary: store.note("summary") ?? "", recent }), server: this.#link.server },
+      onUpdate: (update) => (this.#text = nextText(this.#text, update)),
+    });
+    return (this.#open = { session, key, memory: facts, turns: 0 });
+  }
+
+  /** Opens a session ahead of time, which costs no quota. */
+  #warm(): void {
+    this.#add(async () => void (await this.#ready()));
+  }
+
+  /** Saves a summary and starts a clean session, so that replies stay quick and cheap. */
+  async #renew(): Promise<void> {
+    const open = this.#open;
+    try {
+      if (open?.turns) {
+        const summary = this.#options.redact((await this.#prompt(open, SUMMARISE)).trim());
+        if (summary) this.#options.store.setNote("summary", clip(summary.split("\n").slice(0, 20).join("\n"), 2500));
+      }
+    } catch (error) {
+      this.#options.log(`Cortana kept its earlier summary: ${reasonOf(error)}`); // The latest messages are saved anyway.
+    }
+    await this.#drop();
+    if (!this.#closing) await this.#ready();
+  }
+
+  async #drop(): Promise<void> {
+    const open = this.#open;
+    this.#open = undefined;
+    await open?.session.close();
+  }
+
+  async #call(tool: string, input: unknown): Promise<string> {
+    if (this.#message === undefined) return "You can only use tools while answering a message.";
+    this.#calls++;
+    if (tool === "start_task" && (input as { model?: unknown })?.model === "opencode" && !this.#named(/open\s?code/i)) {
+      return "OpenCode runs only when the user names it. Choose another model.";
+    }
+    return callTool(this.#options.tools, tool, input);
+  }
+
+  /** Whether the user said something themselves, now or recently, or has it saved. */
+  #named(words: RegExp): boolean {
+    const { store, memory } = this.#options;
+    const said = store.messages().filter(({ speaker }) => speaker === "User").map(({ text }) => text);
+    return [this.#message ?? "", memory.forPrompt(), ...said].some((text) => words.test(text));
+  }
+}
+
+const NOT_ALLOWED = "I can't run commands or touch files myself. I can start a task for an agent to do it, if you like.";
+
+const reasonOf = (error: unknown) => {
+  const { message } = (error ?? {}) as { message?: unknown };
+  return clip(typeof message === "string" && message ? message : JSON.stringify(error), 400);
+};

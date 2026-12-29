@@ -3,13 +3,16 @@ import { MODEL_NAMES, profileFor } from "../agents/profiles.ts";
 import { branchName } from "../branch-name.ts";
 import { PROTOCOL, type FinalState, type Hello, type JoinReply, type JoinRequest, type TaskEvent } from "../protocol.ts";
 import { HubStore, type HubTask } from "../store/hub-store.ts";
+import { BrainStore } from "../store/brain-store.ts";
+import { Brain, BRAIN_MODELS, type BrainOptions } from "./brain.ts";
 import { Cards } from "./cards.ts";
 import type { Chat, Command, Message } from "./chat.ts";
 import { chooseHost, findHost, type HostView } from "./choose-host.ts";
 import { Enrolment } from "./enrolment.ts";
 import { MAX_FACTS, Memory } from "./memory.ts";
 import { Relay } from "./relay.ts";
-import { clip, plain, redactor } from "./text.ts";
+import { clip, plain, redactor, split } from "./text.ts";
+import type { ToolHandlers, ToolInput } from "./tools.ts";
 import { hashKey, WorkerLink } from "./worker-link.ts";
 
 export interface HubOptions {
@@ -24,6 +27,8 @@ export interface HubOptions {
   database: string;
   /** Cortana's lasting facts, as a Markdown file. */
   memory: string;
+  /** Cortana's own session. Without it, only commands work. */
+  brain?: Pick<BrainOptions, "dir" | "socket" | "agents" | "turnsPerSession" | "idleMs" | "turnMs">;
   log?(line: string): void;
   statusEveryMs?: number;
   heartbeatMs?: number;
@@ -39,6 +44,9 @@ export class Hub {
   readonly #memory: Memory;
   readonly #enrolment = new Enrolment();
   #link!: WorkerLink;
+  #brain: Brain | undefined;
+  #brainStore: BrainStore | undefined;
+  #offering = false;
   readonly #missing = new Map<string, NodeJS.Timeout>();
   readonly #announced = new Set<string>();
   #closing = false;
@@ -75,6 +83,7 @@ export class Hub {
     );
     options.chat.onMessage((message) => hub.#message(message));
     for (const { name } of hub.#store.hosts()) hub.#lost(name); // Until each one connects.
+    if (options.brain) await hub.#startBrain(options.brain);
     return hub;
   }
 
@@ -86,10 +95,12 @@ export class Hub {
     this.#closing = true;
     this.#cards.close();
     for (const timer of this.#missing.values()) clearTimeout(timer);
+    await this.#brain?.close();
     await this.#link.close();
     await this.#relay.settle();
     await this.#options.chat.stop();
     this.#store.close();
+    this.#brainStore?.close();
   }
 
   #isOwner({ userId, guildId }: { userId: string; guildId: string | null }): boolean {
@@ -112,6 +123,8 @@ export class Hub {
         return this.#hosts(command.options);
       case "stop":
         return this.#stop(command);
+      case "brain":
+        return this.#changeBrain(command.options);
       case "memory":
         return this.#remembered();
       case "forget": {
@@ -123,7 +136,8 @@ export class Hub {
     }
   }
 
-  async #start({ project = "", prompt = "", model = "opus", reasoning = "medium", host: named }: Command["options"]): Promise<string> {
+  /** A title names the thread and the branch. Without one, the prompt does. Notes go to the agent only. */
+  async #start({ project = "", prompt = "", model = "opus", reasoning = "medium", host: named }: Command["options"], title = prompt, note = ""): Promise<string> {
     if (!this.#link.workers().length) return "No worker is connected. Start one with `cortana worker`.";
     const name = MODEL_NAMES.find((known) => known === model);
     if (!name) return `I don't know the model "${plain(model)}". Choose one of: ${MODEL_NAMES.join(", ")}.`;
@@ -136,12 +150,12 @@ export class Hub {
     const full = this.#store.active(host).length >= this.#link.hello(host)!.maxTasks;
     const task = { id: randomBytes(3).toString("hex"), project, host, prompt, model, reasoning };
     const { threadId, messageId } = await this.#options.chat.openThread(
-      clip(redactor(this.#options.secrets)(prompt).replace(/\s+/g, " "), 90),
+      clip(redactor(this.#options.secrets)(title).replace(/\s+/g, " "), 90),
       this.#relay.status({ ...task, state: "queued", branch: null }),
     );
     this.#store.add({ ...task, thread_id: threadId, status_id: messageId });
     const { id: taskId } = task;
-    if (!this.#link.send(host, { type: "start", taskId, project, prompt, branch: branchName(prompt), model: name, reasoning })) {
+    if (!this.#link.send(host, { type: "start", taskId, project, prompt: prompt + note, branch: branchName(title), model: name, reasoning })) {
       this.#fail(this.#store.get(taskId)!, "The worker disconnected before the task could start.");
     }
     return `${full ? "Queued" : "Started"} \`${taskId}\` on ${plain(host)} in <#${threadId}>.`;
@@ -284,7 +298,10 @@ export class Hub {
     const running = this.#store.active();
     const id = options.task?.trim();
     const task = id ? this.#store.get(id) : (this.#store.byThread(channelId) ?? (running.length === 1 ? running[0] : undefined));
-    if (!task) return id ? "There's no task with that ID. See `/status`." : "Say which task, or use this in its thread. See `/status`.";
+    return task ? this.#stopTask(task) : id ? "There's no task with that ID. See `/status`." : "Say which task, or use this in its thread. See `/status`.";
+  }
+
+  #stopTask(task: HubTask): string {
     if (task.state !== "queued" && task.state !== "running") return `\`${task.id}\` isn't running. It is ${task.state}.`;
     this.#store.setStopping(task.id, true);
     if (this.#link.send(task.host, { type: "stop", taskId: task.id })) return `Stopping \`${task.id}\`. I'll confirm in its thread.`;
@@ -322,11 +339,119 @@ export class Hub {
     }
   }
 
-  /** A reply in a task's thread goes straight to its agent. */
+  async #startBrain(brain: NonNullable<HubOptions["brain"]>): Promise<void> {
+    const { chat, database, secrets, log = () => {} } = this.#options;
+    this.#brainStore = new BrainStore(database);
+    this.#brain = await Brain.start({
+      ...brain,
+      store: this.#brainStore,
+      memory: this.#memory,
+      redact: redactor(secrets),
+      tools: this.#tools(),
+      now: () => this.#now(),
+      say: (text) => this.#post(text),
+      typing: () => chat.typing(),
+      onStuck: (message, reason) => void this.#stuck(message, reason).catch(() => log("could not say that Cortana is stuck")),
+      log,
+    });
+  }
+
+  async #post(text: string): Promise<void> {
+    for (const part of split(text)) await this.#options.chat.post(part);
+  }
+
+  #tools(): ToolHandlers {
+    const withTask = (id: string, use: (task: HubTask) => string) => {
+      const task = this.#store.get(id.trim());
+      return task ? use(task) : "There's no task with that ID. Use task_status to see them.";
+    };
+    return {
+      start_task: ({ title, kind, ...task }: ToolInput<"start_task">) => this.#start(task, title, kind === "light" ? KEEP_SMALL : ""),
+      message_task: ({ task: id, text }) =>
+        withTask(id, (task) => {
+          if (!this.#link.send(task.host, { type: "message", taskId: task.id, text })) return `${task.host} isn't connected, so it wasn't delivered.`;
+          this.#relay.say(task, `💬 Cortana passed this on: ${text}`);
+          return `Delivered. Its answer will appear in <#${task.thread_id}>.`;
+        }),
+      task_status: () => this.#store.recent(12).map(describe).join("\n") || "No tasks yet.",
+      stop_task: ({ task: id }) => withTask(id, (task) => this.#stopTask(task)),
+      remember: ({ fact }) => {
+        const result = this.#memory.add(fact);
+        return "saved" in result ? `Saved: ${result.saved}` : result.problem;
+      },
+      forget: ({ fact }) => {
+        const result = this.#memory.forget(fact);
+        return "forgot" in result ? `Forgot: ${result.forgot}` : result.problem;
+      },
+    };
+  }
+
+  /** What Cortana is shown with every message, so it never relies on an old picture. */
+  #now(): string {
+    const hosts = this.#hostViews();
+    const projects = new Map<string, string[]>();
+    for (const host of hosts) for (const name of host.projects) projects.set(name, [...(projects.get(name) ?? []), host.name]);
+    const active = this.#store.active();
+    return [
+      `Time: ${new Date().toLocaleString("en-GB", { dateStyle: "full", timeStyle: "short" })}`,
+      `Projects: ${[...projects].map(([name, on]) => `${name} (on ${on.join(", ")})`).join("; ") || "none available"}`,
+      "Macs:",
+      ...hosts.map((host) => {
+        if (!host.online) return `- ${host.name}: offline`;
+        const agents = host.agents?.map(({ id, ready }) => `${MODELS_OF[id] ?? id} ${ready ? "ready" : "not available"}`);
+        return `- ${host.name}: ${[
+          "online",
+          ...(host.paused ? ["paused"] : []),
+          ...(host.savingPower ? ["on battery, so only if the user names it"] : []),
+          `${host.active} of ${host.maxTasks} places used`,
+          agents?.join(", ") ?? "models still being checked",
+        ].join("; ")}`;
+      }),
+      "Tasks in progress:",
+      ...(active.length ? active.map(describe) : ["none"]),
+    ].join("\n");
+  }
+
+  #changeBrain({ model, reasoning }: Command["options"]): string {
+    if (!this.#brain) return "Cortana's chat is off on this hub.";
+    if (model === "reset") this.#brain.use();
+    else if (model || reasoning) {
+      const name = model ? BRAIN_MODELS.find((known) => known === model) : this.#brain.settings.model;
+      if (!name) return `I can run on: ${BRAIN_MODELS.join(", ")}.`;
+      this.#brain.use(name, reasoning);
+    }
+    const now = this.#brain.settings;
+    return `I ${model || reasoning ? "now run" : "run"} on ${now.model} at ${now.reasoning} reasoning.`;
+  }
+
+  /** Cortana never switches models by itself. It says what went wrong and lets you choose. */
+  async #stuck(message: string, reason: string): Promise<void> {
+    const brain = this.#brain!;
+    const { model } = brain.settings;
+    const text = `⚠️ I couldn't answer that. My ${model} session failed: ${plain(reason)}\nCommands such as \`/task\` still work.`;
+    if (this.#offering) return this.#post(text);
+    this.#offering = true;
+    try {
+      const other = model === "sol" ? "opus" : "sol";
+      const yes = `Switch to ${other}`;
+      const answer = await this.#cards.ask(clip(text, 1800), [yes, "Try again", "Not now"], 30 * 60_000);
+      if (answer === yes) brain.use(other);
+      if (answer === yes || answer === "Try again") brain.hear(message);
+    } finally {
+      this.#offering = false;
+    }
+  }
+
+  /** A reply in a task's thread goes straight to its agent. Anything in the main channel goes to Cortana. */
   async #message(message: Message): Promise<void> {
     if (!this.#isOwner(message)) return;
     const task = this.#store.byThread(message.channelId);
-    if (!task) return;
+    if (!task) {
+      if (!this.#brain || message.channelId !== this.#options.owner.channelId) return;
+      if (message.hasAttachments) await this.#post("I can't open attachments yet, so I only see your text.");
+      if (message.text.trim()) this.#brain.hear(message.text);
+      return;
+    }
     if (message.hasAttachments) this.#relay.say(task, "I can't pass attachments on yet, so the agent only gets your text.");
     if (!message.text.trim()) return;
     if (!this.#link.send(task.host, { type: "message", taskId: task.id, text: message.text })) {
@@ -364,5 +489,21 @@ export class Hub {
     this.#relay.show({ ...task, state }, { kind: "finished", state, text, commits: 0, files: [], uncommitted: 0 });
   }
 }
+
+const KEEP_SMALL =
+  "\n\nThis is meant to be a small change. If it turns out to need much more than that, stop before making it and explain what it would take.";
+
+/** The names Cortana knows each agent's models by. */
+const MODELS_OF: Record<string, string> = { claude: "opus/sonnet/haiku", codex: "sol", antigravity: "helium" };
+
+const describe = (task: HubTask) =>
+  [
+    `- ${task.id}: ${task.state}${task.stopping ? ", stop pending" : ""}`,
+    `${task.project} on ${task.host}`,
+    `${task.model}, ${task.reasoning}`,
+    ...(task.branch ? [`branch ${task.branch}`] : []),
+    `<#${task.thread_id}>`,
+    JSON.stringify(clip(task.prompt.replace(/\s+/g, " "), 160)),
+  ].join(" · ");
 
 const code = (names: string[]) => names.map((name) => `\`${name.replaceAll("`", "")}\``).join(", ");

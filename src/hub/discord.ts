@@ -15,6 +15,7 @@ import {
   type TextChannel,
 } from "discord.js";
 import { MODEL_NAMES } from "../agents/profiles.ts";
+import { BRAIN_MODELS } from "./brain.ts";
 import type { ButtonPress, Chat, Command, Message } from "./chat.ts";
 import { DISCORD_LIMIT, clip, split } from "./text.ts";
 
@@ -54,6 +55,13 @@ export const COMMANDS = [
         .setDescription("Revoke a host's access at once")
         .addStringOption(hostOption),
     ),
+  new SlashCommandBuilder()
+    .setName("brain")
+    .setDescription("Show or change the model Cortana itself runs on")
+    .addStringOption((o) =>
+      o.setName("model").setDescription("reset goes back to opus, medium").addChoices(...choices([...BRAIN_MODELS, "reset"])),
+    )
+    .addStringOption((o) => o.setName("reasoning").setDescription("Default: medium").addChoices(...choices(REASONING))),
   new SlashCommandBuilder().setName("memory").setDescription("Show what Cortana remembers"),
   new SlashCommandBuilder()
     .setName("forget")
@@ -146,6 +154,14 @@ export class DiscordChat implements Chat {
     const thread = await this.#client.channels.fetch(threadId);
     if (!thread?.isThread()) throw new Error("the task's thread is gone");
     await thread.send(text);
+  }
+
+  async post(text: string): Promise<void> {
+    await (await this.#channel()).send(text);
+  }
+
+  async typing(): Promise<void> {
+    await (await this.#channel()).sendTyping();
   }
 
   async sendCard(text: string, buttons: { id: string; label: string }[]): Promise<string> {

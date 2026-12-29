@@ -9,6 +9,8 @@ export interface OpenSession {
   settings: Settings;
   resumeId?: string | undefined;
   onUpdate(update: acp.SessionUpdate): void;
+  /** Turns a coding agent into one that can only use the tools of one server. */
+  only?: { instructions: string; server: acp.McpServerStdio };
 }
 
 /** One agent process holding one conversation. */
@@ -20,6 +22,9 @@ export class AgentSession {
   readonly canSteer: boolean;
   readonly #process: AgentProcess;
   readonly #ctx: acp.ClientContext;
+  /** Instructions the agent couldn't take as a system prompt, to go with the first message. */
+  #preface = "";
+  #refusals = { count: 0 };
 
   private constructor(
     id: string,
@@ -35,14 +40,19 @@ export class AgentSession {
     this.canSteer = canSteer;
   }
 
-  static async open({ agent, cwd, settings, resumeId, onUpdate }: OpenSession): Promise<AgentSession> {
+  static async open({ agent, cwd, settings, resumeId, onUpdate, only }: OpenSession): Promise<AgentSession> {
     const child = startAgentProcess(agent, cwd);
+    const calls = new Map<string, acp.ToolCall>();
+    const refusals = { count: 0 };
     let listening = false; // Resuming may replay history, which is not news.
     const { agent: ctx } = acp
       .client({ name: "cortana" })
       .onRequest(acp.methods.client.session.requestPermission, ({ params }) => {
         // Tasks run with full autonomy. Agents still ask, so this is where a project could require approval.
-        const option = ["allow_once", "allow_always"]
+        // A session limited to its own tools is refused everything else.
+        const refused = only && !isOwnTool(params, calls.get(params.toolCall.toolCallId), only.server.name);
+        if (refused) refusals.count++;
+        const option = (refused ? ["reject_once"] : ["allow_once", "allow_always"])
           .map((kind) => params.options.find((o) => o.kind === kind))
           .find(Boolean);
         return option
@@ -50,10 +60,13 @@ export class AgentSession {
           : { outcome: { outcome: "cancelled" } };
       })
       .onNotification(acp.methods.client.session.update, ({ params }) => {
-        if (listening) onUpdate(params.update);
+        const { update } = params;
+        if (only && update.sessionUpdate === "tool_call") calls.set(update.toolCallId, update);
+        if (listening) onUpdate(update);
       })
       .connect(child.stream);
 
+    let preface = "";
     const setUp = async () => {
       const init = await ctx.request(acp.methods.agent.initialize, {
         protocolVersion: acp.PROTOCOL_VERSION,
@@ -66,14 +79,27 @@ export class AgentSession {
         const resumed = await ctx.request(acp.methods.agent.session.resume, { sessionId: id, cwd, mcpServers: [] });
         options = resumed.configOptions ?? [];
       } else {
-        const created = await ctx.request(acp.methods.agent.session.new, { cwd, mcpServers: [] });
+        const takesPrompt = !!init.agentCapabilities?.sessionCapabilities?.systemPrompt?.mode?.override;
+        const created = await ctx.request(acp.methods.agent.session.new, {
+          cwd,
+          mcpServers: only ? [only.server] : [],
+          ...(only && takesPrompt
+            ? { systemPrompt: { mode: "override", content: [{ type: "text", text: only.instructions }] } }
+            : {}),
+          // Claude Code can drop its own tools altogether, and ignore your personal settings.
+          ...(only ? { _meta: { claudeCode: { options: { tools: [], settingSources: [], strictMcpConfig: true } } } } : {}),
+        });
+        if (only && !takesPrompt) preface = `<instructions>\n${only.instructions}\n</instructions>\n\n`;
         id = created.sessionId;
         options = created.configOptions ?? [];
       }
       const applied = await configure(ctx, id, options, settings);
       listening = true;
       const steering = init._meta?.steering as { supported?: boolean } | undefined;
-      return new AgentSession(id, child, ctx, applied, steering?.supported === true);
+      const session = new AgentSession(id, child, ctx, applied, steering?.supported === true);
+      session.#preface = preface;
+      session.#refusals = refusals;
+      return session;
     };
     try {
       return await child.during(setUp());
@@ -83,7 +109,14 @@ export class AgentSession {
     }
   }
 
-  async prompt(text: string): Promise<acp.StopReason> {
+  /** How many requests were refused because the session is limited to its own tools. */
+  get refusals(): number {
+    return this.#refusals.count;
+  }
+
+  async prompt(message: string): Promise<acp.StopReason> {
+    const text = this.#preface + message;
+    this.#preface = "";
     const turn = this.#ctx.request(acp.methods.agent.session.prompt, {
       sessionId: this.id,
       prompt: [{ type: "text", text }],
@@ -114,4 +147,22 @@ export class AgentSession {
   close(): Promise<void> {
     return this.#process.stop();
   }
+}
+
+/**
+ * Whether a request is for a tool of the given server. It goes by the fields the agents fill in
+ * themselves, never by text such as a title, which a shell command could imitate.
+ */
+export function isOwnTool(request: acp.RequestPermissionRequest, call: acp.ToolCall | undefined, server: string): boolean {
+  const claude = request.toolCall._meta?.claudeCode as { toolName?: string; mcpServer?: { name?: string } } | undefined;
+  if (claude) return claude.mcpServer?.name === server && !!claude.toolName?.startsWith(`mcp__${server}__`);
+  const input = call?.rawInput as { server?: string } | undefined;
+  return request._meta?.is_mcp_tool_approval === true && call?._meta?.is_mcp_tool_call === true && input?.server === server;
+}
+
+/** Keeps only what the agent said after its last action, which is its answer. */
+export function nextText(text: string, update: acp.SessionUpdate): string {
+  if (update.sessionUpdate === "tool_call") return "";
+  if (update.sessionUpdate === "agent_message_chunk" && update.content.type === "text") return text + update.content.text;
+  return text;
 }
