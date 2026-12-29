@@ -16,12 +16,20 @@ You need Node 24 and at least one of the four agents installed and signed in. `/
 
 **2. Copy three IDs.** In Discord, turn on Developer Mode under Settings > Advanced. Then right-click your server, the channel for Cortana, and your own name, and choose **Copy ID** for each.
 
-**3. Connect it.** The token is asked for separately and not shown.
+**3. Connect it.** Put the IDs in a file called `.env` in this folder. Git ignores it, and you can change the IDs there later.
+
+```
+SERVER_ID=...
+CHANNEL_ID=...
+USER_ID=...
+```
+
+The token is asked for separately and not shown. Don't put it in `.env`.
 
 ```bash
 npm install
 npm run cortana -- init
-npm run cortana -- discord --server SERVER_ID --channel CHANNEL_ID --owner YOUR_ID
+npm run cortana -- discord
 ```
 
 **4. Add a project.** It must be a git repository with at least one commit.

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "node:test";
@@ -7,7 +7,7 @@ import { agentEnv } from "../src/agents/commands.ts";
 import { newest } from "../src/agents/profiles.ts";
 import { expiryWarning } from "../src/agents/readiness.ts";
 import { branchName } from "../src/branch-name.ts";
-import { Home } from "../src/config.ts";
+import { discordFrom, Home } from "../src/config.ts";
 import { split } from "../src/hub/text.ts";
 import { taskStart } from "../src/protocol.ts";
 
@@ -60,6 +60,21 @@ it("splits text without losing any, and keeps code blocks closed", () => {
   }
   for (let n = 0; n < 200; n++) assert.ok(parts.some((part) => part.includes(`const line${n} = ${n};`)));
   assert.deepEqual(split(""), []);
+});
+
+it("takes Discord IDs from .env before saved ones", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "cortana-env-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, ".env");
+  const [a, b, c, d] = ["1", "2", "3", "4"].map((n) => n.repeat(18)) as [string, string, string, string];
+  const saved = { guildId: a, channelId: b, ownerId: c };
+  assert.equal(discordFrom(undefined, file), undefined);
+  assert.deepEqual(discordFrom(saved, file), saved);
+  writeFileSync(file, `# where\nSERVER_ID="${d}"\nCHANNEL_ID=\n`);
+  assert.deepEqual(discordFrom(saved, file), { ...saved, guildId: d });
+  assert.throws(() => discordFrom(undefined, file), /not valid/); // Only one of three is known.
+  writeFileSync(file, "USER_ID=me\n");
+  assert.throws(() => discordFrom(saved, file), /must be a Discord ID/);
 });
 
 it("keeps settings private and does not overwrite them", (t) => {
