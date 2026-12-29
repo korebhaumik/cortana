@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { randomBytes, randomInt } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { connect, createServer, type AddressInfo, type Socket } from "node:net";
 import { tmpdir } from "node:os";
@@ -24,6 +24,24 @@ export const FAKE_AGENTS = {
   antigravity: fake("antigravity"),
   opencode: fake("opencode"),
 };
+
+/**
+ * A block of 100 ports for this test file alone, so that a hub can restart on its port while other
+ * files run. Holding the first port reserves the block. macOS hands out higher ones by itself.
+ */
+async function reservePorts(): Promise<number> {
+  for (let first = 20_000; first < 45_000; first += 100) {
+    const holder = createServer().unref();
+    const free = await new Promise<boolean>((resolve) => {
+      holder.once("error", () => resolve(false));
+      holder.listen(first, "127.0.0.1", () => resolve(true));
+    });
+    if (free) return first + 1;
+  }
+  throw new Error("no free ports");
+}
+let port = await reservePorts();
+export const nextPort = () => port++;
 
 const PLUGGED_IN = async () => ({ portable: false, onBattery: false });
 
@@ -124,8 +142,7 @@ export async function setUp(
   git("commit", "-q", "-m", "chore: start");
 
   const chat = new FakeChat();
-  // Below the range that macOS hands out by itself, so that a hub can restart on the same port.
-  const startHub = (port = randomInt(20_000, 45_000)) =>
+  const startHub = (port = nextPort()) =>
     Hub.start({ chat, owner: OWNER, port, local: { name: "air", key: KEY }, address: () => "127.0.0.1", secrets: [KEY], database: join(dir, "hub.db"), memory: join(dir, "memory.md"), statusEveryMs: 10, ...hubOptions });
   const env = { chat, dir, repo, git, hub: await startHub(), startHub, worker: undefined as unknown as Worker, startWorker, secondMac };
   const others: Worker[] = [];

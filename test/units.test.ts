@@ -3,6 +3,9 @@ import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "node:test";
+import { WebSocket } from "ws";
+import { nextPort } from "./helpers.ts";
+import { WorkerLink } from "../src/hub/worker-link.ts";
 import { agentEnv } from "../src/agents/commands.ts";
 import { newest } from "../src/agents/profiles.ts";
 import { expiryWarning } from "../src/agents/readiness.ts";
@@ -124,4 +127,27 @@ it("keeps settings private and does not overwrite them", (t) => {
 it("drops links to files on the Mac, and keeps real ones", () => {
   assert.equal(withoutLocalLinks("**[a.js:2](/private/x/a.js:2)** and [b](file:///x/b)"), "**a.js:2** and b");
   assert.equal(withoutLocalLinks("[docs](https://example.com/a) and [c](src/c.ts)"), "[docs](https://example.com/a) and [c](src/c.ts)");
+});
+
+it("closes the hub's port while workers keep connecting", async () => {
+  let going = true;
+  const port = nextPort();
+  const knock = async () => {
+    while (going) {
+      const socket = new WebSocket(`ws://127.0.0.1:${port}`, { headers: { authorization: "Bearer x" } });
+      socket.on("error", () => {});
+      await new Promise((resolve) => socket.once("close", resolve));
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+  };
+  const knocking = [knock(), knock(), knock(), knock()];
+  const nothing = () => {};
+  for (let n = 0; n < 150; n++) {
+    const link = new WorkerLink({ port, hostFor: () => "air", joinOpen: () => false, onJoin: nothing, onHello: nothing, onReady: nothing, onLost: nothing, onEvent: nothing });
+    await link.start();
+    await new Promise((resolve) => setTimeout(resolve, n % 8));
+    await link.close();
+  }
+  going = false;
+  await Promise.all(knocking);
 });
