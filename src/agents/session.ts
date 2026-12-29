@@ -1,0 +1,107 @@
+import * as acp from "@agentclientprotocol/sdk";
+import type { AgentCommand } from "./commands.ts";
+import { startAgentProcess, type AgentProcess } from "./process.ts";
+import { configure, type Settings } from "./settings.ts";
+
+export interface OpenSession {
+  agent: AgentCommand;
+  cwd: string;
+  settings: Settings;
+  resumeId?: string | undefined;
+  onUpdate(update: acp.SessionUpdate): void;
+}
+
+/** One agent process holding one conversation. */
+export class AgentSession {
+  readonly id: string;
+  readonly #process: AgentProcess;
+  readonly #ctx: acp.ClientContext;
+  readonly #canSteer: boolean;
+
+  private constructor(id: string, process: AgentProcess, ctx: acp.ClientContext, canSteer: boolean) {
+    this.id = id;
+    this.#process = process;
+    this.#ctx = ctx;
+    this.#canSteer = canSteer;
+  }
+
+  static async open({ agent, cwd, settings, resumeId, onUpdate }: OpenSession): Promise<AgentSession> {
+    const child = startAgentProcess(agent, cwd);
+    let listening = false; // Resuming may replay history, which is not news.
+    const { agent: ctx } = acp
+      .client({ name: "cortana" })
+      .onRequest(acp.methods.client.session.requestPermission, ({ params }) => {
+        // Tasks run with full autonomy. Agents still ask, so this is where a project could require approval.
+        const option = ["allow_once", "allow_always"]
+          .map((kind) => params.options.find((o) => o.kind === kind))
+          .find(Boolean);
+        return option
+          ? { outcome: { outcome: "selected", optionId: option.optionId } }
+          : { outcome: { outcome: "cancelled" } };
+      })
+      .onNotification(acp.methods.client.session.update, ({ params }) => {
+        if (listening) onUpdate(params.update);
+      })
+      .connect(child.stream);
+
+    const setUp = async () => {
+      const init = await ctx.request(acp.methods.agent.initialize, {
+        protocolVersion: acp.PROTOCOL_VERSION,
+        clientInfo: { name: "cortana", version: "0.0.0" },
+        clientCapabilities: {},
+      });
+      let id = resumeId;
+      let options: acp.SessionConfigOption[];
+      if (id) {
+        const resumed = await ctx.request(acp.methods.agent.session.resume, { sessionId: id, cwd, mcpServers: [] });
+        options = resumed.configOptions ?? [];
+      } else {
+        const created = await ctx.request(acp.methods.agent.session.new, { cwd, mcpServers: [] });
+        id = created.sessionId;
+        options = created.configOptions ?? [];
+      }
+      await configure(ctx, id, options, settings);
+      listening = true;
+      const steering = init._meta?.steering as { supported?: boolean } | undefined;
+      return new AgentSession(id, child, ctx, steering?.supported === true);
+    };
+    try {
+      return await child.during(setUp());
+    } catch (error) {
+      await child.stop();
+      throw error;
+    }
+  }
+
+  async prompt(text: string): Promise<acp.StopReason> {
+    const turn = this.#ctx.request(acp.methods.agent.session.prompt, {
+      sessionId: this.id,
+      prompt: [{ type: "text", text }],
+    });
+    return (await this.#process.during(turn)).stopReason;
+  }
+
+  /** Adds a message to the running turn. False means the caller should send it as the next turn. */
+  async steer(text: string): Promise<boolean> {
+    if (!this.#canSteer) return false;
+    try {
+      const reply = await this.#ctx.request<{ outcome?: string }>("_session/steering", {
+        sessionId: this.id,
+        prompt: [{ type: "text", text }],
+        _meta: { steering: { idleBehavior: "promptRequired" } },
+      });
+      return reply.outcome === "injected";
+    } catch {
+      return false;
+    }
+  }
+
+  async cancel(): Promise<void> {
+    await this.#process.noteCommands().catch(() => {});
+    await this.#ctx.notify(acp.methods.agent.session.cancel, { sessionId: this.id });
+  }
+
+  close(): Promise<void> {
+    return this.#process.stop();
+  }
+}

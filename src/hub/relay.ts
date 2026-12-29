@@ -1,0 +1,95 @@
+import type { TaskEvent } from "../protocol.ts";
+import type { HubTask } from "../store/hub-store.ts";
+import type { Chat } from "./chat.ts";
+import { clip, plain, split } from "./text.ts";
+
+const ICONS = { queued: "⏳", running: "⚙️", done: "✅", failed: "❌", stopped: "⏹️", interrupted: "⚠️" };
+
+/** Shows task progress as one edited post, and answers as messages in the task's thread. */
+export class Relay {
+  readonly #chat: Chat;
+  readonly #redact: (text: string) => string;
+  readonly #everyMs: number;
+  readonly #log: (line: string) => void;
+  readonly #activity = new Map<string, string>();
+  readonly #timers = new Map<string, NodeJS.Timeout>();
+  #sending = Promise.resolve();
+
+  constructor(chat: Chat, redact: (text: string) => string, log: (line: string) => void, everyMs = 3000) {
+    this.#chat = chat;
+    this.#redact = redact;
+    this.#log = log;
+    this.#everyMs = everyMs;
+  }
+
+  status(task: Pick<HubTask, "id" | "project" | "host" | "prompt" | "model" | "reasoning" | "state" | "branch">): string {
+    const activity = task.state === "running" ? this.#activity.get(task.id) : undefined;
+    return [
+      `${ICONS[task.state]} **${plain(clip(this.#redact(task.prompt), 200))}**`,
+      `\`${task.id}\` · ${plain(task.project)} on ${plain(task.host)} · ${plain(task.model)}, ${plain(task.reasoning)} · ${task.state}`,
+      ...(task.branch ? [`Branch \`${task.branch}\``] : []),
+      ...(activity ? [`Now: ${activity}`] : []),
+    ].join("\n");
+  }
+
+  show(task: HubTask, event: TaskEvent): void {
+    switch (event.kind) {
+      case "running":
+        this.#activity.delete(task.id);
+        this.#refresh(task, true);
+        break;
+      case "activity":
+        this.#activity.set(task.id, plain(clip(this.#redact(event.text), 150)));
+        this.#refresh(task, false);
+        break;
+      case "notice":
+        this.say(task, event.text);
+        break;
+      case "finished":
+        this.#activity.delete(task.id);
+        this.#refresh(task, true);
+        this.say(task, `${ICONS[event.state]} ${event.text}\n\n${result(event)}`.trim());
+        break;
+    }
+  }
+
+  say(task: HubTask, text: string): void {
+    for (const part of split(this.#redact(text))) this.#queue(() => this.#chat.send(task.thread_id, part));
+  }
+
+  /** Waits for everything queued so far. */
+  async settle(): Promise<void> {
+    for (const timer of this.#timers.values()) clearTimeout(timer);
+    this.#timers.clear();
+    await this.#sending;
+  }
+
+  #refresh(task: HubTask, now: boolean): void {
+    const edit = () => {
+      this.#timers.delete(task.id);
+      this.#queue(() => this.#chat.editStatus(task.status_id, this.status(task)));
+    };
+    if (now) {
+      clearTimeout(this.#timers.get(task.id));
+      edit();
+    } else if (!this.#timers.has(task.id)) {
+      this.#timers.set(task.id, setTimeout(edit, this.#everyMs));
+    }
+  }
+
+  /** One at a time, so messages arrive in order. */
+  #queue(work: () => Promise<void>): void {
+    this.#sending = this.#sending.then(work).catch((error: unknown) => {
+      this.#log(`Discord did not accept a message: ${error instanceof Error ? error.message : "unknown error"}`);
+    });
+  }
+}
+
+function result({ branch, commits, files, uncommitted }: Extract<TaskEvent, { kind: "finished" }>): string {
+  if (!branch) return "";
+  const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
+  return [
+    `Branch \`${branch}\`: ${count(commits, "commit")}, ${count(files.length, "file")} changed.`,
+    ...(uncommitted ? [`⚠️ ${count(uncommitted, "uncommitted change")} left in the worktree.`] : []),
+  ].join("\n");
+}

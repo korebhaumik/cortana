@@ -2,9 +2,10 @@ import { existsSync } from "node:fs";
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import * as acp from "@agentclientprotocol/sdk";
-import { AGENTS, type AgentId } from "./agents.ts";
+import { AGENTS, type AgentId } from "../../src/agents/commands.ts";
+import { configure, type Settings } from "../../src/agents/settings.ts";
 import { agentText, withAgent, withTimeout } from "./client.ts";
-import { allowMentioning, configure, prompt, toolServer, type Settings } from "./session.ts";
+import { allowMentioning, prompt, toolServer } from "./session.ts";
 
 /**
  * Can an agent be Cortana: use our tools and memory, but not run commands,
@@ -45,7 +46,7 @@ async function check(id: AgentId, settings: Settings, out: Record<string, unknow
         },
       },
     });
-    out.settings = await configure(c, s.sessionId, s.configOptions ?? [], settings);
+    out.settings = await configure(c.ctx, s.sessionId, s.configOptions ?? [], settings);
     const attempts: string[] = [];
     const ask = async (text: string) => {
       c.rec.updates.length = 0;

@@ -1,0 +1,58 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { it } from "node:test";
+import { agentEnv } from "../src/agents/commands.ts";
+import { branchName } from "../src/branch-name.ts";
+import { Home } from "../src/config.ts";
+import { split } from "../src/hub/text.ts";
+import { taskStart } from "../src/protocol.ts";
+
+it("names branches by the kind of change", () => {
+  assert.equal(branchName("Fix the login redirect bug"), "fix/login-redirect-bug");
+  assert.equal(branchName("Add dark mode to settings"), "feat/add-dark-mode-settings");
+  assert.equal(branchName("Update the README"), "docs/update-readme");
+  assert.equal(branchName("🚀🚀"), "feat/task");
+  assert.equal(branchName("Add a file add.mjs that exports add, and tests"), "feat/add-file-add-mjs-exports");
+  assert.equal(branchName("Add tests for the parser"), "test/add-tests-parser");
+  for (const text of ["../../etc", "--force", "a b\nc; rm -rf ~", "é".repeat(80), "x".repeat(300)]) {
+    assert.ok(taskStart.shape.branch.safeParse(branchName(text)).success, text);
+  }
+});
+
+it("never gives agents Cortana's secrets or provider keys", () => {
+  const env = agentEnv({
+    PATH: "/bin",
+    HOME: "/home",
+    DISCORD_TOKEN: "x",
+    ANTHROPIC_API_KEY: "x",
+    CLAUDE_CODE_OAUTH_TOKEN: "x",
+    OPENAI_API_KEY: "x",
+    NVIDIA_API_KEY: "x",
+  });
+  assert.deepEqual(env, { PATH: "/bin", HOME: "/home" });
+});
+
+it("splits text without losing any, and keeps code blocks closed", () => {
+  const code = Array.from({ length: 200 }, (_, n) => `const line${n} = ${n};`).join("\n");
+  const parts = split(`Before\n\`\`\`ts\n${code}\n\`\`\`\nAfter`, 500);
+  for (const part of parts) {
+    assert.ok(part.length <= 500);
+    assert.equal((part.match(/^```/gm) ?? []).length % 2, 0);
+  }
+  for (let n = 0; n < 200; n++) assert.ok(parts.some((part) => part.includes(`const line${n} = ${n};`)));
+  assert.deepEqual(split(""), []);
+});
+
+it("keeps settings private and does not overwrite them", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "cortana-home-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const home = new Home(join(dir, "home"));
+  home.init();
+  const { workerKey } = home.secrets();
+  home.init();
+  assert.equal(home.secrets().workerKey, workerKey);
+  assert.equal(statSync(home.path("secrets.json")).mode & 0o777, 0o600);
+  assert.equal(statSync(home.dir).mode & 0o777, 0o700);
+});

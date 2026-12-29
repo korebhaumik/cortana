@@ -1,10 +1,9 @@
 import { fileURLToPath } from "node:url";
 import * as acp from "@agentclientprotocol/sdk";
-import type { AgentId } from "./agents.ts";
+import type { AgentId } from "../../src/agents/commands.ts";
+import type { Settings } from "../../src/agents/settings.ts";
 import type { Connection, PermissionPolicy } from "./client.ts";
 
-type Category = "model" | "thought_level" | "mode";
-export type Settings = Partial<Record<Category, string>>;
 
 /** Mode is each agent's normal one: the probe answers permission requests itself. */
 export const LIGHT: Record<AgentId, Settings> = {
@@ -21,31 +20,6 @@ export function toolServer(ticket: string): acp.McpServer {
     args: [fileURLToPath(new URL("./tool-server.ts", import.meta.url))],
     env: [{ name: "PROBE_TICKET", value: ticket }],
   };
-}
-
-/** Applies settings by category, since each agent names its options differently. */
-export async function configure(
-  { ctx }: Connection,
-  sessionId: string,
-  options: acp.SessionConfigOption[],
-  settings: Settings,
-): Promise<Record<string, string>> {
-  let current = options;
-  const read = (category: string) => current.find((o) => o.category === category);
-  for (const category of ["model", "thought_level", "mode"] as const) {
-    const value = settings[category];
-    const option = read(category);
-    if (!value || !option) continue;
-    const reply = await ctx.request(acp.methods.agent.session.setConfigOption, {
-      sessionId,
-      configId: option.id,
-      value,
-    });
-    current = reply.configOptions;
-  }
-  return Object.fromEntries(
-    Object.keys(settings).map((c) => [c, String(read(c)?.currentValue ?? "not offered")]),
-  );
 }
 
 export const prompt = ({ ctx }: Connection, sessionId: string, text: string) =>
