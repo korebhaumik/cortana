@@ -3,9 +3,12 @@ import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { z } from "zod";
+import { checkAgent } from "./agents/readiness.ts";
 import { configSchema, Home } from "./config.ts";
 import { DiscordChat } from "./hub/discord.ts";
 import { Hub } from "./hub/hub.ts";
+import { hubUrl, tailscaleAddress } from "./network.ts";
+import { join } from "./worker/join.ts";
 import { Worker } from "./worker/worker.ts";
 import { git } from "./worker/git.ts";
 
@@ -14,7 +17,8 @@ cortana discord --server ID --channel ID --owner ID
                                                  connect your bot; asks for its token
 cortana project NAME FOLDER [--base BRANCH]      let tasks use a git repository
 cortana hub                                      run the Discord side
-cortana worker                                   run tasks on this Mac`;
+cortana worker                                   run tasks on this Mac
+cortana worker join HUB CODE                     let a hub on another Mac use this one`;
 
 const { positionals, values } = parseArgs({
   allowPositionals: true,
@@ -58,14 +62,15 @@ async function main([command, ...args]: string[]): Promise<void> {
       return console.log(`Added ${name}: ${path}. Restart the worker to use it.`);
     }
     case "hub": {
-      const { hub } = home.config();
+      const { hub, worker } = home.config();
       const { discordToken, workerKey } = home.secrets();
       if (!hub.discord || !discordToken) throw new Error('Discord is not set up. Run "cortana discord" first.');
       const running = await Hub.start({
         chat: new DiscordChat(discordToken, hub.discord, log),
         owner: hub.discord,
         port: hub.port,
-        key: workerKey,
+        local: { name: worker.name, key: workerKey },
+        address: tailscaleAddress,
         secrets: [discordToken, workerKey],
         database: home.path("hub.db"),
         log,
@@ -74,13 +79,14 @@ async function main([command, ...args]: string[]): Promise<void> {
       return closeOnSignal(() => running.close());
     }
     case "worker": {
+      if (args[0] === "join") return joinHub(args[1], args[2]);
       const { hub, worker } = home.config();
       for (const [name, { path }] of Object.entries(worker.projects)) {
         if (!existsSync(path)) throw new Error(`Project ${name} points to ${path}, which doesn't exist.`);
       }
       const running = new Worker({
         config: worker,
-        hubUrl: `ws://127.0.0.1:${hub.port}`,
+        hubUrl: hubUrl(worker.hub ?? "127.0.0.1", hub.port),
         key: home.secrets().workerKey,
         database: home.path("worker.db"),
         worktrees: home.path("worktrees"),
@@ -93,6 +99,21 @@ async function main([command, ...args]: string[]): Promise<void> {
       console.log(USAGE);
       if (command) process.exitCode = 1;
   }
+}
+
+async function joinHub(hub?: string, code?: string): Promise<void> {
+  if (!hub || !code) throw new Error(USAGE);
+  home.init();
+  const config = home.config();
+  const { name, projects } = config.worker;
+  const address = hubUrl(hub, config.hub.port);
+  console.log("Checking this Mac's agents...");
+  const agents = await Promise.all((["claude", "codex", "antigravity", "opencode"] as const).map((id) => checkAgent(id)));
+  const { workerKey: key } = home.secrets();
+  console.log("Confirm this Mac in Discord.");
+  const accepted = await join({ hubUrl: address, code, key, name, projects: Object.keys(projects), agents });
+  home.saveConfig({ ...config, worker: { ...config.worker, hub } });
+  console.log(`Joined as ${accepted}. Start it with: cortana worker`);
 }
 
 function closeOnSignal(close: () => Promise<void>): void {

@@ -93,9 +93,9 @@ export class Worker {
     }, 15_000);
     socket.on("pong", () => (alive = true));
     socket.on("open", () => {
-      const { name, projects, maxTasks } = config;
+      const { projects, maxTasks } = config;
       const taskIds = this.#store.ids();
-      this.#send({ type: "hello", protocol: PROTOCOL, host: name, projects: Object.keys(projects), maxTasks, taskIds });
+      this.#send({ type: "hello", protocol: PROTOCOL, projects: Object.keys(projects), maxTasks, taskIds });
     });
     socket.on("message", (data) => {
       let message: ToWorker;
@@ -106,8 +106,15 @@ export class Worker {
       }
       this.#receive(message);
     });
-    socket.on("error", (error) => log?.(`hub connection: ${error.message}`));
-    socket.on("close", () => {
+    socket.on("error", (error) =>
+      log?.(
+        error.message.includes("401")
+          ? "the hub doesn't accept this Mac. If it was removed, join again with a code from /hosts add"
+          : `hub connection: ${error.message}`,
+      ),
+    );
+    socket.on("close", (_code, reason) => {
+      if (reason.length) log?.(reason.toString());
       clearInterval(heartbeat);
       this.#welcomed = false;
       if (!this.#closed) this.#retry = setTimeout(() => this.#connect(), retryMs);
