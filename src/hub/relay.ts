@@ -27,7 +27,7 @@ export class Relay {
     this.#everyMs = everyMs;
   }
 
-  status(task: Pick<HubTask, "id" | "project" | "host" | "prompt" | "model" | "reasoning" | "state" | "branch"> & Partial<Pick<HubTask, "stopping" | "question">>): string {
+  status(task: Pick<HubTask, "id" | "project" | "host" | "prompt" | "model" | "reasoning" | "state" | "branch"> & Partial<Pick<HubTask, "stopping" | "question" | "pr">>): string {
     const active = task.state === "running" || task.state === "queued";
     const offline = active && this.#offline.has(task.host);
     const activity = task.state === "running" && !offline && !task.question ? this.#activity.get(task.id) : undefined;
@@ -35,6 +35,7 @@ export class Relay {
       `${ICONS[task.state]} **${plain(clip(this.#redact(task.prompt), 200))}**`,
       `\`${task.id}\` · ${plain(task.project)} on ${plain(task.host)} · ${plain(task.model)}, ${plain(task.reasoning)} · ${task.state}`,
       ...(task.branch ? [`Branch \`${task.branch}\``] : []),
+      ...(task.pr ? [`Draft pull request: <${task.pr}>`] : []),
       ...(activity ? [`Now: ${activity}`] : []),
       ...(active && task.question ? ["❓ Waiting for your answer in the thread"] : []),
       ...(offline ? [`🔌 ${plain(task.host)} is offline${task.stopping ? ", stop pending" : ""}`] : []),
@@ -156,10 +157,12 @@ export class Relay {
 
 const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
 
-function result({ branch, commits, files, uncommitted }: Extract<TaskEvent, { kind: "finished" }>): string {
+function result({ branch, commits, files, uncommitted, pr }: Extract<TaskEvent, { kind: "finished" }>): string {
   if (!branch) return "";
   return [
     `Branch \`${branch}\`: ${count(commits, "commit")}, ${count(files.length, "file")} changed.`,
     ...(uncommitted ? [`⚠️ ${count(uncommitted, "uncommitted change")} left in the worktree.`] : []),
+    ...(pr?.url ? [`Draft pull request: <${pr.url}>`] : []),
+    ...(pr?.note ? [`No pull request: ${pr.note}.`] : []),
   ].join("\n");
 }

@@ -8,6 +8,7 @@ import { AgentSession, nextText } from "../agents/session.ts";
 import type { WorkerConfig } from "../config.ts";
 import type { AnswerMessage, FileLink, FinalState, TaskEvent, TaskStart } from "../protocol.ts";
 import type { WorkerStore, WorkerTask } from "../store/worker-store.ts";
+import { DESCRIBE, openPullRequest } from "./pull-request.ts";
 import { saveFiles, type Fetch } from "./files.ts";
 import { createReviewTree, createWorktree, diffOf, summarize, type WorkSummary, type Worktree } from "./git.ts";
 
@@ -41,6 +42,8 @@ interface Run {
   session?: AgentSession;
   waiting: string[];
   ending?: { state: FinalState; reason: string };
+  /** The work is done, and only the pull request is left. Messages now wait for the next run. */
+  finishing?: boolean;
   question?: { id: string; settle(answer: Answer, how: string): void };
 }
 
@@ -52,6 +55,7 @@ export interface RunnerOptions {
   worktrees: string;
   attachments: string;
   fetch?: Fetch;
+  gh?: string;
   answerMs: number;
   emit(taskId: string, event: TaskEvent): void;
 }
@@ -122,7 +126,7 @@ export class Runner {
     if (run) {
       if (run.ending) return emit(taskId, { kind: "notice", text: "This task is stopping. Send that again once it has." });
       if (run.question) return run.question.settle({ text }, "Answered in your own words");
-      if (await run.session?.steer(text)) return;
+      if (!run.finishing && (await run.session?.steer(text))) return;
       // The run may have finished while we asked. If so, this message starts the next one.
       if (this.#runs.get(taskId) !== run) return this.message(taskId, text);
       run.waiting.push(text);
@@ -275,6 +279,8 @@ export class Runner {
     const asks = profile.agent === "codex" ? "text" : "cards";
     let text = "";
     let failure: string | undefined;
+    let summary: string | undefined;
+    let pr: { url?: string; note?: string } | undefined;
     try {
       const { mode } = readOnly ? reviewProfileFor(wanted) : profile;
       const first = await this.#prepare(store.get(taskId)!, asks);
@@ -319,6 +325,15 @@ export class Runner {
           next = run.waiting.shift() ?? COMMIT_REMINDER;
         }
       }
+      if (!failure && !run.ending && !readOnly) {
+        run.finishing = true;
+        summary = text.trim();
+        pr = await this.#pullRequest(store.get(taskId)!, run, async () => {
+          text = "";
+          await run.session!.prompt(DESCRIBE);
+          return text;
+        });
+      }
     } catch (error) {
       failure = error instanceof Error ? error.message : JSON.stringify(error);
       const state = run.ending ? undefined : await check(profile.agent);
@@ -331,9 +346,11 @@ export class Runner {
     const tree = task.path && task.branch ? worktreeOf(task) : undefined;
     const work = tree && (await summarize(tree).catch(() => undefined));
     const diff = tree && work?.commits ? await diffOf(tree) : undefined;
-    if (run.ending) this.#finish(taskId, run.ending.state, run.ending.reason, { ...work, diff });
-    else if (failure) this.#finish(taskId, "failed", failure, { ...work, diff });
-    else this.#finish(taskId, "done", text.trim() || "Finished without a summary.", { ...work, diff });
+    if (pr?.url) store.setPullRequest(taskId, pr.url);
+    const outcome = { ...work, diff, ...(pr ? { pr } : {}) };
+    if (run.ending) this.#finish(taskId, run.ending.state, run.ending.reason, outcome);
+    else if (failure) this.#finish(taskId, "failed", failure, outcome);
+    else this.#finish(taskId, "done", summary || text.trim() || "Finished without a summary.", outcome);
 
     // Only now, so a message that arrives during the summary can't start a second run beside this one.
     this.#runs.delete(taskId);
@@ -342,7 +359,25 @@ export class Runner {
     else await this.message(taskId, run.waiting.join("\n\n"));
   }
 
-  #finish(taskId: string, state: FinalState, text: string, work: Partial<WorkSummary> & { diff?: string | undefined } = {}): void {
+  /** Undefined when there is nothing to publish, or the project has this turned off. */
+  async #pullRequest(task: WorkerTask, run: Run, describe: () => Promise<string>): Promise<{ url?: string; note?: string } | undefined> {
+    const { config, emit, gh } = this.#options;
+    const project = Object.hasOwn(config.projects, task.project) ? config.projects[task.project] : undefined;
+    const tree = worktreeOf(task);
+    if (!project || project.pullRequests === false || !(await summarize(tree)).commits) return undefined;
+    emit(task.id, { kind: "activity", text: "Preparing the draft pull request" });
+    return openPullRequest({
+      tree,
+      base: project.base,
+      earlier: task.pr ?? undefined,
+      // Without a description the first commit still names it.
+      describe: () => describe().catch(() => ""),
+      cancelled: () => !!run.ending,
+      ...(gh ? { gh } : {}),
+    });
+  }
+
+  #finish(taskId: string, state: FinalState, text: string, work: Partial<WorkSummary> & { diff?: string | undefined; pr?: { url?: string; note?: string } } = {}): void {
     const { store, emit } = this.#options;
     store.setState(taskId, state);
     const branch = store.get(taskId)?.branch ?? undefined;

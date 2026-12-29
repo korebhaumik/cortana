@@ -22,6 +22,8 @@ export interface HubTask {
   review_of: string | null;
   /** The question its agent is waiting on. */
   question: string | null;
+  /** The address of its draft pull request. */
+  pr: string | null;
 }
 
 export type TaskKind = "light" | "heavy" | "review";
@@ -63,6 +65,7 @@ const ADDED: [string, string, string][] = [
   ["tasks", "kind", "TEXT NOT NULL DEFAULT 'heavy'"],
   ["tasks", "review_of", "TEXT"],
   ["tasks", "question", "TEXT"],
+  ["tasks", "pr", "TEXT"],
 ];
 
 export class HubStore {
@@ -71,7 +74,7 @@ export class HubStore {
     this.#db = openDatabase(path, SCHEMA, ADDED);
   }
 
-  add(task: Omit<HubTask, "state" | "branch" | "last_seq" | "created_at" | "stopping" | "question">): void {
+  add(task: Omit<HubTask, "state" | "branch" | "last_seq" | "created_at" | "stopping" | "question" | "pr">): void {
     this.#db
       .prepare(
         `INSERT INTO tasks (id, project, host, prompt, model, reasoning, state, thread_id, status_id, created_at, kind, review_of)
@@ -86,6 +89,10 @@ export class HubStore {
 
   byThread(threadId: string): HubTask | undefined {
     return this.#db.prepare("SELECT * FROM tasks WHERE thread_id = ?").get(threadId) as unknown as HubTask | undefined;
+  }
+
+  setPullRequest(id: string, url: string): void {
+    this.#db.prepare("UPDATE tasks SET pr = ? WHERE id = ?").run(url, id);
   }
 
   setQuestion(id: string, question: string | null): void {
