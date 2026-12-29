@@ -10,12 +10,18 @@ export interface PullRequestOptions {
   /** The project's own base branch, if it isn't the repository's default. */
   base?: string | undefined;
   /** The pull request this task opened earlier. */
-  earlier?: string | undefined;
-  /** Writes the title and description. Only asked for when a new pull request is needed. */
+  earlier?: PullRequest | undefined;
+  /** Writes the title and description. Only asked for when they are needed. */
   describe(): Promise<string>;
   /** Checked just before anything leaves this Mac. */
   cancelled(): boolean;
   gh?: string;
+}
+
+export interface PullRequest {
+  url: string;
+  /** The description as we wrote it, to notice when you changed it. */
+  body?: string | undefined;
 }
 
 /** Why there is no pull request, in words for you. */
@@ -25,9 +31,9 @@ class Reason extends Error {}
  * Pushes a task's branch and opens a draft pull request, or updates the one it has. It never pushes
  * to the base branch, never with force, and never commits that only exist on this Mac by accident.
  */
-export async function openPullRequest(options: PullRequestOptions): Promise<{ url?: string; note?: string }> {
+export async function openPullRequest(options: PullRequestOptions): Promise<Partial<PullRequest> & { note?: string }> {
   try {
-    return { url: await open(options) };
+    return await open(options);
   } catch (error) {
     if (error instanceof Reason) return { note: error.message };
     const { stderr, message } = error as { stderr?: string; message?: string };
@@ -36,7 +42,7 @@ export async function openPullRequest(options: PullRequestOptions): Promise<{ ur
   }
 }
 
-async function open({ tree, base: configured, earlier, describe, cancelled, gh: program = "gh" }: PullRequestOptions): Promise<string> {
+async function open({ tree, base: configured, earlier, describe, cancelled, gh: program = "gh" }: PullRequestOptions): Promise<PullRequest> {
   const { path: cwd, branch, base: start } = tree;
   const env = { ...process.env, GIT_TERMINAL_PROMPT: "0", GH_PROMPT_DISABLED: "1" };
   const call = async (command: string, args: string[]) =>
@@ -57,9 +63,11 @@ async function open({ tree, base: configured, earlier, describe, cancelled, gh: 
   const base = configured?.replace(/^origin\//, "") ?? String(about.defaultBranchRef?.name);
   if (branch === base || branch === about.defaultBranchRef?.name) throw new Reason(`I never push to ${branch}`);
 
+  let untouched = false;
   if (earlier) {
-    const { state } = JSON.parse(await gh("pr", "view", earlier, "--json", "state"));
-    if (state !== "OPEN") throw new Reason(`its pull request is already ${String(state).toLowerCase()}, so the new commits stay on this Mac: ${earlier}`);
+    const { state, body } = JSON.parse(await gh("pr", "view", earlier.url, "--json", "state,body"));
+    untouched = !!earlier.body && same(String(body), earlier.body);
+    if (state !== "OPEN") throw new Reason(`its pull request is already ${String(state).toLowerCase()}, so the new commits stay on this Mac: ${earlier.url}`);
   }
 
   await git("fetch", "--quiet", "--no-tags", "origin", `refs/heads/${base}`);
@@ -74,20 +82,28 @@ async function open({ tree, base: configured, earlier, describe, cancelled, gh: 
   const published = await git("log", "-p", "--no-color", "--no-ext-diff", `${start}..${ours}`);
   if (redactor([])(published) !== published) throw new Reason("the commits seem to contain a key or token, so I didn't push them. Check the branch first");
 
-  const known = earlier ?? JSON.parse(await gh("pr", "list", "--repo", repo, "--head", branch, "--state", "open", "--json", "url"))[0]?.url;
-  const text = known ? undefined : await describe();
+  const known: PullRequest | undefined = earlier ?? JSON.parse(await gh("pr", "list", "--repo", repo, "--head", branch, "--state", "open", "--json", "url"))[0];
+  // A description that you changed on GitHub stays yours.
+  const text = !known || (untouched && theirs !== ours) ? await describe() : "";
   if (cancelled()) throw new Reason("the task was stopped");
   if (theirs !== ours) await git("push", "--quiet", "origin", `${ours}:refs/heads/${branch}`);
-  if (known) return known;
+  const written = parse(text);
+  if (known) {
+    if (!written) return { url: known.url, body: known.body };
+    await gh("pr", "edit", known.url, "--title", written.title, "--body", written.body);
+    return { url: known.url, body: written.body };
+  }
 
-  const { title, body } = parse(text!) ?? { title: await git("log", "--reverse", "--format=%s", `${start}..${ours}`).then((all) => all.split("\n")[0]!), body: "" };
+  const { title, body } = written ?? { title: await git("log", "--reverse", "--format=%s", `${start}..${ours}`).then((all) => all.split("\n")[0]!), body: "" };
   const made = await gh("pr", "create", "--draft", "--repo", repo, "--head", branch, "--base", base, "--title", title, "--body", body);
   const url = /https:\/\/github\.com\/\S+\/pull\/\d+/.exec(made)?.[0];
   if (!url) throw new Error("gh didn't say where the pull request is");
-  return url;
+  return { url, body };
 }
 
-export const DESCRIBE = `Your work is committed. Now write the title and description for its pull request. Don't change, commit or push anything.
+const same = (a: string, b: string) => a.replaceAll("\r", "").trim() === b.trim();
+
+export const DESCRIBE = `Your work is committed. Now write the title and description for its pull request, covering everything on the branch as it is now. Don't change, commit or push anything.
 
 - Title: \`type(scope): summary\`, in the imperative, lowercase, no full stop, 72 characters at most.
 - Description: if the repository has a pull request template, follow it. Otherwise use the headings What, Why, Changes (3 to 6 bullets) and Testing.

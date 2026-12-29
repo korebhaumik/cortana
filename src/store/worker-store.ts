@@ -20,7 +20,7 @@ export interface WorkerTask {
   pending: string | null;
   /** What to review, as JSON. Null for ordinary work. */
   review: string | null;
-  /** The pull request it opened. */
+  /** The pull request it opened, as JSON. */
   pr: string | null;
 }
 
@@ -98,8 +98,8 @@ export class WorkerStore {
     this.#db.prepare("UPDATE tasks SET session_id = ? WHERE id = ?").run(sessionId, id);
   }
 
-  setPullRequest(id: string, url: string): void {
-    this.#db.prepare("UPDATE tasks SET pr = ? WHERE id = ?").run(url, id);
+  setPullRequest(id: string, pr: { url: string; body?: string | undefined }): void {
+    this.#db.prepare("UPDATE tasks SET pr = ? WHERE id = ?").run(JSON.stringify(pr), id);
   }
 
   addEvent(taskId: string, event: TaskEvent): number {

@@ -13,6 +13,7 @@
     "probe:discover": "node scripts/probe/discover.ts",
     "probe:live": "node scripts/probe/live.ts",
     "probe:brain": "node scripts/probe/brain.ts",
+    "check:relay": "node --disable-warning=ExperimentalWarning scripts/check-relay.ts",
     "check:cortana": "node --disable-warning=ExperimentalWarning scripts/check-cortana.ts",
     "check:agents": "node --disable-warning=ExperimentalWarning scripts/check-agents.ts"
   },

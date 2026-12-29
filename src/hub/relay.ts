@@ -2,7 +2,7 @@ import type { TaskEvent } from "../protocol.ts";
 import { randomBytes } from "node:crypto";
 import { threadOf, type Action, type HubTask } from "../store/hub-store.ts";
 import type { Chat, TextFile } from "./chat.ts";
-import { clip, plain, split } from "./text.ts";
+import { clip, plain, split, withoutLocalLinks } from "./text.ts";
 
 const ICONS = { queued: "⏳", running: "⚙️", done: "✅", failed: "❌", stopped: "⏹️", interrupted: "⚠️" };
 
@@ -86,7 +86,7 @@ export class Relay {
   }
 
   #finished(task: HubTask, event: Extract<TaskEvent, { kind: "finished" }>): void {
-    const answer = this.#redact(`${ICONS[event.state]} ${event.text}`);
+    const answer = this.#redact(withoutLocalLinks(`${ICONS[event.state]} ${event.text}`));
     const files: TextFile[] = [];
     let shown = answer;
     if (answer.length > LONG) {

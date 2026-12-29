@@ -1,68 +1,14 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { chmodSync, readFileSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { parse } from "../src/worker/pull-request.ts";
-import { connected, disconnected, setUp, until } from "./helpers.ts";
-
-const URL_1 = "https://github.com/me/demo/pull/1";
-/** Stands in for gh. It answers from gh.json and writes down what it was asked. */
-const GH = `#!${process.execPath}
-const fs = require("node:fs");
-const path = require("node:path");
-const at = (name) => path.join(__dirname, name);
-const args = process.argv.slice(2);
-fs.appendFileSync(at("gh.log"), JSON.stringify(args) + "\\n");
-const state = JSON.parse(fs.readFileSync(at("gh.json"), "utf8"));
-const what = args.slice(0, 2).join(" ");
-if (what === "repo view") console.log(JSON.stringify({ defaultBranchRef: { name: "main" }, viewerPermission: state.permission }));
-else if (what === "pr view") console.log(JSON.stringify({ state: state.pr }));
-else if (what === "pr list") console.log("[]");
-else if (what === "pr create") console.log("${URL_1}");
-else process.exit(1);
-`.replaceAll("\\\\", "\\");
-
-async function onGitHub(t: Parameters<typeof setUp>[0], project: { pullRequests?: boolean } = {}) {
-  const env = await setUp(t);
-  const { dir, repo, git } = env;
-  const gh = join(dir, "gh");
-  writeFileSync(gh, GH);
-  chmodSync(gh, 0o755);
-  const set = (state: object) => writeFileSync(join(dir, "gh.json"), JSON.stringify({ permission: "ADMIN", pr: "OPEN", ...state }));
-  set({});
-  const github = join(dir, "github.git");
-  execFileSync("git", ["init", "-q", "--bare", "-b", "main", github]);
-  git("remote", "add", "origin", "https://github.com/me/demo.git");
-  git("config", `url.${github}.insteadOf`, "https://github.com/me/demo.git");
-  git("push", "-q", "origin", "main");
-  await env.worker.close();
-  await disconnected(env.chat);
-  env.worker = env.startWorker({
-    gh,
-    config: { name: "air", maxTasks: 1, workOnBattery: false, taskMinutes: 1, opencodeModel: "free/model", projects: { demo: { path: repo, ...project } } },
-  });
-  await connected(env.chat);
-  const remote = (...args: string[]) => execFileSync("git", args, { cwd: github, encoding: "utf8" }).trim();
-  const calls = (): string[][] => {
-    try {
-      return readFileSync(join(dir, "gh.log"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
-    } catch {
-      return [];
-    }
-  };
-  const created = () => calls().filter((args) => args[1] === "create");
-  const branches = () => remote("branch", "--format=%(refname:short)").split("\n");
-  const task = async (prompt: string, model?: string) => {
-    const answer = await env.chat.command("task", { project: "demo", prompt, ...(model ? { model } : {}) });
-    assert.match(answer, /^(Started|Queued)/);
-  };
-  return { ...env, set, remote, created, branches, task };
-}
+import { onGitHub, PR_URL as URL_1 } from "./github.ts";
+import { setUp, until } from "./helpers.ts";
 
 describe("draft pull requests", { concurrency: 4 }, () => {
   it("opens one draft, then updates it, and never touches main", async (t) => {
-    const { chat, remote, created, branches, task, set } = await onGitHub(t);
+    const { chat, remote, created, edited, branches, task, set } = await onGitHub(t);
     const main = remote("rev-parse", "main");
     await task("WRITE a.txt");
     await until(() => chat.said().includes(`Draft pull request: <${URL_1}>`), "the link");
@@ -80,11 +26,17 @@ describe("draft pull requests", { concurrency: 4 }, () => {
     await until(() => chat.said().includes("Wrote b.txt"), "the second change");
     assert.equal(remote("rev-list", "--count", `main..${branch}`), "2");
     assert.equal(created().length, 1);
+    assert.equal(edited().length, 1); // The description covers the new commit too.
+
+    set({ body: "My own words" });
+    await chat.reply("thread-1", "WRITE d.txt");
+    await until(() => chat.said().includes("Wrote d.txt"), "the third change");
+    assert.equal(edited().length, 1);
 
     set({ pr: "MERGED" });
     await chat.reply("thread-1", "WRITE c.txt");
     await until(() => chat.said().includes("already merged"), "the explanation");
-    assert.equal(remote("rev-list", "--count", `main..${branch}`), "2");
+    assert.equal(remote("rev-list", "--count", `main..${branch}`), "3");
     assert.equal(remote("rev-parse", "main"), main);
   });
 

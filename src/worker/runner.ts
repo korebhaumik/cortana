@@ -8,7 +8,7 @@ import { AgentSession, nextText } from "../agents/session.ts";
 import type { WorkerConfig } from "../config.ts";
 import type { AnswerMessage, FileLink, FinalState, TaskEvent, TaskStart } from "../protocol.ts";
 import type { WorkerStore, WorkerTask } from "../store/worker-store.ts";
-import { DESCRIBE, openPullRequest } from "./pull-request.ts";
+import { DESCRIBE, openPullRequest, type PullRequest } from "./pull-request.ts";
 import { saveFiles, type Fetch } from "./files.ts";
 import { createReviewTree, createWorktree, diffOf, summarize, type WorkSummary, type Worktree } from "./git.ts";
 
@@ -24,7 +24,7 @@ const HOW_TO_ASK = {
 const brief = (branch: string, request: string, asks: keyof typeof HOW_TO_ASK) => `${request}
 
 ---
-You are working unattended in your own git worktree, on the branch ${branch}. Do the work, run the relevant checks, and commit it on this branch with a brief Conventional Commits message. Don't push, switch branches or open a pull request. ${HOW_TO_ASK[asks]} Finish with a short summary of what changed and how you checked it.`;
+You are working unattended in your own git worktree, on the branch ${branch}. Do the work, run the relevant checks, and commit it on this branch with a brief Conventional Commits message. Don't push, switch branches or open a pull request: Cortana does that, and keeps the pull request's description up to date. ${HOW_TO_ASK[asks]} Finish with a short summary of what changed and how you checked it.`;
 
 const reviewBrief = (request: string, base: string, branch?: string | null) => `${request}
 
@@ -280,7 +280,7 @@ export class Runner {
     let text = "";
     let failure: string | undefined;
     let summary: string | undefined;
-    let pr: { url?: string; note?: string } | undefined;
+    let pr: Awaited<ReturnType<typeof openPullRequest>> | undefined;
     try {
       const { mode } = readOnly ? reviewProfileFor(wanted) : profile;
       const first = await this.#prepare(store.get(taskId)!, asks);
@@ -346,8 +346,9 @@ export class Runner {
     const tree = task.path && task.branch ? worktreeOf(task) : undefined;
     const work = tree && (await summarize(tree).catch(() => undefined));
     const diff = tree && work?.commits ? await diffOf(tree) : undefined;
-    if (pr?.url) store.setPullRequest(taskId, pr.url);
-    const outcome = { ...work, diff, ...(pr ? { pr } : {}) };
+    const { url, note } = pr ?? {};
+    if (url) store.setPullRequest(taskId, { url, body: pr!.body });
+    const outcome = { ...work, diff, ...(pr ? { pr: { ...(url ? { url } : {}), ...(note ? { note } : {}) } } : {}) };
     if (run.ending) this.#finish(taskId, run.ending.state, run.ending.reason, outcome);
     else if (failure) this.#finish(taskId, "failed", failure, outcome);
     else this.#finish(taskId, "done", summary || text.trim() || "Finished without a summary.", outcome);
@@ -360,7 +361,7 @@ export class Runner {
   }
 
   /** Undefined when there is nothing to publish, or the project has this turned off. */
-  async #pullRequest(task: WorkerTask, run: Run, describe: () => Promise<string>): Promise<{ url?: string; note?: string } | undefined> {
+  async #pullRequest(task: WorkerTask, run: Run, describe: () => Promise<string>): Promise<Awaited<ReturnType<typeof openPullRequest>> | undefined> {
     const { config, emit, gh } = this.#options;
     const project = Object.hasOwn(config.projects, task.project) ? config.projects[task.project] : undefined;
     const tree = worktreeOf(task);
@@ -369,7 +370,7 @@ export class Runner {
     return openPullRequest({
       tree,
       base: project.base,
-      earlier: task.pr ?? undefined,
+      earlier: task.pr ? (JSON.parse(task.pr) as PullRequest) : undefined,
       // Without a description the first commit still names it.
       describe: () => describe().catch(() => ""),
       cancelled: () => !!run.ending,
