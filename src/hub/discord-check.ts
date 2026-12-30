@@ -5,6 +5,8 @@ import type { Finding } from "../doctor.ts";
 /** What it takes to post an alert. */
 const TO_POST = ["ViewChannel", "SendMessages"] as const;
 const NEEDED = ["ViewChannel", "SendMessages", "CreatePublicThreads", "SendMessagesInThreads", "ReadMessageHistory", "AttachFiles"] as const;
+/** Only for /delete, so Cortana works without it. */
+const TO_DELETE = "ManageThreads";
 /** Set when Message Content Intent is on, for large and for small bots. */
 const MESSAGE_CONTENT = (1 << 18) | (1 << 19);
 
@@ -63,6 +65,9 @@ export async function checkDiscord(token: string, { guildId, channelId, alertsCh
     if (channel.type !== 0 || channel.guild_id !== guildId) return { level: "bad", text: `${setting} is not a normal text channel in that server` };
     const allowed = permissionsIn(guildId, me.id, member.roles, roles, channel.permission_overwrites);
     const missing = needed.filter((name) => !(allowed & PermissionFlagsBits[name]));
+    if (needed === NEEDED && !missing.length && !(allowed & PermissionFlagsBits[TO_DELETE])) {
+      return { level: "note", text: `The bot has every permission it needs in ${where}. To delete archived threads with /delete, also give it Manage Threads` };
+    }
     return missing.length
       ? { level: "bad", text: `In ${where}, the bot lacks: ${missing.map((name) => name.replace(/(?<=[a-z])(?=[A-Z])/g, " ")).join(", ")}` }
       : { level: "ok", text: `The bot has every permission it needs in ${where}` };

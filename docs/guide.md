@@ -98,8 +98,11 @@ Sonnet and OpenCode run only when you name them.
 | `/agents` | Shows which agents are installed and signed in |
 | `/usage` | Shows how much of your Claude, Codex and Antigravity plans is used, and when each limit resets |
 | `/archive [task]` | Closes the threads of finished tasks: several IDs, or `all`. Inside a thread, no ID is needed. Branches are kept, and writing in a thread opens it again. |
+| `/delete [task]` | Deletes archived threads for good, after asking you: several IDs, or without one every thread archived with `/archive`. The bot needs the **Manage Threads** permission for this. |
 | `/cleanup` | Shows what finished tasks left on each Mac, and removes what you choose |
 | `/stop [task]` | Stops a task, or removes it from the queue. Inside its thread, no ID is needed. |
+
+**Deleting threads.** `/delete` removes the thread, its post in Cortana's channel and what Cortana knows about the task. Discord can't bring them back. Branches, pull requests and worktrees stay, but you can't go on with the task. Threads that Discord archived by itself only count once you use `/archive`. If you invited the bot before this existed, turn on **Manage Threads** for its role under Server Settings → Roles.
 
 **Plan usage.** `/usage` asks each connected Mac, because each can be signed in to other accounts. The numbers come from the agents' own programs and cover everything you use those plans for, not just Cortana. Looking them up uses none of your plan, and takes a few seconds. OpenCode has no common plan, so it isn't shown.
 

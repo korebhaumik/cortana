@@ -20,7 +20,7 @@ import {
 import { MODEL_NAMES } from "../agents/profiles.ts";
 import type { DiscordPlace } from "../config.ts";
 import { BRAIN_MODELS } from "./brain.ts";
-import type { ButtonPress, Chat, Command, Message, TextFile } from "./chat.ts";
+import { NotAllowed, type ButtonPress, type Chat, type Command, type Message, type TextFile } from "./chat.ts";
 import { DISCORD_LIMIT, clip, split } from "./text.ts";
 
 const REASONING = ["low", "medium", "high"];
@@ -87,6 +87,10 @@ export const COMMANDS = [
     .setName("archive")
     .setDescription("Close the threads of finished tasks")
     .addStringOption((o) => o.setName("task").setDescription("Task IDs, or: all. Not needed inside the task's thread")),
+  new SlashCommandBuilder()
+    .setName("delete")
+    .setDescription("Delete archived threads for good, after asking you")
+    .addStringOption((o) => o.setName("task").setDescription("Task IDs. Default: every thread you archived with /archive")),
   new SlashCommandBuilder().setName("cleanup").setDescription("Show what finished tasks left on your Macs, and choose what to remove"),
   new SlashCommandBuilder()
     .setName("stop")
@@ -187,6 +191,18 @@ export class DiscordChat implements Chat {
       if (code === RESTJSONErrorCodes.UnknownChannel || code === RESTJSONErrorCodes.MissingAccess) return false;
       throw error;
     }
+  }
+
+  async deleteThread(threadId: string, messageId: string): Promise<boolean> {
+    // Only "unknown" means that it is gone. Without access, it may well still be there.
+    const unlessGone = (work: Promise<unknown>, gone: number) =>
+      work.then(() => true, (error: { code?: unknown }) => {
+        if (error.code === gone) return false;
+        throw error.code === RESTJSONErrorCodes.MissingPermissions ? new NotAllowed() : error;
+      });
+    const deleted = await unlessGone(this.#thread(threadId).then(async (thread) => void (await thread.delete())), RESTJSONErrorCodes.UnknownChannel);
+    await unlessGone(this.#channel().then((channel) => channel.messages.delete(messageId)), RESTJSONErrorCodes.UnknownMessage);
+    return deleted;
   }
 
   async post(text: string): Promise<void> {

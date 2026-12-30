@@ -130,8 +130,18 @@ export class Relay {
 
   /** Closes the task's thread, after everything already said there. False if the thread is gone. */
   archive(task: HubTask): Promise<boolean> {
+    return this.#inTurn(() => this.#chat.archive(threadOf(task)));
+  }
+
+  /** Deletes the task's thread and its status post for good. False if the thread was already gone. */
+  delete(task: HubTask): Promise<boolean> {
+    return this.#inTurn(() => this.#chat.deleteThread(threadOf(task), task.status_id));
+  }
+
+  /** Does something after everything queued so far, and says how it went. */
+  #inTurn<T>(work: () => Promise<T>): Promise<T> {
     return new Promise((resolve, reject) => {
-      this.#queue(() => this.#chat.archive(threadOf(task)).then(resolve, (error: unknown) => {
+      this.#queue(() => work().then(resolve, (error: unknown) => {
         reject(error);
         throw error;
       }));

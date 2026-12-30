@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { AgentCommand, AgentId } from "../src/agents/commands.ts";
-import type { ButtonPress, Chat, Command, Message, TextFile } from "../src/hub/chat.ts";
+import { NotAllowed, type ButtonPress, type Chat, type Command, type Message, type TextFile } from "../src/hub/chat.ts";
 import { Hub, type HubOptions } from "../src/hub/hub.ts";
 import { join as joinHub } from "../src/worker/join.ts";
 import { Worker, type WorkerOptions } from "../src/worker/worker.ts";
@@ -95,6 +95,14 @@ export class FakeChat implements Chat {
     if (!this.threads.has(threadId)) return false;
     this.archived.push(threadId);
     return true;
+  }
+  /** Threads that were deleted, with the post they hung from. */
+  deleted: string[] = [];
+  mayDelete = true;
+  async deleteThread(threadId: string, messageId: string) {
+    if (!this.mayDelete) throw new NotAllowed();
+    this.deleted.push(`${threadId} ${messageId}`);
+    return this.threads.delete(threadId);
   }
   refusesFiles = false;
   /** What Cortana said in the main channel. */

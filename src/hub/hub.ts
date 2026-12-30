@@ -9,7 +9,7 @@ import { BrainStore } from "../store/brain-store.ts";
 import { ScheduleStore } from "../store/schedule-store.ts";
 import { Brain, BRAIN_MODELS, type BrainOptions, type Heard } from "./brain.ts";
 import { Cards } from "./cards.ts";
-import type { ButtonPress, Chat, Command, Message } from "./chat.ts";
+import { NotAllowed, type ButtonPress, type Chat, type Command, type Message } from "./chat.ts";
 import { chooseHost, findHost, type HostView } from "./choose-host.ts";
 import { Enrolment } from "./enrolment.ts";
 import { MAX_FACTS, Memory } from "./memory.ts";
@@ -335,6 +335,8 @@ export class Hub {
         setTimeout(() => void this.#archive([here.id]).then((result) => result.startsWith("Archived") || this.announce(result)), 2000);
         return "Archiving this thread. Write in it to open it again.";
       }
+      case "delete":
+        return this.#delete(command.options.task);
       case "stop":
         return this.#stop(command);
       case "brain":
@@ -783,6 +785,59 @@ export class Hub {
     }
     if (done.length) lines.unshift(`Archived ${code(done)}.`);
     return lines.join("\n") || "There are no finished threads to archive.";
+  }
+
+  /** Asks before deleting threads, since Discord can't bring them back. */
+  #delete(wanted?: string): string {
+    const ids = wanted?.toLowerCase().split(/[\s,&]+/).filter(Boolean) ?? [];
+    const all = !ids.length || ids.includes("all");
+    const problems: string[] = [];
+    const tasks = new Map<string, HubTask>();
+    for (const task of all ? this.#store.archived() : []) if (!this.#busyWith(task)) tasks.set(task.id, task);
+    for (const id of all ? [] : ids) {
+      const named = this.#store.get(id);
+      const task = named?.review_of ? this.#store.get(named.review_of) : named;
+      const problem = !task ? `There's no task \`${plain(id)}\`.` : (this.#busyWith(task) ?? (task.archived ? undefined : `\`${task.id}\` isn't archived. Use \`/archive\` first.`));
+      if (problem) problems.push(problem);
+      else tasks.set(task!.id, task!);
+    }
+    if (!tasks.size) return problems.join("\n") || "There are no archived threads to delete.";
+    void this.#confirmDelete([...tasks.values()]).catch((error: unknown) => this.#options.log?.(`could not delete threads: ${reasonOf(error)}`));
+    return [...problems, `I ask in the channel before I delete ${count(tasks.size, "thread")}.`].join("\n");
+  }
+
+  async #confirmDelete(tasks: HubTask[]): Promise<void> {
+    const redact = redactor(this.#options.secrets);
+    const lines = tasks.slice(0, 10).map((task) => `- \`${task.id}\` ${plain(clip(redact(task.prompt), 80))}`);
+    const text = [
+      `🗑️ Delete ${count(tasks.length, "archived thread")} for good? Everything written there goes, and I forget the tasks. Their branches and pull requests stay.`,
+      ...lines,
+      ...(tasks.length > lines.length ? [`- and ${tasks.length - lines.length} more`] : []),
+    ].join("\n");
+    if ((await this.#cards.ask(clip(text, 1800), ["Delete for good", "Keep them"], 30 * 60_000)) !== "Delete for good") return;
+    let deleted = 0;
+    const problems: string[] = [];
+    for (const { id } of tasks) {
+      if (!this.#mayAct()) return;
+      const task = this.#store.get(id);
+      if (!task) continue;
+      if (!task.archived || this.#busyWith(task)) {
+        problems.push(`\`${id}\` is in use again, so I kept it.`);
+        continue;
+      }
+      try {
+        await this.#relay.delete(task);
+        this.#store.remove(id);
+        deleted++;
+      } catch (error) {
+        if (error instanceof NotAllowed) {
+          problems.push("Discord doesn't let me delete threads. Give the bot's role the **Manage Threads** permission, then use `/delete` again.");
+          break;
+        }
+        problems.push(`Discord didn't let me delete \`${id}\`: ${plain(reasonOf(error))}`);
+      }
+    }
+    await this.#post([`🗑️ Deleted ${count(deleted, "thread")}.`, ...problems].join("\n"));
   }
 
   #stop({ options, channelId }: Command): string {

@@ -120,6 +120,19 @@ export class HubStore {
     this.#db.prepare("UPDATE tasks SET archived = ? WHERE id = ?").run(Number(archived), id);
   }
 
+  /** Tasks whose thread you archived. */
+  archived(): HubTask[] {
+    return this.#db.prepare("SELECT * FROM tasks WHERE archived = 1 AND review_of IS NULL ORDER BY created_at").all() as unknown as HubTask[];
+  }
+
+  /** Forgets a task and its reviews, once their thread is gone. */
+  remove(id: string): void {
+    const all = "(SELECT id FROM tasks WHERE id = ?1 OR review_of = ?1)";
+    this.#db.prepare(`DELETE FROM actions WHERE task_id IN ${all}`).run(id);
+    this.#db.prepare(`DELETE FROM answers WHERE task_id IN ${all}`).run(id);
+    this.#db.prepare("DELETE FROM tasks WHERE id = ?1 OR review_of = ?1").run(id);
+  }
+
   /** Tasks with a thread of their own that is still open. */
   withOpenThread(): HubTask[] {
     return this.#db.prepare("SELECT * FROM tasks WHERE archived = 0 AND review_of IS NULL ORDER BY created_at").all() as unknown as HubTask[];
