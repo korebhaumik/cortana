@@ -44,6 +44,7 @@ function scheduler(t: Test, more: Partial<SchedulerOptions> = {}) {
     new Scheduler({
       store,
       alert: async (text, notify) => void alerts.push(`${notify ? "🔔 " : ""}${text}`),
+      startTask: async () => ({ started: true, text: "Started" }),
       redact: (text) => text,
       mayAct: () => true,
       act: (work) => work(),
@@ -66,6 +67,7 @@ function scheduler(t: Test, more: Partial<SchedulerOptions> = {}) {
   return { made, make, store, alerts, to };
 }
 const remind = (text: string) => ({ kind: "reminder" as const, text });
+const task = { kind: "task" as const, start: { project: "demo", title: "Tidy up", prompt: "x", kind: "light" as const, model: "haiku" as const, reasoning: "medium" as const } };
 
 describe("the scheduler", () => {
   it("reminds once, or again and again", async (t) => {
@@ -92,12 +94,16 @@ describe("the scheduler", () => {
     assert.deepEqual(made.list(), []);
   });
 
-  it("gives a missed reminder once, and says when it was due", async (t) => {
-    const { made, alerts, to } = scheduler(t);
+  it("gives a missed reminder once, says when it was due, and doesn't start a missed task", async (t) => {
+    let started = 0;
+    const { made, alerts, to } = scheduler(t, { startTask: async () => (started++, { started: true, text: "" }) });
     made.add("Water", remind("Water"), "2026-12-30T15:00", "daily");
+    made.add("Tidy up", task, "2026-12-31T02:00");
     await to("2027-01-02T10:00");
-    assert.equal(alerts.length, 1);
+    assert.equal(alerts.length, 2);
     assert.match(alerts[0]!, /Water \(It was due <t:\d+:f>\.\)/);
+    assert.match(alerts[1]!, /Tidy up\*\* didn't start, because Cortana wasn't running/);
+    assert.equal(started, 0);
     assert.equal(made.list().length, 1);
   });
 
@@ -111,6 +117,19 @@ describe("the scheduler", () => {
     await to("2026-12-30T15:01");
     await to("2026-12-30T15:02");
     assert.deepEqual(sent, ["⏰ Call"]);
+  });
+
+  it("waits a while for a Mac, then says why a task can't start", async (t) => {
+    let tries = 0;
+    const { made, alerts, to } = scheduler(t, { startTask: async () => (tries++, { started: false, text: "No worker is connected." }) });
+    made.add("Tidy up", task, "2026-12-30T15:00");
+    await to("2026-12-30T15:00");
+    await to("2026-12-30T15:05");
+    assert.deepEqual(alerts, []);
+    await to("2026-12-30T15:10");
+    assert.match(alerts.join(), /Tidy up\*\* couldn't start: No worker is connected/);
+    await to("2026-12-30T15:11");
+    assert.equal(tries, 3);
   });
 
   it("does nothing once another hub may be active", async (t) => {
@@ -127,7 +146,7 @@ describe("the scheduler", () => {
 
 /** A real hub whose session is run by the fake agent. */
 async function withBrain(t: Test) {
-  const options: Partial<HubOptions> = { scheduleEveryMs: 30 };
+  const options: Partial<HubOptions> = { scheduleEveryMs: 30, scheduleRetryMs: 0 };
   const env = await setUp(t, {}, undefined, options);
   const { port } = env.hub;
   await env.hub.close();
@@ -164,5 +183,21 @@ describe("schedules in the hub", { concurrency: 4 }, () => {
     assert.match(await ask("cancel_schedule", { id }), /Cancelled: Renew the passport/);
     assert.equal(await chat.command("schedules"), "Nothing is scheduled.");
     assert.match(await ask("remind", { text: "x", at: "later" }), /isn't a time/);
+  });
+
+  it("starts a task when it is due, and says how it ended", async (t) => {
+    const { chat, ask } = await withBrain(t);
+    const start = { project: "demo", title: "Add a file", prompt: "WRITE a.txt", kind: "light", model: "haiku", reasoning: "medium" };
+    assert.match(await ask("start_task", { ...start, project: "nope", at: later() }), /No connected Mac has a project called "nope"/);
+    assert.match(await ask("start_task", { ...start, kind: "review", review_of: "abc123", at: later() }), /can't be scheduled/);
+    assert.match(await ask("start_task", { ...start, at: later() }), /Scheduled/);
+    assert.equal(chat.threads.size, 0);
+    assert.match(await ask("start_task", { ...start, at: now() }), /Scheduled/);
+    await until(() => chat.alerts.length === 1, "the report");
+    assert.match(chat.alerts[0]!, /^✅ \*\*Add a file\*\* is done, in <#thread-1>\.\nWrote a.txt/);
+    // What you ask for afterwards is no longer news.
+    await chat.reply("thread-1", "WRITE b.txt");
+    await until(() => chat.said().includes("Wrote b.txt"), "the follow-up");
+    assert.equal(chat.alerts.length, 1);
   });
 });

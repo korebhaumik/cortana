@@ -1,9 +1,12 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { Repeat } from "../hub/times.ts";
+import type { TaskRequest } from "../hub/tools.ts";
 import { openDatabase } from "./database.ts";
 
 /** What happens when it is due. */
-export type Work = { kind: "reminder"; text: string };
+export type Work =
+  | { kind: "reminder"; text: string }
+  | { kind: "task"; start: TaskRequest };
 
 export interface Schedule {
   id: string;

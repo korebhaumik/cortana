@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import type { Schedule, ScheduleStore, Work } from "../store/schedule-store.ts";
+import type { TaskRequest } from "./tools.ts";
 import { clip, plain } from "./text.ts";
 import { nextTime, parseTime, writeTime, type Repeat } from "./times.ts";
 
@@ -10,19 +11,25 @@ export interface SchedulerOptions {
   store: ScheduleStore;
   /** Posts in the alerts channel. It can notify you. */
   alert(text: string, notify?: boolean): Promise<void>;
+  /** Starts a coding task now. */
+  startTask(start: TaskRequest, title: string): Promise<{ started: boolean; text: string }>;
   redact(text: string): string;
   mayAct(): boolean;
   /** Runs something that a move of the hub should wait for. */
   act(work: () => Promise<void>): Promise<void>;
   log(line: string): void;
   everyMs?: number | undefined;
+  /** How long a task may wait for a Mac to connect, for example just after waking up. */
+  retryMs?: number | undefined;
   now?(): number;
 }
 
-/** Does things later: reminders, for now. What is due stays saved until it is done. */
+/** Does things later: reminders and tasks. What is due stays saved until it is done. */
 export class Scheduler {
   readonly #options: SchedulerOptions;
   readonly #running = new Map<string, Promise<void>>();
+  /** When a task first couldn't start. */
+  readonly #tried = new Map<string, number>();
   #timer: NodeJS.Timeout | undefined;
   #closing = false;
 
@@ -82,12 +89,33 @@ export class Scheduler {
   }
 
   async #run(schedule: Schedule): Promise<void> {
-    await this.#options.alert(`⏰ ${schedule.work.text}${this.#lateness(schedule)}`, true);
+    const { work } = schedule;
+    if (work.kind === "reminder") {
+      await this.#options.alert(`⏰ ${work.text}${this.#lateness(schedule)}`, true);
+      this.#finish(schedule);
+    } else await this.#task(schedule, work);
+  }
+
+  async #task(schedule: Schedule, { start }: Extract<Work, { kind: "task" }>): Promise<void> {
+    const { startTask, alert, retryMs = 10 * MINUTE } = this.#options;
+    // You may be at work in that project by now, so it doesn't start hours later than you expect.
+    if (this.#now() - schedule.due > 60 * MINUTE) {
+      await alert(`⚠️ **${plain(schedule.title)}** didn't start, because Cortana wasn't running at the time.${this.#lateness(schedule)} Ask me if you still want it.`);
+      return this.#finish(schedule);
+    }
+    let broke = false; // Part of it may have happened, so it isn't tried again.
+    const { started, text } = await startTask(start, schedule.title).catch((error: unknown) => ((broke = true), { started: false, text: plain(reasonOf(error)) }));
+    if (started) return this.#finish(schedule);
+    const since = this.#tried.get(schedule.id) ?? this.#now();
+    this.#tried.set(schedule.id, since);
+    if (!broke && this.#now() - since < retryMs) return;
+    await alert(`⚠️ **${plain(schedule.title)}** couldn't start: ${text}`);
     this.#finish(schedule);
   }
 
   /** Repeats that were missed are not made up for. */
   #finish({ id, first, repeat }: Schedule): void {
+    this.#tried.delete(id);
     if (repeat) this.#options.store.advance(id, nextTime(parseTime(first)!, repeat, this.#now()));
     else this.#options.store.remove(id);
   }
@@ -101,7 +129,7 @@ export class Scheduler {
   }
 }
 
-const ICONS = { reminder: "⏰" };
+const ICONS = { reminder: "⏰", task: "🛠️" };
 
 function line({ id, title, work, repeat, due }: Pick<Schedule, "id" | "title" | "work" | "repeat" | "due">, running = false): string {
   const time = `<t:${Math.round(due / 1000)}:f>`;

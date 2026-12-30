@@ -26,6 +26,8 @@ export interface HubTask {
   pr: string | null;
   /** Its thread is closed. */
   archived: number;
+  /** What it was scheduled as, until you were told how it ended. */
+  scheduled: string | null;
 }
 
 export type TaskKind = "light" | "heavy" | "review";
@@ -75,6 +77,7 @@ const ADDED: [string, string, string][] = [
   ["tasks", "question", "TEXT"],
   ["tasks", "pr", "TEXT"],
   ["tasks", "archived", "INTEGER NOT NULL DEFAULT 0"],
+  ["tasks", "scheduled", "TEXT"],
   ["hosts", "standby", "INTEGER NOT NULL DEFAULT 0"],
   ["hosts", "address", "TEXT"],
 ];
@@ -85,13 +88,13 @@ export class HubStore {
     this.#db = openDatabase(path, SCHEMA, ADDED);
   }
 
-  add(task: Omit<HubTask, "state" | "branch" | "last_seq" | "created_at" | "stopping" | "question" | "pr" | "archived">): void {
+  add(task: Omit<HubTask, "state" | "branch" | "last_seq" | "created_at" | "stopping" | "question" | "pr" | "archived" | "scheduled"> & { scheduled?: string | undefined }): void {
     this.#db
       .prepare(
-        `INSERT INTO tasks (id, project, host, prompt, model, reasoning, state, thread_id, status_id, created_at, kind, review_of)
-         VALUES (?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?)`,
+        `INSERT INTO tasks (id, project, host, prompt, model, reasoning, state, thread_id, status_id, created_at, kind, review_of, scheduled)
+         VALUES (?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?)`,
       )
-      .run(task.id, task.project, task.host, task.prompt, task.model, task.reasoning, task.thread_id, task.status_id, Date.now(), task.kind, task.review_of);
+      .run(task.id, task.project, task.host, task.prompt, task.model, task.reasoning, task.thread_id, task.status_id, Date.now(), task.kind, task.review_of, task.scheduled ?? null);
   }
 
   get(id: string): HubTask | undefined {
@@ -104,6 +107,10 @@ export class HubStore {
 
   setPullRequest(id: string, url: string): void {
     this.#db.prepare("UPDATE tasks SET pr = ? WHERE id = ?").run(url, id);
+  }
+
+  setReported(id: string): void {
+    this.#db.prepare("UPDATE tasks SET scheduled = NULL WHERE id = ?").run(id);
   }
 
   setArchived(id: string, archived: boolean): void {

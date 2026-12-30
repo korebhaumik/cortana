@@ -17,9 +17,9 @@ import { Relay } from "./relay.ts";
 import { Scheduler } from "./scheduler.ts";
 import { Standbys } from "./standbys.ts";
 import { State } from "./state.ts";
-import { clip, plain, redactor, split } from "./text.ts";
+import { clip, plain, redactor, split, withoutLocalLinks } from "./text.ts";
 import { writeTime } from "./times.ts";
-import type { ToolHandlers, ToolInput } from "./tools.ts";
+import type { TaskRequest, ToolHandlers, ToolInput } from "./tools.ts";
 import { isRecording, type Transcribe } from "./voice.ts";
 import { hashKey, WorkerLink } from "./worker-link.ts";
 
@@ -39,6 +39,8 @@ export interface HubOptions {
   brain?: Pick<BrainOptions, "dir" | "socket" | "toolServer" | "agents" | "turnsPerSession" | "idleMs" | "turnMs" | "fetch">;
   /** How often to look for what is due. */
   scheduleEveryMs?: number;
+  /** How long a scheduled task waits for a Mac to connect. */
+  scheduleRetryMs?: number;
   /** Writes down what is said in a recording. Without it, Cortana can't listen to any. */
   transcribe?: Transcribe;
   /** Looks for a new version of Claude's adapter. Without it, nobody is told. */
@@ -99,11 +101,16 @@ export class Hub {
     this.#scheduler = new Scheduler({
       store: this.#schedules,
       alert: (text, notify) => this.#alert(text, notify),
+      startTask: async (start, title) => {
+        const text = await this.#startNow(start, [], title);
+        return { started: /^(Started|Queued)/.test(text), text };
+      },
       redact: redactor(options.secrets),
       mayAct: () => this.#mayAct(),
       act: (work) => this.#act(work),
       log: options.log ?? (() => {}),
       everyMs: options.scheduleEveryMs,
+      retryMs: options.scheduleRetryMs,
     });
     this.#state = new State(options.database, options.memory);
     this.standbys = new Standbys(this.#state, options.copyEveryMs ?? 2000, (host, address) => {
@@ -340,7 +347,7 @@ export class Hub {
   }
 
   async #start({ project = "", prompt = "", model = "opus", reasoning = "medium", host: named }: Command["options"], more: Details): Promise<string> {
-    const { kind, title = prompt, note = "", review, files = [] } = more;
+    const { kind, title = prompt, note = "", review, files = [], scheduled } = more;
     if (!this.#link.workers().length) return "No worker is connected. Start one with `cortana worker`.";
     const name = MODEL_NAMES.find((known) => known === model);
     if (!name) return `I don't know the model "${plain(model)}". Choose one of: ${MODEL_NAMES.join(", ")}.`;
@@ -363,7 +370,7 @@ export class Hub {
           clip(redactor(this.#options.secrets)(title).replace(/\s+/g, " "), 90),
           this.#relay.status({ ...task, state: "queued", branch: null }),
         );
-    this.#store.add({ ...task, thread_id: threadId, status_id: messageId });
+    this.#store.add({ ...task, scheduled, thread_id: threadId, status_id: messageId });
     const { id: taskId } = task;
     if (!this.#link.send(host, { type: "start", taskId, project, prompt: prompt + note, branch: branchName(title), model: name, reasoning, files, ...(review ? { review } : {}) })) {
       this.#fail(this.#store.get(taskId)!, "The worker disconnected before the task could start.");
@@ -783,18 +790,39 @@ export class Hub {
     for (const [n, part] of parts.entries()) await this.#options.chat.alert(part, notify && !n);
   }
 
+  #startNow({ title, kind, review_of, branch, ...task }: TaskRequest, files: FileLink[], scheduled?: string): string | Promise<string> {
+    if (kind !== "review") return this.#start(task, { kind, title, files, scheduled, note: kind === "light" ? KEEP_SMALL : "" });
+    return review_of ? this.#review(review_of, task) : this.#start(task, { kind, title, files, scheduled, review: branch ? { branch } : {} });
+  }
+
+  /** You weren't there when a scheduled task started, so you are told how it ended. */
+  #report(task: HubTask, state: FinalState, text: string): void {
+    if (!task.scheduled) return;
+    this.#store.setReported(task.id);
+    const summary = clip(redactor(this.#options.secrets)(withoutLocalLinks(text)), 600);
+    const icon = state === "done" ? "✅" : "⚠️";
+    this.#alert(`${icon} **${plain(task.scheduled)}** is ${state}, in <#${threadOf(task)}>${task.pr ? `, with a draft pull request: <${task.pr}>` : "."}\n${summary}`).catch(() =>
+      this.#options.log?.("could not say how a scheduled task ended"),
+    );
+  }
+
   #tools(): ToolHandlers {
     const withTask = (id: string, use: (task: HubTask) => string) => {
       const task = this.#store.get(id.trim());
       return task ? use(task) : "There's no task with that ID. Use task_status to see them.";
     };
     return {
-      start_task: ({ title, kind, review_of, branch, files: ids, ...task }: ToolInput<"start_task">) => {
+      start_task: ({ files: ids, at, repeat, ...start }: ToolInput<"start_task">) => {
+        const { review_of } = start;
         const picked = this.#brain!.pick(ids);
         if ("problem" in picked) return picked.problem;
         const { files } = picked;
-        if (kind !== "review") return this.#start(task, { kind, title, files, note: kind === "light" ? KEEP_SMALL : "" });
-        return review_of ? this.#review(review_of, task) : this.#start(task, { kind, title, files, review: branch ? { branch } : {} });
+        if (!at && !repeat) return this.#startNow(start, files);
+        if (review_of) return "A review of a task can't be scheduled. Give the task's branch in `branch` instead.";
+        if (files.length) return "Files can't wait, because Discord's links to them expire. Describe what matters in the prompt, and attach them once it runs.";
+        // Better to hear about a wrong name now than in the middle of the night.
+        if (!this.#hostViews().some(({ projects }) => projects.includes(start.project))) return `No connected Mac has a project called "${plain(start.project)}".`;
+        return this.#scheduler.add(start.title, { kind: "task", start }, at, repeat);
       },
       message_task: ({ task: id, text, files: ids }) =>
         withTask(id, (task) => {
@@ -981,6 +1009,7 @@ export class Hub {
     }
     const task = this.#store.get(taskId)!;
     this.#relay.show(task, event);
+    if (event.kind === "finished") this.#report(task, event.state, event.text);
     if (event.kind === "question") this.#question(task, event);
     if (event.kind !== "finished") return;
     if (event.state === "interrupted" && !task.review_of) this.#offerResume(task);
@@ -1011,6 +1040,7 @@ export class Hub {
         const now = this.#store.get(id)!;
         this.#relay.update(now);
         if (busy || state === task.state) continue;
+        this.#report(now, state, "Its report was lost when the hub moved.");
         this.#relay.say(now, `This is ${state}. Its report went to the hub's other Mac just before that was lost. Reply here to ask for it again.`);
         if (state === "interrupted" && !now.review_of) this.#offerResume(now);
       }
@@ -1024,6 +1054,7 @@ export class Hub {
   #end(task: HubTask, state: FinalState, text: string): void {
     this.#store.setState(task.id, state);
     this.#relay.show({ ...task, state }, { kind: "finished", state, text, commits: 0, files: [], uncommitted: 0 });
+    this.#report(task, state, text);
     this.#retryReview(task, state);
   }
 }
@@ -1036,6 +1067,8 @@ interface Details {
   note?: string;
   review?: NonNullable<TaskStart["review"]>;
   files?: FileLink[];
+  /** What it was scheduled as, if it was. */
+  scheduled?: string | undefined;
 }
 
 /** About an hour of speech. */

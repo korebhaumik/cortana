@@ -24,6 +24,8 @@ export const TOOLS = {
       branch: z.string().optional().describe("For a review of a branch that isn't from a task here"),
       host: z.string().optional().describe("Only if the user named a Mac, or the work depends on a branch that is on one"),
       files,
+      at: at.optional().describe("Only to start it later, in the user's local time, like 2026-12-31T02:00. For a repeated one, the first time"),
+      repeat,
     }),
   },
   remind: {
@@ -31,7 +33,7 @@ export const TOOLS = {
     input: z.object({ text: z.string().min(1).max(1500).describe("What the reminder says, addressed to the user"), at, repeat }),
   },
   cancel_schedule: {
-    description: "Cancels a reminder, repeats included. To change one, cancel it and make a new one.",
+    description: "Cancels a reminder or a scheduled task, repeats included. To change one, cancel it and make a new one.",
     input: z.object({ id: z.string().describe("Its ID, from the list in <now>") }),
   },
   message_task: {
@@ -63,6 +65,8 @@ export const TOOLS = {
 
 export type ToolName = keyof typeof TOOLS;
 export type ToolInput<N extends ToolName> = z.infer<(typeof TOOLS)[N]["input"]>;
+/** What to start, without when. */
+export type TaskRequest = Omit<ToolInput<"start_task">, "files" | "at" | "repeat">;
 /** What each tool does. The text goes back to Cortana. */
 export type ToolHandlers = { [N in ToolName]: (input: ToolInput<N>) => string | Promise<string> };
 
