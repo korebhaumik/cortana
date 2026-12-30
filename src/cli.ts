@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { z } from "zod";
 import { checkAgent } from "./agents/readiness.ts";
-import { configSchema, Home } from "./config.ts";
+import { configSchema, discordFrom, Home } from "./config.ts";
 import { DiscordChat } from "./hub/discord.ts";
 import { Hub } from "./hub/hub.ts";
 import { hubUrl, tailscaleAddress } from "./network.ts";
@@ -14,8 +14,9 @@ import { Worker } from "./worker/worker.ts";
 import { git } from "./worker/git.ts";
 
 const USAGE = `cortana init                                     create the settings folder
-cortana discord --server ID --channel ID --owner ID
-                                                 connect your bot; asks for its token
+cortana discord [--server ID] [--channel ID] [--owner ID]
+                                                 connect your bot; asks for its token.
+                                                 IDs in .env are used if you leave them out
 cortana project NAME FOLDER [--base BRANCH]      let tasks use a git repository
 cortana hub                                      run the Discord side
 cortana worker                                   run tasks on this Mac
@@ -41,9 +42,13 @@ async function main([command, ...args]: string[]): Promise<void> {
     case "discord": {
       const { server, channel, owner } = values;
       const config = home.config();
+      const known = discordFrom(config.hub.discord);
       const next = configSchema.parse({
         ...config,
-        hub: { ...config.hub, discord: { guildId: server, channelId: channel, ownerId: owner } },
+        hub: {
+          ...config.hub,
+          discord: { guildId: server ?? known?.guildId, channelId: channel ?? known?.channelId, ownerId: owner ?? known?.ownerId },
+        },
       });
       const discordToken = await askHidden("Paste the bot token, then press Return (it stays hidden): ");
       if (!/^[\w-]+\.[\w-]+\.[\w-]+$/.test(discordToken)) {
@@ -67,10 +72,11 @@ async function main([command, ...args]: string[]): Promise<void> {
     case "hub": {
       const { hub, worker } = home.config();
       const { discordToken, workerKey } = home.secrets();
-      if (!hub.discord || !discordToken) throw new Error('Discord is not set up. Run "cortana discord" first.');
+      const discord = discordFrom(hub.discord);
+      if (!discord || !discordToken) throw new Error('Discord is not set up. Run "cortana discord" first.');
       const running = await Hub.start({
-        chat: new DiscordChat(discordToken, hub.discord, log),
-        owner: hub.discord,
+        chat: new DiscordChat(discordToken, discord, log),
+        owner: discord,
         port: hub.port,
         local: { name: worker.name, key: workerKey },
         address: tailscaleAddress,

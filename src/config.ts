@@ -2,18 +2,40 @@ import { randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { parseEnv } from "node:util";
 import { z } from "zod";
 import { hostName } from "./protocol.ts";
 
 const discordId = z.string().regex(/^\d{17,20}$/, "must be a Discord ID (17 to 20 digits)");
 
+const discordPlace = z.object({ guildId: discordId, channelId: discordId, ownerId: discordId });
+export type DiscordPlace = z.infer<typeof discordPlace>;
+
+const ENV_FILE = fileURLToPath(new URL("../.env", import.meta.url));
+
+/**
+ * The Discord IDs, with any in the project's .env file taking priority over saved ones.
+ * Undefined if none are set anywhere. The bot token is never read from .env.
+ */
+export function discordFrom(saved: Partial<DiscordPlace> | undefined, envFile = ENV_FILE): DiscordPlace | undefined {
+  const env = existsSync(envFile) ? parseEnv(readFileSync(envFile, "utf8")) : {};
+  const place = {
+    guildId: env.SERVER_ID || saved?.guildId,
+    channelId: env.CHANNEL_ID || saved?.channelId,
+    ownerId: env.USER_ID || saved?.ownerId,
+  };
+  if (!place.guildId && !place.channelId && !place.ownerId) return undefined;
+  const result = discordPlace.safeParse(place);
+  if (!result.success) throw new Error(`The Discord IDs are not valid:\n${z.prettifyError(result.error)}`);
+  return result.data;
+}
+
 export const configSchema = z.object({
   hub: z
     .object({
       port: z.number().int().default(4680),
-      discord: z
-        .object({ guildId: discordId, channelId: discordId, ownerId: discordId })
-        .optional(),
+      discord: discordPlace.optional(),
     })
     .prefault({}),
   worker: z.object({
