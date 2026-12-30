@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type { Hold } from "../awake.ts";
-import { mkdir } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdir, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { AgentCommand, AgentId } from "../agents/commands.ts";
 import { resetOf, usedUp, type UsedUp } from "../agents/limits.ts";
@@ -10,10 +11,11 @@ import type { Answer, Question } from "../agents/questions.ts";
 import { AgentSession, nextText } from "../agents/session.ts";
 import { PLAN_AGENTS, type PlanAgent } from "../agents/usage.ts";
 import type { WorkerConfig } from "../config.ts";
-import { PERSONAL, type AgentUsage, type AnswerMessage, type FileLink, type FinalState, type TaskEvent, type TaskStart } from "../protocol.ts";
+import { isActive, PERSONAL, type AgentUsage, type AnswerMessage, type Cleaned, type FileLink, type FinalState, type Leftover, type Survey, type TaskEvent, type TaskStart } from "../protocol.ts";
 import type { WorkerStore, WorkerTask } from "../store/worker-store.ts";
 import { runSetup } from "./setup.ts";
 import { DESCRIBE, openPullRequest, type PullRequest } from "./pull-request.ts";
+import { reasonToKeep, removeTree, restoreTree, sizeOf } from "./cleanup.ts";
 import { saveFiles, type Fetch } from "./files.ts";
 import { createReviewTree, createWorktree, diffOf, moveReviewTree, summarize, type WorkSummary, type Worktree } from "./git.ts";
 
@@ -119,6 +121,13 @@ export class Runner {
   readonly #arriving = new Map<string, Promise<string>>();
   #creating: Promise<unknown> = Promise.resolve();
   readonly #waking: NodeJS.Timeout;
+  /** Tasks whose worktree was just made or brought back, and has yet to be set up. */
+  readonly #fresh = new Set<string>();
+  /** The latest look at what can be removed. Only what you were shown is ever removed. */
+  #surveyed: { id: string; found: Record<Leftover, string[]>; tasks: Map<string, number>; general: string } | undefined;
+  /** Tasks, or the personal space, that can't start while something of theirs is removed. */
+  readonly #cleaning = new Set<string>();
+  #cleanup: Promise<unknown> = Promise.resolve();
   #closing = false;
 
   constructor(options: RunnerOptions) {
@@ -156,6 +165,7 @@ export class Runner {
   /** Saves attachments, and adds where they are to the message. */
   async #attach(taskId: string, text: string, files: FileLink[]): Promise<string> {
     if (!files.length) return text;
+    await this.#cleanup;
     const { attachments, emit, fetch } = this.#options;
     const { paths, failed } = await saveFiles(join(attachments, taskId), files, fetch);
     if (failed.length && !this.#closing) emit(taskId, { kind: "notice", text: `I couldn't fetch ${failed.join(", ")}, so the agent doesn't have it.` });
@@ -241,6 +251,79 @@ export class Runner {
     }
   }
 
+  /** Looks for what finished tasks left behind. Changes nothing. */
+  async survey(id: string): Promise<Survey> {
+    const { store, personal, attachments } = this.#options;
+    const all = store.all();
+    const done = all.filter((task) => !isActive(task.state) && !this.#arriving.has(task.id));
+    const trees: WorkerTask[] = [];
+    const kept: Survey["kept"] = [];
+    for (const task of done) {
+      if (task.project === PERSONAL || !task.path || !existsSync(task.path)) continue;
+      const why = await reasonToKeep({ ...task, path: task.path });
+      if (why) kept.push({ name: task.id, why });
+      else trees.push(task);
+    }
+    const files = done.filter((task) => existsSync(join(attachments, task.id)));
+    const busy = all.some((task) => task.project === PERSONAL && isActive(task.state));
+    const general = await readdir(personal).catch(() => []);
+    if (busy && general.length) kept.push({ name: PERSONAL, why: "is in use by a task" });
+    const found = { trees: trees.map((task) => task.id), files: files.map((task) => task.id), general: busy ? [] : general };
+    this.#surveyed = { id, found, tasks: new Map(all.map((task) => [task.id, task.seq])), general: generalWork(all) };
+    const [treeBytes, fileBytes, generalBytes] = await Promise.all([
+      sizeOf(trees.map((task) => task.path!)),
+      sizeOf(files.map((task) => join(attachments, task.id))),
+      sizeOf(found.general.map((name) => join(personal, name))),
+    ]);
+    return { trees: { names: found.trees, bytes: treeBytes }, files: { names: found.files, bytes: fileBytes }, general: { names: found.general, bytes: generalBytes }, kept };
+  }
+
+  /** Removes what a survey showed, after checking each thing again. */
+  clean(survey: string, what: Leftover): Promise<Cleaned> {
+    const cleaning = this.#cleanup.then(() => this.#clean(survey, what));
+    this.#cleanup = cleaning.catch(() => {});
+    return cleaning;
+  }
+
+  async #clean(survey: string, what: Leftover): Promise<Cleaned> {
+    const { store, personal, attachments } = this.#options;
+    const known = this.#surveyed;
+    const result: Cleaned = { removed: 0, kept: [] };
+    const attempt = async (name: string, lock: string, work: () => Promise<string | undefined>) => {
+      this.#cleaning.add(lock);
+      try {
+        const why = this.#closing ? "wasn't reached before this Mac's worker stopped" : await work();
+        if (why) result.kept.push({ name, why });
+        else result.removed++;
+      } catch {
+        result.kept.push({ name, why: "couldn't be removed" });
+      } finally {
+        this.#cleaning.delete(lock);
+      }
+    };
+    for (const name of known?.id === survey ? known.found[what] : []) {
+      if (what === "general") {
+        await attempt(name, PERSONAL, async () => {
+          if (generalWork(store.all()) !== known!.general) return "may have changed since you looked";
+          await rm(join(personal, name), { recursive: true });
+          return undefined;
+        });
+        continue;
+      }
+      await attempt(name, name, async () => {
+        const task = store.get(name)!;
+        if (isActive(task.state) || this.#runs.has(name) || this.#arriving.has(name) || task.seq !== known!.tasks.get(name)) return "was used since you looked";
+        if (what === "files") return void (await rm(join(attachments, name), { recursive: true }));
+        const why = await reasonToKeep({ ...task, path: task.path! });
+        if (!why) store.setRemovedAt(name, await removeTree(task.path!));
+        return why;
+      });
+    }
+    if (known?.id !== survey) result.kept.push({ name: "everything", why: "may have changed since you looked. Use /cleanup again" });
+    this.#startNext(); // What had to wait for this.
+    return result;
+  }
+
   answer({ taskId, questionId: id, option, text }: AnswerMessage): void {
     const { question } = this.#runs.get(taskId) ?? {};
     if (question?.id !== id) {
@@ -289,7 +372,7 @@ export class Runner {
     for (const id of this.#runs.keys()) {
       this.#end(id, { state: "interrupted", reason: "The worker shut down while this was running." });
     }
-    await Promise.all(this.#work);
+    await Promise.all([...this.#work, this.#cleanup]);
   }
 
   #end(taskId: string, ending: NonNullable<Run["ending"]>): void {
@@ -317,7 +400,7 @@ export class Runner {
     const { store, config } = this.#options;
     for (const task of store.inState("queued")) {
       if (this.#closing || this.#runs.size >= config.maxTasks) return;
-      if (this.#fetching.has(task.id)) continue;
+      if (this.#fetching.has(task.id) || this.#cleaning.has(task.id) || this.#cleaning.has(task.project)) continue;
       const run: Run = { waiting: [] };
       this.#runs.set(task.id, run);
       store.setState(task.id, "running");
@@ -365,7 +448,16 @@ export class Runner {
       const tree = await creating;
       store.setWorktree(task.id, tree);
       ({ branch, base } = tree);
+      this.#fresh.add(task.id);
       if (tree.stale) this.#options.emit(task.id, { kind: "notice", text: STALE });
+    }
+    if (task.path && task.project !== PERSONAL && !existsSync(task.path)) {
+      const project = Object.hasOwn(config.projects, task.project) && config.projects[task.project];
+      if (!project) throw new Error(`This host has no project called "${task.project}".`);
+      const restoring = this.#creating.then(() => restoreTree(project.path, task.path!, branch, task.removed_at ?? base));
+      this.#creating = restoring.catch(() => {});
+      await restoring;
+      this.#fresh.add(task.id);
     }
     const { pending } = store.get(task.id)!;
     store.clearPending(task.id);
@@ -512,8 +604,9 @@ export class Runner {
   async #setUp(task: WorkerTask, run: Run): Promise<string> {
     const { config, emit } = this.#options;
     const command = Object.hasOwn(config.projects, task.project) ? config.projects[task.project]!.setup : undefined;
-    // With a session, the agent has worked here before. Reviews only look.
-    if (!command || !task.branch || task.session_id || task.handed_from) return "";
+    // A worktree is only set up again if it was removed in between, or if that never got as far as a session.
+    const fresh = this.#fresh.delete(task.id) || (!task.session_id && !task.handed_from);
+    if (!command || !task.branch || !fresh) return ""; // Reviews only look, so they have no branch.
     emit(task.id, { kind: "activity", text: `Setting up: ${command}` });
     run.setup = new AbortController();
     const problem = await runSetup(command, task.path!, run.setup.signal);
@@ -569,6 +662,9 @@ export class Runner {
     emit(taskId, { kind: "finished", state, text: text.slice(0, MAX_TEXT), branch, commits: 0, files: [], uncommitted: 0, limited: false, ...work });
   }
 }
+
+/** Changes whenever a task in the personal space does anything. */
+const generalWork = (tasks: WorkerTask[]) => tasks.flatMap(({ project, id, seq }) => (project === PERSONAL ? [`${id}:${seq}`] : [])).join();
 
 type Outcome = WorkSummary & { diff: string | undefined; pr: { url?: string; note?: string }; limited: boolean };
 

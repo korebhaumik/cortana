@@ -3,7 +3,7 @@ import { MODEL_NAMES, profileFor, REVIEW_MODELS } from "../agents/profiles.ts";
 import { daysLeft, signInCommand } from "../agents/readiness.ts";
 import { updateCommand, type AdapterVersions } from "../agents/updates.ts";
 import { branchName } from "../branch-name.ts";
-import { isActive, PERSONAL, PROTOCOL, type AnswerMessage, type Condition, type FileLink, type FinalState, type Hello, type JoinReply, type JoinRequest, type TaskEvent, type TaskStart } from "../protocol.ts";
+import { isActive, PERSONAL, PROTOCOL, type AnswerMessage, type Condition, type FileLink, type FinalState, type Hello, type JoinReply, type JoinRequest, type Leftover, type Survey, type TaskEvent, type TaskStart } from "../protocol.ts";
 import { HubStore, threadOf, type HubTask, type TaskKind } from "../store/hub-store.ts";
 import { BrainStore } from "../store/brain-store.ts";
 import { ScheduleStore } from "../store/schedule-store.ts";
@@ -18,7 +18,7 @@ import { researcher } from "./research.ts";
 import { Scheduler } from "./scheduler.ts";
 import { Standbys } from "./standbys.ts";
 import { State } from "./state.ts";
-import { clip, plain, redactor, split, withoutLocalLinks } from "./text.ts";
+import { clip, plain, redactor, space, split, withoutLocalLinks } from "./text.ts";
 import { writeTime } from "./times.ts";
 import type { TaskRequest, ToolHandlers, ToolInput } from "./tools.ts";
 import { isRecording, type Transcribe } from "./voice.ts";
@@ -318,6 +318,8 @@ export class Hub {
         return this.#agents();
       case "usage":
         return this.#usage();
+      case "cleanup":
+        return this.#cleanup();
       case "hosts":
         return this.#hosts(command.options);
       case "hub":
@@ -609,6 +611,44 @@ export class Hub {
       }),
     );
     return parts.join("\n\n");
+  }
+
+  /** Shows what finished tasks left behind, and asks in Cortana's channel what may go. */
+  async #cleanup(): Promise<string> {
+    const workers = this.#link.workers();
+    if (!workers.length) return "No worker is connected.";
+    const parts = await Promise.all(
+      workers.map(async (host) => {
+        const survey = await this.#link.survey(host);
+        if (!survey) return `**${plain(host)}** didn't answer. Try again in a moment.`;
+        const { trees, files, general, kept } = survey;
+        const some = [trees, files, general].some(({ names }) => names.length);
+        if (some) void this.#offerCleanup(host, survey).catch(() => this.#options.log?.("could not ask what to clean up"));
+        return [`**${plain(host)}**: ${some ? "I ask in the channel what to remove." : "there is nothing to remove."}`, ...keptLines(kept)].join("\n");
+      }),
+    );
+    return parts.join("\n\n");
+  }
+
+  async #offerCleanup(host: string, { id, trees, files, general }: Survey & { id: string }): Promise<void> {
+    const redact = redactor(this.#options.secrets);
+    const names = clip(general.names.map((name) => plain(clip(redact(name), 60))).join(", "), 700);
+    const found: { what: Leftover; label: string; names: string[]; line: string }[] = [
+      { what: "trees", label: "Remove worktrees", names: trees.names, line: `- **Worktrees** of ${count(trees.names.length, "finished task")}, about ${space(trees.bytes)}. Everything in them is pushed, and a worktree comes back if you go on with its task. Files that Git ignores, such as dependencies or a local \`.env\`, don't.` },
+      { what: "files", label: "Remove attachments", names: files.names, line: `- **Attachments** you sent to ${count(files.names.length, "finished task")}, about ${space(files.bytes)}.` },
+      { what: "general", label: "Remove general files", names: general.names, line: `- **General files** in the personal space, ${general.names.length} in all and about ${space(general.bytes)}: ${names}` },
+    ];
+    const shown = found.filter((each) => each.names.length);
+    const text = [`🧹 What should I remove on **${plain(host)}**? It is deleted for good.`, ...shown.map(({ line }) => line)].join("\n");
+    const answer = await this.#cards.ask(clip(text, 1800), [...shown.map(({ label }) => label), "Keep everything"], 30 * 60_000);
+    const what = shown.find(({ label }) => label === answer)?.what;
+    if (!what || !this.#mayAct()) return;
+    const result = await this.#link.clean(host, id, what);
+    if (!this.#mayAct()) return;
+    if (!result) return this.#post(`⚠️ **${plain(host)}** didn't say what it removed. Use \`/cleanup\` to see what is left.`);
+    const noun = { trees: "worktree", files: "task's attachments", general: "general file or folder" }[what];
+    const done = result.removed === 1 ? `1 ${noun}` : `${result.removed} ${{ trees: "worktrees", files: "tasks' attachments", general: "general files or folders" }[what]}`;
+    await this.#post(redact([`🧹 Removed ${done} on **${plain(host)}**.${shown.length > 1 ? " For the rest, use `/cleanup` again." : ""}`, ...keptLines(result.kept)].join("\n")));
   }
 
   #hosts({ action, host = "", project = "" }: Command["options"]): string {
@@ -1144,6 +1184,15 @@ interface Details {
 const MAX_TRANSCRIPT = 50_000;
 
 const reasonOf = (error: unknown) => (error instanceof Error ? error.message : "unknown error");
+
+const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
+
+/** What stays, and why. */
+function keptLines(kept: Survey["kept"]): string[] {
+  if (!kept.length) return [];
+  const lines = kept.slice(0, 10).map(({ name, why }) => `- \`${name.replaceAll("`", "")}\` ${why}`);
+  return ["Kept:", ...lines, ...(kept.length > 10 ? [`- and ${kept.length - 10} more`] : [])];
+}
 
 const MOVING = "I'm just moving to another Mac. Try again in a minute.";
 

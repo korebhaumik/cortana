@@ -87,6 +87,7 @@ export const COMMANDS = [
     .setName("archive")
     .setDescription("Close the threads of finished tasks")
     .addStringOption((o) => o.setName("task").setDescription("Task IDs, or: all. Not needed inside the task's thread")),
+  new SlashCommandBuilder().setName("cleanup").setDescription("Show what finished tasks left on your Macs, and choose what to remove"),
   new SlashCommandBuilder()
     .setName("stop")
     .setDescription("Stop a task")

@@ -30,6 +30,15 @@ export function clip(text: string, max: number): string {
   return `${text.slice(0, max - 1).replace(/[\uD800-\uDBFF]$/, "")}…`;
 }
 
+/** Disk space, as Finder counts it. */
+export function space(bytes: number): string {
+  const units = ["KB", "MB", "GB", "TB"];
+  let size = bytes / 1000;
+  let unit = 0;
+  for (; size >= 999.5 && unit < units.length - 1; unit++) size /= 1000;
+  return `${size < 10 && unit ? size.toFixed(1) : Math.ceil(size)} ${units[unit]}`;
+}
+
 /** One line of text that Discord shows as written. */
 export const plain = (text: string) => text.replace(/\s+/g, " ").trim().replace(/[\\*_~|`>#[\]()<@]/g, "\\$&");
 
