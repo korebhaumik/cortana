@@ -9,7 +9,7 @@ import { BrainStore } from "../src/store/brain-store.ts";
 
 /**
  * Checks Cortana's choices with the real model. Nothing is started: the tools only record the call.
- * Uses your plan's quota, about 30 short turns.
+ * Uses your plan's quota, about 40 short turns.
  *   bun scripts/check-cortana.ts [words from a request, to run only those]
  */
 type Start = ToolInput<"start_task">;
@@ -63,6 +63,8 @@ const CASES: Case[] = [
   { say: "research the best espresso machines under 500 euros in the background and let me know", wrong: only("research now once false") },
   { say: "check every morning whether a new Bun version is out, and only tell me if there is one", wrong: only("research 2026-12-31T09:00 daily true") },
   { say: "tonight, refactor tackle's settings code", wrong: one((s) => s.at === "2026-12-31T02:00" && !s.repeat && s.model === "opus") },
+  { say: "Research all about Bun's latest 1.5 release and list down the 5 biggest headlines along with their briefs here, use helium for this research", wrong: one((s) => s.project === "personal" && s.model === "helium" && !s.at) },
+  { say: "write me a packing list for a week of hiking in Norway and save it as a file", wrong: one((s) => s.project === "personal" && !s.at) },
   { say: "I don't need the dentist reminder any more", wrong: only("cancel_schedule c0ffee") },
   {
     say: "fix the spelling of 'recieve' in tackle",
@@ -78,6 +80,7 @@ const CASES: Case[] = [
 
 const NOW = `Time: Wednesday 30 December 2026 at 14:05 (2026-12-30T14:05)
 Projects: tackle (on air, mini); scratch (on air)
+Personal space: on air, mini
 Macs:
 - air: online; 1 of 1 places used; opus/sonnet/haiku ready, sol ready, helium ready, opencode ready
 - mini: online; 0 of 2 places used; opus/sonnet/haiku ready, sol ready, helium ready, opencode ready

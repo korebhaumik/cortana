@@ -110,7 +110,7 @@ export class WorkerStore {
     this.#db.prepare("UPDATE tasks SET state = ? WHERE id = ?").run(state, id);
   }
 
-  setWorktree(id: string, tree: { branch: string | null; path: string; base: string }): void {
+  setWorktree(id: string, tree: { branch: string | null; path: string; base: string | null }): void {
     this.#db
       .prepare("UPDATE tasks SET branch = ?, path = ?, base = ? WHERE id = ?")
       .run(tree.branch, tree.path, tree.base, id);

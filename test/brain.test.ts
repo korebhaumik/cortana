@@ -154,6 +154,18 @@ describe("Cortana", { concurrency: 4 }, () => {
     assert.doesNotMatch(chat.said(3), /Branch/);
   });
 
+  it("starts general work in the personal space, which has nothing to review", async (t) => {
+    const { chat } = await withBrain(t);
+    assert.match(await ask(chat, start({ project: "personal", prompt: "SAY five headlines", kind: "heavy" })), /Started/);
+    await until(() => chat.said().includes("five headlines"), "the answer");
+    assert.equal(chat.cards.length, 0); // No offer to review it.
+    const id = /`(\w{6})`/.exec(chat.status())![1]!;
+    const review = { kind: "review", model: "opus", reasoning: "high" };
+    assert.match(await ask(chat, start({ ...review, review_of: id })), /nothing to review/);
+    assert.match(await ask(chat, start({ ...review, project: "personal" })), /nothing to review/);
+    assert.equal(chat.threads.size, 1);
+  });
+
   it("passes attachments on with the task they came with", async (t) => {
     const { chat } = await withBrain(t, {}, { fetch: async (url: string) => new Response(`<${url.split("/").at(-1)}>`) });
     const files = [{ name: "a.png", url: "https://cdn.discordapp.com/attachments/a.png" }];

@@ -4,7 +4,7 @@ import { checkAgent } from "../agents/readiness.ts";
 import { PLAN_AGENTS, readUsage } from "../agents/usage.ts";
 import type { Awake } from "../awake.ts";
 import type { WorkerConfig } from "../config.ts";
-import { PROTOCOL, toWorker, type Condition, type TaskEvent, type ToHub, type ToWorker } from "../protocol.ts";
+import { PERSONAL, PROTOCOL, toWorker, type Condition, type TaskEvent, type ToHub, type ToWorker } from "../protocol.ts";
 import { WorkerStore } from "../store/worker-store.ts";
 import type { Fetch } from "./files.ts";
 import { hubUrl as urlOf } from "../network.ts";
@@ -24,6 +24,8 @@ export interface WorkerOptions {
   power?: typeof readPower;
   database: string;
   worktrees: string;
+  /** The folder for work that belongs to no project. */
+  personal: string;
   /** Where files you attach are saved. */
   attachments: string;
   log?(line: string): void;
@@ -62,6 +64,7 @@ export class Worker {
       agents: options.agents ?? AGENTS,
       check: options.check ?? checkAgent,
       worktrees: options.worktrees,
+      personal: options.personal,
       attachments: options.attachments,
       ...(options.fetch ? { fetch: options.fetch } : {}),
       ...(options.gh ? { gh: options.gh } : {}),
@@ -149,7 +152,7 @@ export class Worker {
     socket.on("pong", () => (alive = true));
     socket.on("open", () => {
       const { projects, maxTasks } = config;
-      this.#send({ type: "hello", protocol: PROTOCOL, projects: Object.keys(projects), maxTasks, tasks: this.#store.report() });
+      this.#send({ type: "hello", protocol: PROTOCOL, projects: [...Object.keys(projects), PERSONAL], maxTasks, tasks: this.#store.report() });
     });
     socket.on("message", (data) => {
       let message: ToWorker;

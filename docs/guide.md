@@ -125,6 +125,8 @@ Things can repeat hourly, daily, on weekdays, weekly or monthly, in the local ti
 
 ### In a task's thread
 
+**The personal space.** Work that belongs to no project, such as research with a model you name, a plan or a comparison, runs in `~/.cortana/personal`. It is a plain folder without branches, reviews or pull requests, and the answer comes in the task's thread. Files stay there for later tasks, but each Mac has its own. In `/task`, use `personal` as the project.
+
 **Reviews.** Finished heavy work gets a **Review** button, and you can ask Cortana for a review at any time. Sol does it at high reasoning, or Opus if Sol wrote the code. The reviewer works in a separate copy and can't change files: Claude models get only reading tools and commands that change nothing, and Codex runs in its read-only mode. Helium and OpenCode can't be limited like that, so they don't review. **Send to author** passes the findings to the agent that wrote the code. Reviewing the same task again continues the same reviewer's session, so it only reads what changed. For fresh eyes, ask Cortana for a review by another model, such as Opus.
 
 **Questions.** If an agent needs a decision, you get a ping and buttons. You can also type your answer in the thread. The time limit stands still while it waits, and after 12 hours the agent goes on without an answer. Codex asks in its last message instead, and you reply.
@@ -133,7 +135,7 @@ Things can repeat hourly, daily, on weekdays, weekly or monthly, in the local ti
 
 **Draft pull requests.** If the project's `origin` is on GitHub and `gh` is signed in on that Mac, finished work is pushed and opened as a draft. Later changes update it, along with its description unless you edited that on GitHub. Cortana never pushes to the main branch and never forces a push. If it can't or shouldn't publish, the thread says why and the branch stays on the Mac. That includes commits that seem to contain a key, and local commits on your main branch that aren't on GitHub yet. To turn this off for a project, set `"pullRequests": false` beside its path in `~/.cortana/config.json`.
 
-Reply in a task's thread to talk to its agent. If it has finished, it continues on the same branch. If it is still working, Claude Code and Codex get the message right away, and the other two get it when their turn ends.
+Reply in a task's thread to talk to its agent. If it has finished, it continues where it left off. If it is still working, Claude Code and Codex get the message right away, and the other two get it when their turn ends.
 
 **Which Mac?** The one you name. Otherwise it must be connected, have the project and have the agent signed in. Among those, Cortana takes the project's usual Mac, then a desktop before a laptop, then the least busy. A laptop on battery only gets tasks that name it, unless `workOnBattery` is `true` in its `config.json`.
 
@@ -158,7 +160,7 @@ Agents work **without asking permission**. A worktree keeps changes apart, but i
 - Finished work in projects on GitHub is pushed to a branch without asking. In a public repository, anyone can see it.
 - Cortana's own session has no shell or file tools on Claude models. On `sol` it can't change files, but it could read files outside its folder, and it may have other tools you added to Codex.
 - Background research can only search and read web pages. It has no files, no shell and no access to your projects. What it finds is shown to you and isn't passed to Cortana or an agent.
-- Only projects you added can be used, and each Mac checks that itself.
+- Only projects you added and the personal space can be used, and each Mac checks that itself.
 - Each Mac has its own key. The hub keeps only a hash of it.
 - Tasks stop after 60 minutes, and the rest queue while one runs on a laptop, or two on a desktop. Change `taskMinutes` and `maxTasks` in `~/.cortana/config.json`.
 - A Mac that stands in for the hub gets a copy of Cortana's memory and tasks. Only Macs you named with `/hub` do.
@@ -166,7 +168,7 @@ Agents work **without asking permission**. A worktree keeps changes apart, but i
 
 ## Clean up
 
-Worktrees stay in `~/.cortana/worktrees` so you can continue a task, and files you sent stay in `~/.cortana/attachments`. Remove one you no longer need from inside its project. The branch is kept.
+Worktrees stay in `~/.cortana/worktrees` so you can continue a task, and files you sent stay in `~/.cortana/attachments`. Remove one you no longer need from inside its project. The branch is kept. Files from general tasks stay in `~/.cortana/personal` until you delete them.
 
 ```bash
 git worktree remove ~/.cortana/worktrees/PROJECT/TASK_ID

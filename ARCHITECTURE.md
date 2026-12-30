@@ -54,6 +54,8 @@ Discord ── hub ──────── WebSocket ──┬── worker (th
 
 The worktree and the session ID are kept, so a later message continues the same conversation on the same branch. A review gets a detached worktree and a read-only session instead of a branch.
 
+Work for the project `personal` skips steps 4 and 6. It runs in `~/.cortana/personal`, a plain folder that every worker offers and all such tasks share, so it has no branch, diff, review or pull request.
+
 ## Hub and worker
 
 **Events survive a lost connection.** The worker numbers each event and keeps it in an outbox until the hub acknowledges it. When it reconnects, it lists the tasks it knows and sends what is unconfirmed, so the hub can catch up.
@@ -120,6 +122,6 @@ Everything is in `~/.cortana`, or in `CORTANA_HOME` if that is set.
 
 - **Discord:** only the configured user in the configured server is accepted.
 - **Workers:** each has its own key, and the hub stores only its hash. The key decides which host a worker is. A new Mac needs a one-time code and a confirmation in Discord.
-- **Projects:** each worker accepts only projects in its own `config.json`.
+- **Projects:** each worker accepts only projects in its own `config.json`, and its built-in personal space.
 - **Agents:** provider keys and Discord variables are removed from their environment. A worktree is not a sandbox, so an agent can reach whatever the user account can.
 - **Text:** `redactor` in `src/hub/text.ts` hides known secrets and common key formats. Branches that seem to contain a key are not pushed.
