@@ -664,11 +664,11 @@ export class Hub {
     }
   }
 
-  /** Says once that a new version of Claude's adapter is out, and again each week until it is installed. */
+  /** Says at most once a week that a new version of Claude's adapter is out. There can be several in a week. */
   async #checkAdapter(): Promise<void> {
     try {
       const { installed, latest, outdated } = await this.#options.adapter!();
-      if (!outdated || !this.#mayAct() || !this.#store.warnNow(`claude adapter ${latest}`, 7 * 24 * 3_600_000)) return;
+      if (!outdated || !this.#mayAct() || !this.#store.warnNow("claude adapter", 7 * 24 * 3_600_000)) return;
       await this.#post(
         `⬆️ Version ${latest} of Claude's adapter is out, and Cortana has ${plain(installed)}. To update, run \`${updateCommand}\` in Cortana's folder, then \`bun run test\` and \`bun run cortana restart\`. The restart interrupts running tasks.`,
       );
