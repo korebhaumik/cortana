@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { MODEL_NAMES } from "./agents/profiles.ts";
 
-export const PROTOCOL = 7;
+export const PROTOCOL = 8;
 
 const finalStates = ["done", "failed", "stopped", "interrupted"] as const;
 export type FinalState = (typeof finalStates)[number];
@@ -73,8 +73,13 @@ const answer = z.object({
 });
 export type AnswerMessage = z.infer<typeof answer>;
 
+/** Where the hub may be found, besides the address a worker already has. */
+const hubs = z.array(z.string()).max(10);
+
 export const toWorker = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("welcome") }),
+  /** The term says how recent this hub is. A worker ignores an older one than it has seen. */
+  z.object({ type: z.literal("welcome"), term: z.number(), hubs }),
+  z.object({ type: z.literal("hubs"), hubs }),
   taskStart,
   z.object({ type: z.literal("message"), taskId: z.string(), text: z.string(), files }),
   z.object({ type: z.literal("stop"), taskId: z.string() }),
@@ -88,8 +93,19 @@ export const hello = z.object({
   protocol: z.number(),
   projects: z.array(z.string()),
   maxTasks: z.number(),
-  /** Every task this worker has a record of, so the hub can spot one that never arrived. */
-  taskIds: z.array(z.string()),
+  /** Every task this worker has a record of, so the hub can spot what it has missed. */
+  tasks: z.array(
+    z.object({
+      id: z.string(),
+      project: z.string(),
+      state: z.enum(["queued", "running", ...finalStates]),
+      branch: z.string().optional(),
+      /** Its latest event. */
+      seq: z.number(),
+      /** Events that no hub has confirmed yet, so they still follow. */
+      unsent: z.boolean(),
+    }),
+  ),
 });
 export type Hello = z.infer<typeof hello>;
 
@@ -130,3 +146,11 @@ export const toHub = z.discriminatedUnion("type", [
   z.object({ type: z.literal("event"), taskId: z.string(), seq: z.number(), event: taskEvent }),
 ]);
 export type ToHub = z.infer<typeof toHub>;
+
+/** Between the active hub and one that stands by. */
+export const fromStandby = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("follow"), protocol: z.number(), address: z.string().regex(/^[A-Za-z0-9.-]+:\d{1,5}$/) }),
+  z.object({ type: z.literal("applied"), number: z.number() }),
+]);
+export const toStandby = z.object({ type: z.literal("copy"), number: z.number(), database: z.string(), memory: z.string() });
+export type ToStandby = z.infer<typeof toStandby>;

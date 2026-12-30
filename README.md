@@ -74,7 +74,22 @@ One Mac runs the hub. The others only run `worker`, and connect to it over Tails
 3. In Discord, `/hosts add` gives you a command with a one-time code. Run it on the new Mac within 10 minutes.
 4. Press **Confirm** in Discord, then run `npm run cortana -- install` on the new Mac.
 
-If the hub's Mac has its firewall on, allow incoming connections for Node.
+If a Mac has its firewall on, allow incoming connections for Node.
+
+## Let another Mac run the hub too
+
+Without this, Cortana is offline whenever the hub's Mac is off or asleep. With it, a second Mac keeps a copy of Cortana's memory, tasks and recent messages, and takes over. You need two Macs that are both added as above.
+
+1. On the second Mac, run `npm run cortana -- discord`, with the same IDs and the same bot token.
+2. Run `npm run cortana -- install` there. It now runs a hub too, which waits.
+3. In Discord, use `/hub move` with its name to make it the main Mac, or `/hub add` if it should only stand in.
+
+- **The main Mac** runs Cortana whenever it can. If it is gone for 3 minutes, the other one takes over and says so. When it's back, it gets Cortana back between two answers.
+- **Running tasks** carry on, and report to whichever hub is active.
+- **What can get lost:** if a Mac fails suddenly, the last few seconds. Cortana can't read messages you send while no hub is active, so send those again.
+- **A thread called `cortana-hub`** appears in Cortana's channel. The hubs use it to agree on which one is active, so that never two answer you. Leave it there, and mute it if you like.
+- `/hub remove` stops using a Mac. The bot token stays on it, so reset the token if that Mac is no longer yours.
+
 
 ## Use
 
@@ -110,6 +125,8 @@ Sonnet and OpenCode run only when you name them.
 | `/hosts add`, `remove` | Adds a Mac, or revokes its access at once |
 | `/hosts pause`, `resume` | Stops or restarts giving a Mac new tasks |
 | `/hosts usual project host` | Prefers a Mac for a project |
+| `/hub show` | Shows which Mac runs Cortana, and which can stand in |
+| `/hub move`, `add`, `remove host` | Makes a Mac the main one, lets it stand in, or stops using it |
 | `/agents` | Shows which agents are installed and signed in |
 | `/stop [task]` | Stops a task, or removes it from the queue. Inside its thread, no ID is needed. |
 
@@ -152,7 +169,8 @@ Agents work **without asking permission**. A worktree keeps changes apart, but i
 - Only projects you added can be used, and each Mac checks that itself.
 - Each Mac has its own key. The hub keeps only a hash of it.
 - Tasks stop after 60 minutes, and one runs at a time while the rest queue. Change `taskMinutes` and `maxTasks` in `~/.cortana/config.json`.
-- The bot token stays in `~/.cortana/secrets.json`, readable only by your account. It is not passed to agents, but an agent running as you could open the file.
+- A Mac that stands in for the hub gets a copy of Cortana's memory and tasks. Only Macs you named with `/hub` do.
+- The bot token stays in `~/.cortana/secrets.json` on each Mac that may run the hub, readable only by your account. It is not passed to agents, but an agent running as you could open the file.
 
 ## Clean up
 
@@ -170,6 +188,7 @@ npm test
 npm run check:agents
 npm run check:cortana
 npm run check:relay
+npm run check:handover
 ```
 
-`npm test` fakes Discord and the agent. `check:agents` gives all four real agents the same task and uses a little of each plan. Add model names after `--` to check only those. `check:cortana` gives the real Cortana 24 requests and checks what it chooses, without starting anything. Run it after changing `src/hub/instructions.ts`. `check:relay` tries questions, files, reviews and pull requests with the real agents, and stand-ins for Discord and GitHub.
+`npm test` fakes Discord and the agent. `check:agents` gives all four real agents the same task and uses a little of each plan. Add model names after `--` to check only those. `check:cortana` gives the real Cortana 24 requests and checks what it chooses, without starting anything. Run it after changing `src/hub/instructions.ts`. `check:relay` tries questions, files, reviews and pull requests with the real agents, and stand-ins for Discord and GitHub. `check:handover` freezes and cuts off two hubs at random and checks that an outdated one never acts. Run it after changing `src/hub/lease.ts` or `src/hub/keeper.ts`.

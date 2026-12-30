@@ -6,6 +6,7 @@ import type { WorkerConfig } from "../config.ts";
 import { PROTOCOL, toWorker, type Condition, type TaskEvent, type ToHub, type ToWorker } from "../protocol.ts";
 import { WorkerStore } from "../store/worker-store.ts";
 import type { Fetch } from "./files.ts";
+import { hubUrl as urlOf } from "../network.ts";
 import { readPower } from "./power.ts";
 import { Runner } from "./runner.ts";
 
@@ -45,6 +46,8 @@ export class Worker {
   #condition: Condition | undefined;
   readonly #checks: NodeJS.Timeout[];
   #retry: NodeJS.Timeout | undefined;
+  /** Which of the places where the hub may be is tried. */
+  #attempt = 0;
   #closed = false;
   #closing: Promise<void> | undefined;
 
@@ -118,7 +121,10 @@ export class Worker {
 
   #connect(): void {
     const { hubUrl, key, config, log, retryMs = 2000 } = this.#options;
-    const socket = new WebSocket(hubUrl, { headers: { authorization: `Bearer ${key}` }, handshakeTimeout: 10_000 });
+    const { port } = new URL(hubUrl);
+    const places = [...new Set([hubUrl, ...this.#store.hub().hubs.map((hub) => urlOf(hub, Number(port)))])];
+    const place = places[this.#attempt % places.length]!;
+    const socket = new WebSocket(place, { headers: { authorization: `Bearer ${key}` }, handshakeTimeout: 10_000 });
     this.#socket = socket;
     let alive = true;
     const heartbeat = setInterval(() => {
@@ -129,8 +135,7 @@ export class Worker {
     socket.on("pong", () => (alive = true));
     socket.on("open", () => {
       const { projects, maxTasks } = config;
-      const taskIds = this.#store.ids();
-      this.#send({ type: "hello", protocol: PROTOCOL, projects: Object.keys(projects), maxTasks, taskIds });
+      this.#send({ type: "hello", protocol: PROTOCOL, projects: Object.keys(projects), maxTasks, tasks: this.#store.report() });
     });
     socket.on("message", (data) => {
       let message: ToWorker;
@@ -152,6 +157,7 @@ export class Worker {
       if (reason.length) log?.(reason.toString());
       clearInterval(heartbeat);
       this.#welcomed = false;
+      this.#attempt++;
       if (!this.#closed) this.#retry = setTimeout(() => this.#connect(), retryMs);
     });
   }
@@ -159,7 +165,16 @@ export class Worker {
   #receive(message: ToWorker): void {
     if (this.#closed) return;
     switch (message.type) {
+      case "hubs":
+        this.#store.setHub({ ...this.#store.hub(), hubs: message.hubs });
+        break;
       case "welcome":
+        if (message.term < this.#store.hub().term) {
+          this.#options.log?.("ignored a hub that is no longer the active one");
+          this.#socket?.close();
+          break;
+        }
+        this.#store.setHub({ term: message.term, hubs: message.hubs });
         this.#options.log?.("connected to the hub");
         this.#welcomed = true;
         this.#sendCondition();

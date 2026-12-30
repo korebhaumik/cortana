@@ -12,6 +12,8 @@ import { chooseHost, findHost, type HostView } from "./choose-host.ts";
 import { Enrolment } from "./enrolment.ts";
 import { MAX_FACTS, Memory } from "./memory.ts";
 import { Relay } from "./relay.ts";
+import { Standbys } from "./standbys.ts";
+import { State } from "./state.ts";
 import { clip, plain, redactor, split } from "./text.ts";
 import type { ToolHandlers, ToolInput } from "./tools.ts";
 import { hashKey, WorkerLink } from "./worker-link.ts";
@@ -35,6 +37,14 @@ export interface HubOptions {
   heartbeatMs?: number;
   /** How long a host may be gone before its tasks say so. */
   offlineAfterMs?: number;
+  /** How often other hubs get a copy of what changed. */
+  copyEveryMs?: number;
+  /** Goes up each time another Mac takes over the hub. */
+  term?: number;
+  /** False once this hub may no longer be the active one. */
+  mayAct?(): boolean;
+  /** You changed which Macs may run the hub. */
+  onRoles?(): void;
 }
 
 export class Hub {
@@ -51,6 +61,11 @@ export class Hub {
   readonly #missing = new Map<string, NodeJS.Timeout>();
   readonly #announced = new Set<string>();
   #closing = false;
+  #ending: Promise<void> | undefined;
+  #quieting: Promise<void> | undefined;
+  #acting = 0;
+  readonly #state: State;
+  readonly standbys: Standbys;
 
   private constructor(options: HubOptions) {
     this.#options = options;
@@ -59,6 +74,13 @@ export class Hub {
     this.#cards = new Cards(options.chat);
     this.#memory = new Memory(options.memory, redactor(options.secrets));
     this.#addLocal(options.local.name, hashKey(options.local.key));
+    this.#store.set("led by", options.local.name);
+    this.setTerm(options.term ?? this.#store.term);
+    this.#state = new State(options.database, options.memory);
+    this.standbys = new Standbys(this.#state, options.copyEveryMs ?? 2000, (host, address) => {
+      this.#store.setAddress(host, address);
+      this.#tellHubs();
+    });
   }
 
   static async start(options: HubOptions): Promise<Hub> {
@@ -74,14 +96,18 @@ export class Hub {
       onLost: (host) => hub.#lost(host),
       onCondition: (host, condition) => hub.#warn(host, condition),
       onEvent: (host, taskId, seq, event) => hub.#event(host, taskId, seq, event),
+      about: () => ({ term: hub.term, hubs: hub.#hubs() }),
+      mayStandBy: (host) => !!hub.#store.host(host)?.standby,
+      onStandby: (host, socket) => hub.standbys.connected(host, socket),
       ...(options.address ? { address: options.address } : {}),
       ...(options.log ? { log: options.log } : {}),
       ...(options.heartbeatMs ? { heartbeatMs: options.heartbeatMs } : {}),
     });
     await hub.#link.start();
-    options.chat.onCommand((command) => hub.#command(command));
+    hub.#noteAddress();
+    options.chat.onCommand((command) => hub.#act(() => hub.#command(command)));
     options.chat.onButton(async (press) =>
-      hub.#isOwner(press) ? hub.#press(press) : "This Cortana belongs to someone else.",
+      hub.#isOwner(press) ? (hub.#mayAct() ? hub.#act(() => hub.#press(press)) : MOVING) : "This Cortana belongs to someone else.",
     );
     options.chat.onMessage((message) => hub.#message(message));
     for (const { name } of hub.#store.hosts()) hub.#lost(name); // Until each one connects.
@@ -93,16 +119,134 @@ export class Hub {
     return this.#link.port;
   }
 
-  async close(): Promise<void> {
+  close(): Promise<void> {
+    return (this.#ending ??= this.#close());
+  }
+
+  async #close(): Promise<void> {
+    await this.#quiet();
+    this.standbys.close();
+    await this.#link.close();
+    this.#state.close();
+    this.#store.close();
+    this.#brainStore?.close();
+  }
+
+  /** Stops talking to you and to the workers. */
+  #quiet(): Promise<void> {
+    return (this.#quieting ??= this.#fallSilent());
+  }
+
+  async #fallSilent(): Promise<void> {
     this.#closing = true;
     this.#cards.close();
     for (const timer of this.#missing.values()) clearTimeout(timer);
+    this.#link.pause();
     await this.#brain?.close();
-    await this.#link.close();
     await this.#relay.settle();
     await this.#options.chat.stop();
-    this.#store.close();
-    this.#brainStore?.close();
+  }
+
+  /** Stops, and gives a hub that stands by everything up to this moment. False if it didn't get it. */
+  async handOver(host: string): Promise<boolean> {
+    await this.#quiet();
+    return this.standbys.finish(host);
+  }
+
+  get term(): number {
+    return this.#store.term;
+  }
+
+  setTerm(term: number): void {
+    if (term !== this.#store.term) this.#store.set("term", String(term));
+  }
+
+  /** Whether another Mac may run the hub too, or once could. This hub then has to show that it is the active one. */
+  get paired(): boolean {
+    return this.#store.standbys().length > 0;
+  }
+
+  /** The Mac that should run the hub whenever it can. */
+  get main(): string | undefined {
+    return this.#store.setting("main");
+  }
+
+  /** Cortana is working on an answer, or on a command. */
+  get busy(): boolean {
+    return !!this.#brain?.busy || this.#acting > 0;
+  }
+
+  announce(text: string): void {
+    this.#post(text).catch(() => this.#options.log?.("could not say where the hub runs"));
+  }
+
+  async #act<T>(work: () => Promise<T>): Promise<T> {
+    this.#acting++;
+    try {
+      return await work();
+    } finally {
+      this.#acting--;
+    }
+  }
+
+  #mayAct = () => !this.#closing && (this.#options.mayAct?.() ?? true);
+
+  #hubs(): string[] {
+    return this.#store.standbys().flatMap(({ address }) => (address ? [address] : []));
+  }
+
+  #noteAddress(): void {
+    const address = this.#options.address?.();
+    if (address) this.#store.setAddress(this.#options.local.name, `${address}:${this.port}`);
+  }
+
+  /** Workers need to know where to look before they lose this hub. */
+  #tellHubs(): void {
+    for (const host of this.#link.workers()) this.#link.send(host, { type: "hubs", hubs: this.#hubs() });
+  }
+
+  /** Shows or changes which Macs may run the hub. */
+  #hub({ action = "show", host = "" }: Command["options"]): string {
+    const { name: here } = this.#options.local;
+    if (action === "show") {
+      if (!this.paired) return `Cortana runs on **${plain(here)}** only. To let another Mac stand in, use \`/hub add\`.`;
+      return this.#store
+        .standbys()
+        .map(({ name }) => {
+          const role = name === here ? "🟢 runs Cortana now" : this.standbys.isReady(name) ? "🔵 stands by with an up-to-date copy" : "⚪ can't take over right now, because its hub isn't connected";
+          return `**${plain(name)}** ${role}${name === this.main ? " · main" : ""}`;
+        })
+        .join("\n");
+    }
+    const found = findHost(this.#store.hosts(), host);
+    if (!found) return `I don't know a single host matching "${plain(host)}". Add it with \`/hosts add\` first.`;
+    const { name } = found;
+    if (action === "remove") {
+      if (name === here) return "That Mac runs the hub now. Move it to another one first.";
+      this.#leave(name);
+      return `${plain(name)} no longer runs the hub. Also run \`npm run cortana -- uninstall hub\` there. It still has the bot token and its copy.`;
+    }
+    if (!this.#options.address?.()) return "Tailscale is off on this Mac, so other Macs can't reach it. Turn it on and try again.";
+    if (name === here && !this.paired) return "Cortana already runs there, and on no other Mac.";
+    this.#noteAddress();
+    for (const each of [here, name]) this.#store.setStandby(each, true);
+    this.#store.set("main", action === "move" ? name : (this.main ?? here));
+    this.#tellHubs();
+    this.#options.onRoles?.();
+    if (name === here) return `**${plain(here)}** is the main Mac now, so Cortana stays here.`;
+    const setUp = this.standbys.isConnected(name) ? "" : `\nIts hub isn't connected yet. If you haven't set it up, run these there:\n\`\`\`\nnpm run cortana -- discord\nnpm run cortana -- install\n\`\`\``;
+    return action === "move"
+      ? `**${plain(name)}** is the main Mac now. Cortana moves there as soon as it's ready, and comes back here whenever it's gone.${setUp}`
+      : `**${plain(name)}** can now stand in when this Mac is gone.${setUp}`;
+  }
+
+  #leave(name: string): void {
+    const { name: here } = this.#options.local;
+    this.#store.setStandby(name, false);
+    if (this.main === name) this.#store.set("main", here);
+    this.standbys.drop(name);
+    this.#tellHubs();
+    this.#options.onRoles?.();
   }
 
   #isOwner({ userId, guildId }: { userId: string; guildId: string | null }): boolean {
@@ -111,6 +255,7 @@ export class Hub {
 
   async #command(command: Command): Promise<string> {
     if (!this.#isOwner(command)) return "This Cortana belongs to someone else.";
+    if (!this.#mayAct()) return MOVING;
     if (command.channelId !== this.#options.owner.channelId && !this.#store.byThread(command.channelId)) {
       return "Use this in Cortana's channel or in a task thread.";
     }
@@ -124,6 +269,8 @@ export class Hub {
         return this.#agents();
       case "hosts":
         return this.#hosts(command.options);
+      case "hub":
+        return this.#hub(command.options);
       case "stop":
         return this.#stop(command);
       case "brain":
@@ -380,6 +527,7 @@ export class Hub {
     if (host.key_hash === hashKey(this.#options.local.key)) return "That is the Mac this hub runs on, so it can't be removed.";
     const tasks = this.#store.active(host.name);
     const reached = tasks.filter((task) => this.#link.send(host.name, { type: "stop", taskId: task.id })).length;
+    if (host.standby) this.#leave(host.name);
     this.#store.removeHost(host.name);
     clearTimeout(this.#missing.get(host.name));
     this.#missing.delete(host.name);
@@ -552,6 +700,7 @@ export class Hub {
     for (const host of hosts) for (const name of host.projects) projects.set(name, [...(projects.get(name) ?? []), host.name]);
     const active = this.#store.active();
     return [
+      `You run on: ${this.#options.local.name}`,
       `Time: ${new Date().toLocaleString("en-GB", { dateStyle: "full", timeStyle: "short" })}`,
       `Projects: ${[...projects].map(([name, on]) => `${name} (on ${on.join(", ")})`).join("; ") || "none available"}`,
       "Macs:",
@@ -603,7 +752,7 @@ export class Hub {
 
   /** A reply in a task's thread goes straight to its agent. Anything in the main channel goes to Cortana. */
   async #message(message: Message): Promise<void> {
-    if (!this.#isOwner(message)) return;
+    if (!this.#isOwner(message) || !this.#mayAct()) return;
     const task = this.#store.byThread(message.channelId);
     if (!task) {
       if (!this.#brain || message.channelId !== this.#options.owner.channelId) return;
@@ -616,9 +765,14 @@ export class Hub {
     }
   }
 
-  #event(host: string, taskId: string, seq: number, event: TaskEvent): void {
-    if (this.#closing) return;
-    if (this.#store.get(taskId)?.host !== host || !this.#store.isNew(taskId, seq)) return;
+  /** False if the worker should keep it for the next hub. */
+  #event(host: string, taskId: string, seq: number, event: TaskEvent): boolean {
+    if (!this.#mayAct()) return false;
+    if (this.#store.get(taskId)?.host === host && this.#store.isNew(taskId, seq)) this.#handle(taskId, event);
+    return true;
+  }
+
+  #handle(taskId: string, event: TaskEvent): void {
     if (event.kind === "queued") this.#store.setState(taskId, "queued");
     if (event.kind === "running") {
       this.#store.setState(taskId, "running", event.branch);
@@ -653,11 +807,28 @@ export class Hub {
     if (author) this.#offerRevision(author, event.text);
   }
 
-  /** Closes tasks the worker has no record of, because the link dropped before it received them. */
+  /** Sorts out what this hub and the worker know differently, after a dropped link or a move of the hub. */
   #reconcile(host: string, hello: Hello): void {
-    const known = new Set(hello.taskIds);
+    const known = new Set(hello.tasks.map(({ id }) => id));
     for (const task of this.#store.active(host)) {
       if (!known.has(task.id)) this.#fail(task, "The worker never received this task. Start it again.");
+    }
+    for (const { id, project, state, branch, seq, unsent } of hello.tasks) {
+      const task = this.#store.get(id);
+      const busy = state === "queued" || state === "running";
+      if (!task) {
+        // Started just before the other hub was lost.
+        if (busy && this.#store.warnNow(`unknown ${id}`, Infinity)) {
+          this.announce(`⚠️ **${plain(host)}** is working on \`${id}\` in ${plain(project)}${branch ? `, on the branch \`${branch}\`` : ""}. It was started just before I moved, so I can't show its progress.`);
+        }
+      } else if (task.host === host && seq > task.last_seq && !unsent) {
+        this.#store.catchUp(id, state, seq, branch);
+        const now = this.#store.get(id)!;
+        this.#relay.update(now);
+        if (busy || state === task.state) continue;
+        this.#relay.say(now, `This is ${state}. Its report went to the hub's other Mac just before that was lost. Reply here to ask for it again.`);
+        if (state === "interrupted" && !now.review_of) this.#offerResume(now);
+      }
     }
   }
 
@@ -681,6 +852,8 @@ interface Details {
   review?: NonNullable<TaskStart["review"]>;
   files?: FileLink[];
 }
+
+const MOVING = "I'm just moving to another Mac. Try again in a minute.";
 
 const RESUME =
   "You were interrupted because this Mac or its worker restarted. Check what is already done in your worktree, then carry on from there and finish the task.";
