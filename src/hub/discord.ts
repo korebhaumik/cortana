@@ -20,7 +20,7 @@ import {
 import { MODEL_NAMES } from "../agents/profiles.ts";
 import type { DiscordPlace } from "../config.ts";
 import { BRAIN_MODELS } from "./brain.ts";
-import { NotAllowed, type ButtonPress, type Chat, type Command, type Message, type TextFile } from "./chat.ts";
+import { LONG_ANSWER, NotAllowed, type ButtonPress, type Chat, type Command, type Message, type Said, type TextFile } from "./chat.ts";
 import { DISCORD_LIMIT, clip, split } from "./text.ts";
 
 const REASONING = ["low", "medium", "high"];
@@ -188,6 +188,21 @@ export class DiscordChat implements Chat {
     await (await this.#thread(threadId)).send({ content, files: attached });
   }
 
+  async history(threadId: string): Promise<Said[]> {
+    const messages = await (await this.#thread(threadId)).messages.fetch({ limit: 50 });
+    const { ownerId } = this.#place;
+    // Others may be able to write there, but only you and the bot count.
+    const known = [...messages.values()].reverse().filter(({ author, system }) => !system && (author.id === ownerId || author.id === this.#client.user?.id));
+    return Promise.all(
+      known.map(async ({ author, content, attachments }): Promise<Said> => {
+        if (author.id === ownerId) return { by: "user", text: [content, ...attachments.map(({ name }) => `[Attached: ${name}]`)].filter(Boolean).join("\n") };
+        const file = attachments.find(({ name }) => name === LONG_ANSWER);
+        const full = file && (await textOf(file.url).catch((error: unknown) => this.#log(`could not read a long answer: ${nameOf(error)}`)));
+        return { by: "agent", text: full ? `${content}\n\n[${LONG_ANSWER}]\n${full}` : content };
+      }),
+    );
+  }
+
   async archive(threadId: string): Promise<boolean> {
     try {
       await (await this.#thread(threadId)).setArchived(true);
@@ -281,6 +296,12 @@ export class DiscordChat implements Chat {
     }
     return channel;
   }
+}
+
+async function textOf(url: string): Promise<string> {
+  const response = await fetch(url, { signal: AbortSignal.timeout(15_000) });
+  if (!response.ok) throw new Error(`Discord answered ${response.status}`);
+  return response.text();
 }
 
 const nameOf = (error: unknown) => (error instanceof Error ? `${error.name}: ${error.message}` : "unknown error");

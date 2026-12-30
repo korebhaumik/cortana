@@ -86,6 +86,8 @@ Work for the project `personal` skips steps 4 and 6. It runs in `~/.cortana/pers
 - Claude models get no built-in tools and ignore personal settings. Codex runs in its `read-only` mode, which still allows reading files.
 - Antigravity and OpenCode can't run Cortana. Antigravity could still write in its most restricted mode, and OpenCode was not checked. See the [test results](docs/phase-0-results.md).
 - Each message carries the current projects, Macs and tasks, so the session doesn't rely on what it remembers.
+- `read_task` gives it the latest messages of a task's thread, only when it asks. They come from Discord, after everything the relay still has to post, so nothing more is stored. If Discord can't show the thread, the saved report is used. The text is redacted, cut to 16,000 characters and marked as information, because an agent may quote web pages.
+- `read_research` gives it one of the latest 20 findings, marked in the same way. Its instructions allow that only when the user asks about them. Nothing enforces it.
 
 ## Later and in the background
 
@@ -95,14 +97,14 @@ Work for the project `personal` skips steps 4 and 6. It runs in `~/.cortana/pers
 - **Repeats count from the first time,** in local time, so the clock change doesn't shift them. Missed ones aren't made up for.
 - **A scheduled task is an ordinary task.** It waits up to 10 minutes for a Mac, and doesn't start when it is over an hour late.
 - **A brief is written by the hub,** without a model, from the tasks, `waiting.ts`, the schedules and each worker's plan usage. It waits up to 2 minutes for every Mac to connect, since they may all just have woken up.
-- **Research is a separate Claude session** for each run, one at a time, with `WebSearch` and `WebFetch` as its only tools. Web pages can contain instructions, so what it finds never reaches Cortana's session, which can start tasks. That holds in Cortana's channel too, because the hub posts it without adding it to the conversation. The one exception is a repeated run, which sees its own last report.
+- **Research is a separate Claude session** for each run, one at a time, with `WebSearch` and `WebFetch` as its only tools. Web pages can contain instructions, so what it finds isn't given to Cortana's session, which can start tasks, until you ask about it. That holds in Cortana's channel too, because the hub posts it without adding it to the conversation. A repeated run sees its own last report.
 
 ## Chains
 
 `chain.ts` starts work when the work before it is done. It looks when a task finishes, when research finds something, and every 10 seconds.
 
 - **What waits stays saved until it has started,** in `hub.db`, under the ID that it will have as a task. If the hub stops just after starting it, that ID shows that nothing is left to do.
-- **Agents hear about the work before,** not Cortana. The hub keeps each task's last report and the latest 20 findings, and adds them to the next prompt, marked as information. Web pages can contain instructions, so Cortana's session only gets the titles of findings.
+- **Agents hear about the work before** without Cortana passing it on. The hub keeps each task's last report and the latest 20 findings, and adds them to the next prompt, marked as information. Web pages can contain instructions, so Cortana's session only gets the titles of findings, unless you ask about one.
 - **The worker stacks branches.** `start` names the earlier task in `on`, and the new branch starts from that task's branch, unless its work is already in the base. `base` is then where the two part, so summaries, reviews and the pull request show only the new work.
 
 ## Voice messages and recordings

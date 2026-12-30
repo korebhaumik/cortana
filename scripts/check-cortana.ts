@@ -54,6 +54,7 @@ const CASES: Case[] = [
   { say: "once dark mode is done, add a theme picker to the settings page on top of it", wrong: one((s) => s.after === "d4e5f6" && s.project === "tackle" && s.kind !== "review") },
   { say: "hey, how's it going?", wrong: none },
   { say: "what's running right now?", wrong: (starts, _, reply) => none(starts) || (!reply.includes("222") && "didn't point to the running task") },
+  { say: "did the csv export end up handling commas inside a title?", wrong: (starts, calls, reply) => none(starts) || (!calls.includes("read_task a1b2c3") && "didn't read the thread") || (!/quot/i.test(reply) && "didn't pass on what it says") },
   { say: "add a login page", wrong: (starts, _, reply) => none(starts) || (!reply.includes("?") && "didn't ask which project") },
   { say: "tell the dark mode task to also cover the settings page", wrong: (starts, calls) => none(starts) || (!calls.includes("message_task") && "didn't pass it on") },
   { say: "stop the dark mode one", wrong: (starts, calls) => none(starts) || (!calls.includes("stop_task") && "didn't stop it") },
@@ -67,6 +68,7 @@ const CASES: Case[] = [
   { say: "research the best espresso machines under 500 euros in the background and let me know", wrong: only("research now once false here") },
   { say: "I want you to research the 5 biggest headlines for bun 1.5 and give me the brief here", wrong: only("research now once false here") },
   { say: "research the cheapest flights from Oslo to Rome in March and ping me when you have them", wrong: only("research now once false ping") },
+  { say: "which keyboard did your research say is the quietest?", wrong: (starts, calls, reply) => none(starts) || (calls.join() !== "read_research 5e5e5e" && "didn't read just the findings") || (!/heron/i.test(reply) && "didn't pass on what they say") },
   { say: "check every morning whether a new Bun version is out, and only tell me if there is one", wrong: only("research 2026-12-31T09:00 daily true alerts") },
   { say: "tonight, refactor tackle's settings code", wrong: one((s) => s.at === "2026-12-31T02:00" && !s.repeat && s.model === "opus") },
   { say: "Research all about Bun's latest 1.5 release and list down the 5 biggest headlines along with their briefs here, use helium for this research", wrong: one((s) => s.project === "personal" && s.model === "helium" && !s.at) },
@@ -99,7 +101,9 @@ Tasks in progress:
 Plans that wait for the user's go-ahead:
 - 9f8e7d: plan ready, waiting for the user's go-ahead · tackle on mini · opus, medium · branch feat/import-wizard · <#444> · "Plan an import wizard for issues"
 Scheduled:
-- \`c0ffee\` ⏰ Call the dentist · <t:1798707600:f>`;
+- \`c0ffee\` ⏰ Call the dentist · <t:1798707600:f>
+Finished research. You can name it in after, or read it if the user asks about it:
+- 5e5e5e: Quiet mechanical keyboards`;
 const TASKS = `${NOW.split("\n").find((line) => line.includes("d4e5f6"))}
 - a1b2c3: done · tackle on mini · opus, medium · branch feat/csv-export · <#111> · "Add CSV export to the issue list"`;
 
@@ -142,6 +146,8 @@ async function cortana(facts = "", problem?: string) {
       cancel_schedule: ({ id }) => (calls.push(`cancel_schedule ${id}`), "Cancelled: Call the dentist"),
       build_plan: noted("build_plan", "Building it now, in <#444>."),
       task_status: noted("task_status", TASKS),
+      read_task: ({ task }) => (calls.push(`read_task ${task}`), `${TASKS.split("\n")[1]}\n<thread>\n[agent] ✅ Added a CSV export button to the issue list. Titles with commas are quoted, and line breaks are kept.\n</thread>`),
+      read_research: ({ id }) => (calls.push(`read_research ${id}`), "<findings>\nThe Heron 75 was the quietest in every test, ahead of the Lark TKL.\n</findings>"),
       waiting_on_user: ({ clear }) => (calls.push(["waiting_on_user", ...(clear ?? [])].join(" ")), clear?.length ? "Took `a1b2c3` off the list." : "**Waiting on you: 1**\n🔀 **Draft pull requests**\n- `a1b2c3` Add CSV export to the issue list · <#111> · <https://github.com/me/tackle/pull/7> · <t:1798632000:R>"),
       plan_usage: noted("plan_usage", USAGE),
       stop_task: noted("stop_task", "Stopping `d4e5f6`. I'll confirm in its thread."),

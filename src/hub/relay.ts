@@ -1,7 +1,7 @@
 import { isActive, type TaskEvent } from "../protocol.ts";
 import { randomBytes } from "node:crypto";
 import { threadOf, type Action, type HubTask } from "../store/hub-store.ts";
-import type { Chat, TextFile } from "./chat.ts";
+import { LONG_ANSWER, type Chat, type Said, type TextFile } from "./chat.ts";
 import { clip, plain, split, withoutLocalLinks } from "./text.ts";
 
 const ICONS = { queued: "⏳", running: "⚙️", waiting: "⏸️", done: "✅", failed: "❌", stopped: "⏹️", interrupted: "⚠️" };
@@ -93,7 +93,7 @@ export class Relay {
     let shown = answer;
     if (answer.length > LONG) {
       shown = `${clip(answer, 1500)}\n\n*The full answer is attached.*`;
-      files.push({ name: "answer.md", text: answer });
+      files.push({ name: LONG_ANSWER, text: answer });
     }
     if (event.diff) files.push({ name: "changes.diff", text: this.#redact(event.diff) });
     const parts = split(`${shown}\n\n${result(event)}`);
@@ -126,6 +126,11 @@ export class Relay {
 
   closeOffer(task: HubTask, messageId: string, text: string): void {
     this.#queue(() => this.#chat.closeCard(messageId, text, threadOf(task)));
+  }
+
+  /** What was said in the task's thread, including everything that is still on its way there. */
+  history(task: HubTask): Promise<Said[]> {
+    return this.#inTurn(() => this.#chat.history(threadOf(task)));
   }
 
   /** Closes the task's thread, after everything already said there. False if the thread is gone. */
