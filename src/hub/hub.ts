@@ -14,6 +14,7 @@ import { chooseHost, findHost, type HostView } from "./choose-host.ts";
 import { Enrolment } from "./enrolment.ts";
 import { MAX_FACTS, Memory } from "./memory.ts";
 import { Relay } from "./relay.ts";
+import { researcher } from "./research.ts";
 import { Scheduler } from "./scheduler.ts";
 import { Standbys } from "./standbys.ts";
 import { State } from "./state.ts";
@@ -105,9 +106,11 @@ export class Hub {
         const text = await this.#startNow(start, [], title);
         return { started: /^(Started|Queued)/.test(text), text };
       },
+      research: options.brain && researcher({ dir: options.brain.dir, agents: options.brain.agents }),
       redact: redactor(options.secrets),
       mayAct: () => this.#mayAct(),
       act: (work) => this.#act(work),
+      mayComplain: (id) => this.#store.warnNow(`schedule ${id}`, 23 * 3_600_000),
       log: options.log ?? (() => {}),
       everyMs: options.scheduleEveryMs,
       retryMs: options.scheduleRetryMs,
@@ -833,6 +836,7 @@ export class Hub {
           return `Delivered. Its answer will appear in <#${threadOf(task)}>.`;
         }),
       remind: ({ text, at, repeat }) => this.#scheduler.add(text, { kind: "reminder", text }, at, repeat),
+      research: ({ title, prompt, model, only_if_new: onlyIfNew = false, at, repeat }) => this.#scheduler.add(title, { kind: "research", prompt, model, onlyIfNew }, at, repeat),
       cancel_schedule: ({ id }) => this.#scheduler.cancel(id),
       task_status: () => this.#store.recent(12).map(describe).join("\n") || "No tasks yet.",
       plan_usage: () => this.#usage(),
