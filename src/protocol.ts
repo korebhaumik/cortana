@@ -35,6 +35,8 @@ export const taskEvent = z.discriminatedUnion("kind", [
     uncommitted: z.number().default(0),
     /** Everything the branch changes. Missing if that is nothing, or too much to send. */
     diff: z.string().optional(),
+    /** Its draft pull request, or why there is none. */
+    pr: z.object({ url: z.string().startsWith("https://github.com/").optional(), note: z.string().optional() }).optional(),
   }),
 ]);
 export type TaskEvent = z.infer<typeof taskEvent>;

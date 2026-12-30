@@ -2,7 +2,7 @@ import type { TaskEvent } from "../protocol.ts";
 import { randomBytes } from "node:crypto";
 import { threadOf, type Action, type HubTask } from "../store/hub-store.ts";
 import type { Chat, TextFile } from "./chat.ts";
-import { clip, plain, split } from "./text.ts";
+import { clip, plain, split, withoutLocalLinks } from "./text.ts";
 
 const ICONS = { queued: "⏳", running: "⚙️", done: "✅", failed: "❌", stopped: "⏹️", interrupted: "⚠️" };
 
@@ -27,7 +27,7 @@ export class Relay {
     this.#everyMs = everyMs;
   }
 
-  status(task: Pick<HubTask, "id" | "project" | "host" | "prompt" | "model" | "reasoning" | "state" | "branch"> & Partial<Pick<HubTask, "stopping" | "question">>): string {
+  status(task: Pick<HubTask, "id" | "project" | "host" | "prompt" | "model" | "reasoning" | "state" | "branch"> & Partial<Pick<HubTask, "stopping" | "question" | "pr">>): string {
     const active = task.state === "running" || task.state === "queued";
     const offline = active && this.#offline.has(task.host);
     const activity = task.state === "running" && !offline && !task.question ? this.#activity.get(task.id) : undefined;
@@ -35,6 +35,7 @@ export class Relay {
       `${ICONS[task.state]} **${plain(clip(this.#redact(task.prompt), 200))}**`,
       `\`${task.id}\` · ${plain(task.project)} on ${plain(task.host)} · ${plain(task.model)}, ${plain(task.reasoning)} · ${task.state}`,
       ...(task.branch ? [`Branch \`${task.branch}\``] : []),
+      ...(task.pr ? [`Draft pull request: <${task.pr}>`] : []),
       ...(activity ? [`Now: ${activity}`] : []),
       ...(active && task.question ? ["❓ Waiting for your answer in the thread"] : []),
       ...(offline ? [`🔌 ${plain(task.host)} is offline${task.stopping ? ", stop pending" : ""}`] : []),
@@ -85,7 +86,7 @@ export class Relay {
   }
 
   #finished(task: HubTask, event: Extract<TaskEvent, { kind: "finished" }>): void {
-    const answer = this.#redact(`${ICONS[event.state]} ${event.text}`);
+    const answer = this.#redact(withoutLocalLinks(`${ICONS[event.state]} ${event.text}`));
     const files: TextFile[] = [];
     let shown = answer;
     if (answer.length > LONG) {
@@ -156,10 +157,12 @@ export class Relay {
 
 const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
 
-function result({ branch, commits, files, uncommitted }: Extract<TaskEvent, { kind: "finished" }>): string {
+function result({ branch, commits, files, uncommitted, pr }: Extract<TaskEvent, { kind: "finished" }>): string {
   if (!branch) return "";
   return [
     `Branch \`${branch}\`: ${count(commits, "commit")}, ${count(files.length, "file")} changed.`,
     ...(uncommitted ? [`⚠️ ${count(uncommitted, "uncommitted change")} left in the worktree.`] : []),
+    ...(pr?.url ? [`Draft pull request: <${pr.url}>`] : []),
+    ...(pr?.note ? [`No pull request: ${pr.note}.`] : []),
   ].join("\n");
 }

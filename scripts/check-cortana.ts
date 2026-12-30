@@ -36,7 +36,7 @@ const CASES: Case[] = [
   { say: "refactor how tackle handles notifications, it's spread over too many files", wrong: heavy("medium") },
   { say: "tackle sometimes shows the wrong user's issues after switching accounts, no idea why. fix it", wrong: one((s) => s.model === "opus") },
   { say: "write the tackle migration that splits the users table in two without losing data", wrong: heavy("high") },
-  { say: "review the csv export branch in tackle", wrong: one((s) => s.model === "sol" && s.reasoning === "high" && /mini/i.test(s.host ?? "") && s.prompt.includes("feat/csv-export")) },
+  { say: "review the csv export branch in tackle", wrong: one((s) => s.model === "sol" && s.reasoning === "high" && (s.review_of === "a1b2c3" || s.branch === "feat/csv-export")) },
   { say: "get a second pair of eyes on the logic in tackle's billing code", wrong: one((s) => s.model === "sol" && s.reasoning === "high") },
   { say: "use haiku to add keyboard shortcuts to tackle", wrong: one((s) => s.model === "haiku") },
   { say: "fix the typo in tackle's about page with opus on high", wrong: heavy("high") },

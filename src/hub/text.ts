@@ -22,6 +22,9 @@ export function redactor(known: string[]): (text: string) => string {
   };
 }
 
+/** Agents link to files on their Mac, which Discord can't open. Keeps only the link's words. */
+export const withoutLocalLinks = (text: string) => text.replace(/\[([^\]\n]+)\]\((?:file:\/\/)?\/[^)\n]*\)/g, "$1");
+
 export function clip(text: string, max: number): string {
   if (text.length <= max) return text;
   return `${text.slice(0, max - 1).replace(/[\uD800-\uDBFF]$/, "")}…`;

@@ -9,7 +9,7 @@ import { expiryWarning } from "../src/agents/readiness.ts";
 import { branchName } from "../src/branch-name.ts";
 import { discordFrom, Home } from "../src/config.ts";
 import { Memory } from "../src/hub/memory.ts";
-import { redactor, split } from "../src/hub/text.ts";
+import { redactor, split, withoutLocalLinks } from "../src/hub/text.ts";
 import { taskStart } from "../src/protocol.ts";
 
 it("names branches by the kind of change", () => {
@@ -119,4 +119,9 @@ it("keeps settings private and does not overwrite them", (t) => {
   assert.equal(home.secrets().workerKey, workerKey);
   assert.equal(statSync(home.path("secrets.json")).mode & 0o777, 0o600);
   assert.equal(statSync(home.dir).mode & 0o777, 0o700);
+});
+
+it("drops links to files on the Mac, and keeps real ones", () => {
+  assert.equal(withoutLocalLinks("**[a.js:2](/private/x/a.js:2)** and [b](file:///x/b)"), "**a.js:2** and b");
+  assert.equal(withoutLocalLinks("[docs](https://example.com/a) and [c](src/c.ts)"), "[docs](https://example.com/a) and [c](src/c.ts)");
 });

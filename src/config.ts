@@ -49,12 +49,17 @@ export const configSchema = z.object({
     opencodeModel: z.string().default("opencode/deepseek-v4.1-flash-free"),
     projects: z.record(
       z.string().regex(/^[a-z0-9][a-z0-9_-]*$/),
-      z.object({ path: z.string(), base: z.string().optional() }),
+      z.object({
+        path: z.string(),
+        base: z.string().optional(),
+        /** Push finished work and open a draft pull request, if the project is on GitHub. */
+        pullRequests: z.boolean().default(true),
+      }),
     ),
   }),
 });
 export type Config = z.infer<typeof configSchema>;
-export type WorkerConfig = Config["worker"];
+export type WorkerConfig = Omit<Config["worker"], "projects"> & { projects: z.input<typeof configSchema>["worker"]["projects"] };
 
 const secretsSchema = z.object({ workerKey: z.string().min(32), discordToken: z.string().optional() });
 export type Secrets = z.infer<typeof secretsSchema>;

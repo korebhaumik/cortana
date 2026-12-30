@@ -2,7 +2,7 @@
 
 Tell a private Discord bot what you want, and it hands the work to the right coding agent on one of your Macs. Each task runs in its own git worktree, on its own branch.
 
-**Works today:** Claude Code, Codex, Antigravity and OpenCode, on one or more Macs, through plain messages or slash commands. Finished branches stay on the Mac that made them; nothing is pushed.
+**Works today:** Claude Code, Codex, Antigravity and OpenCode, on one or more Macs, through plain messages or slash commands. It can review finished work, pass on an agent's questions, send files both ways, and open draft pull requests.
 
 ## Set up
 
@@ -11,8 +11,8 @@ You need Node 24 and at least one of the four agents installed and signed in. `/
 **1. Create the bot** in the [Discord Developer Portal](https://discord.com/developers/applications)
 1. Create an application. On its **Bot** page, turn on **Message Content Intent** and turn off **Public Bot**.
 2. Reset the token and keep the page open. You paste it in step 3.
-3. Invite it to a private server by opening this link with your application ID in it. It can read and send messages and create threads, nothing more.
-   `https://discord.com/oauth2/authorize?client_id=APPLICATION_ID&scope=bot+applications.commands&permissions=309237713920`
+3. Invite it to a private server by opening this link with your application ID in it. It can read and send messages, create threads and attach files, nothing more.
+   `https://discord.com/oauth2/authorize?client_id=APPLICATION_ID&scope=bot+applications.commands&permissions=309237746688`
 
 **2. Copy three IDs.** In Discord, turn on Developer Mode under Settings > Advanced. Then right-click your server, the channel for Cortana, and your own name, and choose **Copy ID** for each.
 
@@ -73,7 +73,7 @@ Cortana picks the model and the Mac, opens a thread, and gives its reason in one
 | Heavy: features, refactors, hard bugs | Opus | Medium, or high if you ask or a mistake would be costly |
 | Review | Sol | High |
 
-Sonnet and OpenCode run only when you name them. A reviewing agent is told not to change anything, but nothing enforces that yet.
+Sonnet and OpenCode run only when you name them.
 
 **Cortana's own session** runs in Claude Code on the hub's Mac, on Opus at medium reasoning, and uses your Claude plan. It can only start, message, stop and list tasks, and save facts. It starts a clean session after 40 messages or 6 idle hours and carries a short summary over. If it stops working, it tells you why and offers another model, and the commands below still work.
 
@@ -92,6 +92,16 @@ Sonnet and OpenCode run only when you name them. A reviewing agent is told not t
 | `/hosts usual project host` | Prefers a Mac for a project |
 | `/agents` | Shows which agents are installed and signed in |
 | `/stop [task]` | Stops a task, or removes it from the queue. Inside its thread, no ID is needed. |
+
+### In a task's thread
+
+**Reviews.** Finished heavy work gets a **Review** button, and you can ask Cortana for a review at any time. Sol does it at high reasoning, or Opus if Sol wrote the code. The reviewer works in a separate copy and can't change files: Claude models get only reading tools and commands that change nothing, and Codex runs in its read-only mode. Helium and OpenCode can't be limited like that, so they don't review. **Send to author** passes the findings to the agent that wrote the code.
+
+**Questions.** If an agent needs a decision, you get a ping and buttons. You can also type your answer in the thread. The time limit stands still while it waits, and after 12 hours the agent goes on without an answer. Codex asks in its last message instead, and you reply.
+
+**Files.** Attach files to a message, in a thread or along with a request to Cortana, up to 25 MB each. They are saved in `~/.cortana/attachments` on the Mac that runs the task, outside the project. You get the full diff as a file, and long answers too.
+
+**Draft pull requests.** If the project's `origin` is on GitHub and `gh` is signed in on that Mac, finished work is pushed and opened as a draft. Later changes update it, along with its description unless you edited that on GitHub. Cortana never pushes to the main branch and never forces a push. If it can't or shouldn't publish, the thread says why and the branch stays on the Mac. That includes commits that seem to contain a key, and local commits on your main branch that aren't on GitHub yet. To turn this off for a project, set `"pullRequests": false` beside its path in `~/.cortana/config.json`.
 
 Reply in a task's thread to talk to its agent. If it has finished, it continues on the same branch. If it is still working, Claude Code and Codex get the message right away, and the other two get it when their turn ends.
 
@@ -113,6 +123,7 @@ The task's post shows the exact model and reasoning level the agent reports. Fre
 Agents work **without asking permission**. A worktree keeps changes apart, but it is not a sandbox: an agent can reach anything your account can. Anyone who controls your Discord account can give it work, so turn on two-factor sign-in there.
 
 - Only your Discord user, in your server, is accepted.
+- Finished work in projects on GitHub is pushed to a branch without asking. In a public repository, anyone can see it.
 - Cortana's own session has no shell or file tools on Claude models. On `sol` it can't change files, but it could read files outside its folder, and it may have other tools you added to Codex.
 - Only projects you added can be used, and each Mac checks that itself.
 - Each Mac has its own key. The hub keeps only a hash of it.
@@ -121,7 +132,7 @@ Agents work **without asking permission**. A worktree keeps changes apart, but i
 
 ## Clean up
 
-Worktrees stay in `~/.cortana/worktrees` so you can continue a task. Remove one you no longer need from inside its project. The branch is kept.
+Worktrees stay in `~/.cortana/worktrees` so you can continue a task, and files you sent stay in `~/.cortana/attachments`. Remove one you no longer need from inside its project. The branch is kept.
 
 ```bash
 git worktree remove ~/.cortana/worktrees/PROJECT/TASK_ID
@@ -134,6 +145,7 @@ npm run typecheck
 npm test
 npm run check:agents
 npm run check:cortana
+npm run check:relay
 ```
 
-`npm test` fakes Discord and the agent. `check:agents` gives all four real agents the same task and uses a little of each plan. Add model names after `--` to check only those. `check:cortana` gives the real Cortana 24 requests and checks what it chooses, without starting anything. Run it after changing `src/hub/instructions.ts`.
+`npm test` fakes Discord and the agent. `check:agents` gives all four real agents the same task and uses a little of each plan. Add model names after `--` to check only those. `check:cortana` gives the real Cortana 24 requests and checks what it chooses, without starting anything. Run it after changing `src/hub/instructions.ts`. `check:relay` tries questions, files, reviews and pull requests with the real agents, and stand-ins for Discord and GitHub.

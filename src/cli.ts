@@ -65,7 +65,8 @@ async function main([command, ...args]: string[]): Promise<void> {
         throw new Error(`${resolve(folder)} is not a git repository.`);
       });
       const config = home.config();
-      config.worker.projects[name] = values.base ? { path, base: values.base } : { path };
+      const { pullRequests = true } = config.worker.projects[name] ?? {};
+      config.worker.projects[name] = { path, pullRequests, ...(values.base ? { base: values.base } : {}) };
       home.saveConfig(configSchema.parse(config));
       return console.log(`Added ${name}: ${path}. Restart the worker to use it.`);
     }

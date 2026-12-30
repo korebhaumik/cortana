@@ -128,6 +128,10 @@ acp
       return { stopReason: "end_turn" };
     }
     if (text.startsWith("That was refused")) await say("codex carried on\nWRITE fix.txt");
+    if (text.startsWith("Your work is committed.")) {
+      await say(kind === "codex" ? "Sure, done!" : "feat(demo): add a file\n\n## What\nAdds a file.\n\n🤖 Generated with [Claude Code](https://claude.com)\nCo-Authored-By: Claude <x@example.invalid>");
+      return { stopReason: "end_turn" };
+    }
     if (text.startsWith("There are uncommitted changes")) {
       git("add", "-A");
       git("commit", "-m", "chore: tidy up");

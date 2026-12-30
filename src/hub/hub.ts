@@ -595,6 +595,7 @@ export class Hub {
       this.#store.setState(taskId, event.state, event.branch);
       this.#store.setStopping(taskId, false);
       this.#store.setQuestion(taskId, null);
+      if (event.pr?.url) this.#store.setPullRequest(taskId, event.pr.url);
       this.#retireOffers(this.#store.get(taskId)!);
     }
     const task = this.#store.get(taskId)!;
@@ -651,6 +652,7 @@ const describe = (task: HubTask) =>
     `${task.model}, ${task.reasoning}`,
     ...(task.branch ? [`branch ${task.branch}`] : []),
     `<#${threadOf(task)}>`,
+    ...(task.pr ? [`draft pull request <${task.pr}>`] : []),
     ...(task.review_of ? [`review of ${task.review_of}`] : []),
     JSON.stringify(clip(task.prompt.replace(/\s+/g, " "), 160)),
   ].join(" · ");

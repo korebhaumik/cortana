@@ -28,6 +28,8 @@ export interface WorkerOptions {
   answerMs?: number;
   /** Downloads attachments. */
   fetch?: Fetch;
+  /** The GitHub command-line tool. */
+  gh?: string;
 }
 
 /** Keeps a connection to the hub. Tasks carry on without it, and their events are sent when it returns. */
@@ -54,6 +56,7 @@ export class Worker {
       worktrees: options.worktrees,
       attachments: options.attachments,
       ...(options.fetch ? { fetch: options.fetch } : {}),
+      ...(options.gh ? { gh: options.gh } : {}),
       answerMs: options.answerMs ?? 12 * 3_600_000,
       emit: (taskId, event) => this.#emit(taskId, event),
     });

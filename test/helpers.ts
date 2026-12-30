@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomInt } from "node:crypto";
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { connect, createServer, type AddressInfo, type Socket } from "node:net";
 import { tmpdir } from "node:os";
@@ -124,7 +124,8 @@ export async function setUp(
   git("commit", "-q", "-m", "chore: start");
 
   const chat = new FakeChat();
-  const startHub = (port = 0) =>
+  // Below the range that macOS hands out by itself, so that a hub can restart on the same port.
+  const startHub = (port = randomInt(20_000, 45_000)) =>
     Hub.start({ chat, owner: OWNER, port, local: { name: "air", key: KEY }, address: () => "127.0.0.1", secrets: [KEY], database: join(dir, "hub.db"), memory: join(dir, "memory.md"), statusEveryMs: 10, ...hubOptions });
   const env = { chat, dir, repo, git, hub: await startHub(), startHub, worker: undefined as unknown as Worker, startWorker, secondMac };
   const others: Worker[] = [];
