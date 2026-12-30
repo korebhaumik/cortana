@@ -57,6 +57,14 @@ npm run cortana -- install
 - A Mac doesn't fall asleep by itself while a task runs. A laptop still sleeps when you close its lid. A desktop that runs the hub stays awake all the time.
 - After a restart of the Mac, nothing runs until you log in to it.
 
+**Something not working?** This checks the settings, the bot and its permissions, sign-ins, projects and the background programs, and says how to fix what it finds. It changes nothing.
+
+```bash
+npm run cortana -- doctor
+```
+
+Cortana also warns you in Discord, once a day, when a Mac's Claude login has less than a week left.
+
 ## Add another Mac
 
 One Mac runs the hub. The others only run `worker`, and connect to it over Tailscale, so nothing is open to the internet. All of them need the same version of Cortana.

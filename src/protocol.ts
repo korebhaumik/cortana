@@ -93,7 +93,7 @@ export const hello = z.object({
 });
 export type Hello = z.infer<typeof hello>;
 
-const agentList = z.array(z.object({ id: z.string(), ready: z.boolean(), detail: z.string() }));
+const agentList = z.array(z.object({ id: z.string(), ready: z.boolean(), detail: z.string(), expires: z.string().optional() }));
 export type AgentReport = z.infer<typeof agentList>;
 /** What the hub needs to know to pick a host. Sent when it changes. */
 const condition = z.object({

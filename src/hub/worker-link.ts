@@ -32,6 +32,7 @@ export interface WorkerLinkOptions {
   /** After the welcome, when the host accepts orders. */
   onReady(host: string): void;
   onLost(host: string): void;
+  onCondition?(host: string, condition: Condition): void;
   onEvent(host: string, taskId: string, seq: number, event: TaskEvent): void;
   log?(line: string): void;
   heartbeatMs?: number;
@@ -213,6 +214,7 @@ export class WorkerLink {
         return; // An older connection, or one that never introduced itself.
       } else if (message.type === "condition") {
         this.#workers.get(host)!.condition = message;
+        this.#options.onCondition?.(host, message);
       } else {
         onEvent(host, message.taskId, message.seq, message.event);
         this.send(host, { type: "ack", taskId: message.taskId, seq: message.seq });

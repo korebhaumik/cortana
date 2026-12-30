@@ -1,7 +1,8 @@
 import { randomBytes } from "node:crypto";
 import { MODEL_NAMES, profileFor, REVIEW_MODELS } from "../agents/profiles.ts";
+import { daysLeft, signInCommand } from "../agents/readiness.ts";
 import { branchName } from "../branch-name.ts";
-import { PROTOCOL, type AnswerMessage, type FileLink, type FinalState, type Hello, type JoinReply, type JoinRequest, type TaskEvent, type TaskStart } from "../protocol.ts";
+import { PROTOCOL, type AnswerMessage, type Condition, type FileLink, type FinalState, type Hello, type JoinReply, type JoinRequest, type TaskEvent, type TaskStart } from "../protocol.ts";
 import { HubStore, threadOf, type HubTask, type TaskKind } from "../store/hub-store.ts";
 import { BrainStore } from "../store/brain-store.ts";
 import { Brain, BRAIN_MODELS, type BrainOptions, type Heard } from "./brain.ts";
@@ -71,6 +72,7 @@ export class Hub {
       onHello: (host, hello) => hub.#reconcile(host, hello),
       onReady: (host) => hub.#back(host),
       onLost: (host) => hub.#lost(host),
+      onCondition: (host, condition) => hub.#warn(host, condition),
       onEvent: (host, taskId, seq, event) => hub.#event(host, taskId, seq, event),
       ...(options.address ? { address: options.address } : {}),
       ...(options.log ? { log: options.log } : {}),
@@ -444,6 +446,18 @@ export class Hub {
     this.#relay.say(task, `Stop pending. ${task.host} isn't connected, so this may still be running there. I'll stop it when it's back.`);
     this.#relay.update(this.#store.get(task.id)!);
     return `${plain(task.host)} isn't connected. I'll stop \`${task.id}\` as soon as it's back.`;
+  }
+
+  /** Says once a day that a login is about to end, before tasks start to fail. */
+  #warn(host: string, { agents = [] }: Condition): void {
+    for (const { id, ready, expires } of agents) {
+      const days = ready && expires ? daysLeft(expires) : Infinity;
+      if (days >= 7 || !this.#store.warnNow(`${host} ${id} login`, 23 * 3_600_000)) continue;
+      const when = days ? `in ${days} day${days === 1 ? "" : "s"}` : "today";
+      this.#post(`⚠️ On **${plain(host)}**, the ${plain(id)} login is listed as expiring ${when}. To renew it, run \`${signInCommand(id)}\` there.`).catch(() =>
+        this.#options.log?.("could not post a warning about a login"),
+      );
+    }
   }
 
   /** A short drop is normal, so its tasks only mention it after a while. */

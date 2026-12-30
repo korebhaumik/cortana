@@ -1,0 +1,129 @@
+import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
+import { homedir } from "node:os";
+import { join, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import { WebSocket } from "ws";
+import { agentEnv, type AgentId } from "./agents/commands.ts";
+import { checkAgent, daysLeft } from "./agents/readiness.ts";
+import { discordFrom, type Home } from "./config.ts";
+import { checkDiscord } from "./hub/discord-check.ts";
+import { hubUrl, tailscaleAddress } from "./network.ts";
+import { ROLES, type Services } from "./service.ts";
+import { git } from "./worker/git.ts";
+import { readPower } from "./worker/power.ts";
+
+const run = promisify(execFile);
+
+export interface Finding {
+  level: "ok" | "note" | "bad";
+  text: string;
+}
+export const ICON = { ok: "✅", note: "⚠️ ", bad: "❌" };
+
+const ok = (text: string): Finding => ({ level: "ok", text });
+const note = (text: string): Finding => ({ level: "note", text });
+const bad = (text: string): Finding => ({ level: "bad", text });
+const message = (error: unknown) => (error instanceof Error ? error.message : "unknown error");
+
+/** Looks over this Mac's setup. Changes nothing and uses none of your plans. */
+export async function examine(home: Home, services: Services): Promise<[string, Finding[]][]> {
+  let config, secrets, place;
+  try {
+    config = home.config();
+    secrets = home.secrets();
+    place = discordFrom(config.hub.discord);
+  } catch (error) {
+    return [["Settings", [bad(message(error))]]];
+  }
+  const { discordToken, workerKey } = secrets;
+  const { hub, port } = { hub: config.worker.hub, port: config.hub.port };
+  const [discord, connection, agents, projects, background, tools] = await Promise.all([
+    discordToken && place ? checkDiscord(discordToken, place) : hub ? [] : [bad("Discord isn't set up. Run: cortana discord")],
+    checkHub(hubUrl(hub ?? "127.0.0.1", port), workerKey, hub),
+    checkAgents(),
+    Promise.all(Object.entries(config.worker.projects).map(([name, project]) => checkProject(name, project))),
+    checkBackground(services, !!discordToken && !hub),
+    checkGitHub(),
+  ]);
+  return [
+    ["This Mac", [checkNode(process.versions.node), ...background, tailscaleAddress() ? ok("Tailscale is on") : note("Tailscale is off, so other Macs can't connect"), connection]],
+    ...(discord.length ? ([["Discord", discord]] as [string, Finding[]][]) : []),
+    ["Agents", agents],
+    ["Projects", [...(projects.length ? projects.flat() : [note("There are none yet. Add one with: cortana project NAME FOLDER")]), tools]],
+  ];
+}
+
+export const checkNode = (version: string): Finding =>
+  Number(version.split(".")[0]) >= 24 ? ok(`Node ${version}`) : bad(`Node ${version} is too old. Install version 24 or newer`);
+
+/** Knocks with this Mac's key, and leaves before it would count as a worker. */
+export function checkHub(url: string, key: string, elsewhere?: string): Promise<Finding> {
+  const where = elsewhere ? `the hub at ${elsewhere}` : "the hub on this Mac";
+  return new Promise<Finding>((resolve) => {
+    const socket = new WebSocket(url, { headers: { authorization: `Bearer ${key}` }, handshakeTimeout: 5000 });
+    socket.on("open", () => (socket.close(), resolve(ok(`Can reach ${where}`))));
+    socket.on("error", (error) =>
+      resolve(
+        error.message.includes("401")
+          ? bad(`Connected to ${where}, but it doesn't accept this Mac. Join again with a code from /hosts add`)
+          : note(`Can't reach ${where}. Is it running?`),
+      ),
+    );
+  });
+}
+
+async function checkAgents(): Promise<Finding[]> {
+  const ids: AgentId[] = ["claude", "codex", "antigravity", "opencode"];
+  const states = await Promise.all(ids.map((id) => checkAgent(id)));
+  if (states.every(({ ready }) => !ready)) return [bad("No agent is ready, so this Mac can't run tasks"), ...states.map(({ id, detail }) => note(`${id}: ${detail}`))];
+  return states.map(({ id, ready, detail, expires }) => {
+    const until = expires ? `, until ${new Date(expires).toLocaleDateString("en-GB", { dateStyle: "long" })} unless it renews itself` : "";
+    return ready && !(expires && daysLeft(expires) < 7) ? ok(`${id}: ${detail}${until}`) : note(`${id}: ${detail}`);
+  });
+}
+
+export async function checkProject(name: string, { path, base }: { path: string; base?: string | undefined }): Promise<Finding[]> {
+  if (!existsSync(path)) return [bad(`${name}: ${path} doesn't exist`)];
+  try {
+    await git(path, "rev-parse", "--verify", "--quiet", `${base ?? "HEAD"}^{commit}`);
+  } catch {
+    return [bad(`${name}: ${base ? `there's no branch ${base}` : "it has no commits yet"}`)];
+  }
+  const remote = await git(path, "remote", "get-url", "origin").catch(() => "");
+  return [ok(`${name}: ${/github\.com/.test(remote) ? "on GitHub, so finished work gets a draft pull request" : "not on GitHub, so there are no pull requests"}`), ...guarded(name, path)];
+}
+
+/** macOS keeps background programs out of these folders until you allow it. */
+export function guarded(what: string, path: string, user = homedir()): Finding[] {
+  const inside = ["Desktop", "Documents", "Downloads", join("Library", "Mobile Documents")].some((folder) => path.startsWith(join(user, folder) + sep));
+  return inside ? [note(`${what} is in a folder that macOS guards. If tasks fail in the background, move it, for example to ~/dev`)] : [];
+}
+
+async function checkBackground(services: Services, hasHub: boolean): Promise<Finding[]> {
+  const findings = guarded("Cortana itself", fileURLToPath(import.meta.url));
+  const missing: string[] = [];
+  for (const role of ROLES) {
+    const { installed, loaded, pid, lastExit } = await services.state(role);
+    if (loaded && pid) findings.push(ok(`The ${role} runs in the background`));
+    else if (loaded || installed) {
+      findings.push(bad(`The ${role} is installed but not running${lastExit ? ` (last exit: ${lastExit})` : ""}. See ${services.log(role)}, then run: cortana install`));
+    } else if (role === "worker" || hasHub) missing.push(role);
+  }
+  if (missing.length) findings.push(note(`The ${missing.join(" and the ")} won't start at login. To change that, run: cortana install`));
+  if (hasHub && !(await readPower()).portable) {
+    const { stdout = "" } = await run("pmset", ["-g"]).catch(() => ({ stdout: "" }));
+    if (/^\s*autorestart\s+0/m.test(stdout)) findings.push(note("This Mac stays off after a power cut. You can change that in System Settings > Energy"));
+  }
+  return findings;
+}
+
+async function checkGitHub(): Promise<Finding> {
+  try {
+    await run("gh", ["auth", "status"], { env: agentEnv(), timeout: 15_000 });
+    return ok("gh is signed in to GitHub");
+  } catch (error) {
+    return note((error as { code?: unknown }).code === "ENOENT" ? "gh isn't installed, so there are no draft pull requests" : "gh isn't signed in to GitHub, so there are no draft pull requests. Run: gh auth login");
+  }
+}
