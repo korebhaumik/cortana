@@ -71,6 +71,7 @@ export class Brain {
   #queue: Promise<void> = Promise.resolve();
   #idle: NodeJS.Timeout | undefined;
   #closing = false;
+  #waiting = 0;
 
   private constructor(options: BrainOptions) {
     this.#options = options;
@@ -126,12 +127,17 @@ export class Brain {
     await this.#link.close();
   }
 
+  get busy(): boolean {
+    return this.#waiting > 0;
+  }
+
   #add(work: () => Promise<void>): void {
+    this.#waiting++;
     this.#queue = this.#queue.then(async () => {
       if (!this.#closing) await work();
     }).catch((error: unknown) => {
       if (!this.#closing) this.#options.log(`Cortana: ${reasonOf(error)}`);
-    });
+    }).finally(() => this.#waiting--);
   }
 
   async #answer(message: Heard): Promise<void> {

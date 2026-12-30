@@ -144,7 +144,7 @@ it("closes the hub's port while workers keep connecting", async () => {
   const knocking = [knock(), knock(), knock(), knock()];
   const nothing = () => {};
   for (let n = 0; n < 150; n++) {
-    const link = new WorkerLink({ port, hostFor: () => "air", joinOpen: () => false, onJoin: nothing, onHello: nothing, onReady: nothing, onLost: nothing, onEvent: nothing });
+    const link = new WorkerLink({ port, hostFor: () => "air", joinOpen: () => false, onJoin: nothing, onHello: nothing, onReady: nothing, onLost: nothing, onEvent: () => true, about: () => ({ term: 0, hubs: [] }) });
     await link.start();
     await new Promise((resolve) => setTimeout(resolve, n % 8));
     await link.close();

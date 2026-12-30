@@ -59,6 +59,13 @@ export const COMMANDS = [
         .addStringOption(hostOption),
     ),
   new SlashCommandBuilder()
+    .setName("hub")
+    .setDescription("Choose which Mac Cortana itself runs on")
+    .addSubcommand((s) => s.setName("show").setDescription("Show where it runs, and which Macs can stand in"))
+    .addSubcommand((s) => s.setName("move").setDescription("Make a Mac the main one, and move there").addStringOption(hostOption))
+    .addSubcommand((s) => s.setName("add").setDescription("Let a Mac stand in when the main one is gone").addStringOption(hostOption))
+    .addSubcommand((s) => s.setName("remove").setDescription("Don't run Cortana on a Mac any more").addStringOption(hostOption)),
+  new SlashCommandBuilder()
     .setName("brain")
     .setDescription("Show or change the model Cortana itself runs on")
     .addStringOption((o) =>

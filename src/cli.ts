@@ -8,7 +8,9 @@ import { examine, ICON } from "./doctor.ts";
 import { Awake } from "./awake.ts";
 import { configSchema, discordFrom, Home } from "./config.ts";
 import { DiscordChat } from "./hub/discord.ts";
+import { DiscordBoard } from "./hub/discord-board.ts";
 import { Hub } from "./hub/hub.ts";
+import { Keeper } from "./hub/keeper.ts";
 import { isLocked, lock } from "./lock.ts";
 import { ROLES, Services, trimLog, type Role } from "./service.ts";
 import { hubUrl, tailscaleAddress } from "./network.ts";
@@ -89,19 +91,36 @@ async function main([command, ...args]: string[]): Promise<void> {
       const discord = discordFrom(hub.discord);
       if (!discord || !discordToken) throw new Error('Discord is not set up. Run "cortana discord" first.');
       const unlock = await only("hub");
-      const running = await Hub.start({
-        chat: new DiscordChat(discordToken, discord, log),
-        owner: discord,
+      const [database, memory] = [home.path("hub.db"), home.path("memory.md")];
+      const running = await Keeper.start({
+        board: new DiscordBoard(discordToken, discord),
+        host: worker.name,
+        key: workerKey,
         port: hub.port,
-        local: { name: worker.name, key: workerKey },
         address: tailscaleAddress,
-        secrets: [discordToken, workerKey],
-        database: home.path("hub.db"),
-        memory: home.path("memory.md"),
-        brain: { dir: home.path("brain"), socket: home.path("cortana.sock") },
+        joined: worker.hub,
+        database,
+        memory,
+        startHub: async (controls) => {
+          const started = await Hub.start({
+            chat: new DiscordChat(discordToken, discord, log),
+            owner: discord,
+            port: hub.port,
+            local: { name: worker.name, key: workerKey },
+            address: tailscaleAddress,
+            secrets: [discordToken, workerKey],
+            database,
+            memory,
+            brain: { dir: home.path("brain"), socket: home.path("cortana.sock") },
+            log,
+            ...controls,
+          });
+          log(`hub ready on port ${started.port}`);
+          return started;
+        },
         log,
       });
-      log(`hub ready on port ${running.port}`);
+      if (!running.active) log("another Mac may run the hub, so this one looks first");
       // A desktop that runs the hub is meant to be there for you.
       if (!(await readPower()).portable) new Awake().hold("plugged in");
       return closeOnSignal(() => running.close().finally(unlock));

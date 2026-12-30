@@ -44,6 +44,10 @@ export interface Host {
   name: string;
   key_hash: string;
   paused: number;
+  /** It may run the hub. */
+  standby: number;
+  /** Where its hub listens. */
+  address: string | null;
 }
 
 const SCHEMA = `
@@ -61,12 +65,15 @@ const SCHEMA = `
     data TEXT NOT NULL, text TEXT NOT NULL
   );
   CREATE TABLE IF NOT EXISTS answers (question_id TEXT PRIMARY KEY, task_id TEXT NOT NULL, message TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS warnings (name TEXT PRIMARY KEY, at INTEGER NOT NULL);`;
 const ADDED: [string, string, string][] = [
   ["tasks", "kind", "TEXT NOT NULL DEFAULT 'heavy'"],
   ["tasks", "review_of", "TEXT"],
   ["tasks", "question", "TEXT"],
   ["tasks", "pr", "TEXT"],
+  ["hosts", "standby", "INTEGER NOT NULL DEFAULT 0"],
+  ["hosts", "address", "TEXT"],
 ];
 
 export class HubStore {
@@ -189,6 +196,33 @@ export class HubStore {
     this.#db.prepare("UPDATE hosts SET paused = ? WHERE name = ?").run(Number(paused), name);
   }
 
+  /** Every host that may run the hub, the active one included. */
+  standbys(): Host[] {
+    return this.hosts().filter(({ standby }) => standby);
+  }
+
+  setStandby(name: string, standby: boolean): void {
+    this.#db.prepare("UPDATE hosts SET standby = ? WHERE name = ?").run(Number(standby), name);
+  }
+
+  setAddress(name: string, address: string): void {
+    this.#db.prepare("UPDATE hosts SET address = ? WHERE name = ? AND address IS NOT ?").run(address, name, address);
+  }
+
+  setting(name: "term" | "main" | "led by"): string | undefined {
+    const row = this.#db.prepare("SELECT value FROM settings WHERE name = ?").get(name);
+    return row && String(row.value);
+  }
+
+  set(name: "term" | "main" | "led by", value: string): void {
+    this.#db.prepare("INSERT OR REPLACE INTO settings (name, value) VALUES (?, ?)").run(name, value);
+  }
+
+  /** Goes up each time another hub takes over. */
+  get term(): number {
+    return Number(this.setting("term") ?? 0);
+  }
+
   usualHost(project: string): string | undefined {
     const row = this.#db.prepare("SELECT host FROM usual_hosts WHERE project = ?").get(project);
     return row && String(row.host);
@@ -215,6 +249,12 @@ export class HubStore {
   warnNow(name: string, everyMs: number, now = Date.now()): boolean {
     const add = "INSERT INTO warnings (name, at) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET at = excluded.at WHERE at <= ?";
     return this.#db.prepare(add).run(name, now, now - everyMs).changes > 0;
+  }
+
+  /** Catches up with a host whose events went to another hub. */
+  catchUp(id: string, state: TaskState, seq: number, branch?: string): void {
+    this.setState(id, state, branch);
+    this.#db.prepare("UPDATE tasks SET last_seq = ?, stopping = 0, question = NULL WHERE id = ?").run(seq, id);
   }
 
   /** False when this event was already handled, which happens when a worker resends after a dropped link. */

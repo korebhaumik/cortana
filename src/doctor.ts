@@ -11,6 +11,7 @@ import { discordFrom, type Home } from "./config.ts";
 import { checkDiscord } from "./hub/discord-check.ts";
 import { hubUrl, tailscaleAddress } from "./network.ts";
 import { ROLES, type Services } from "./service.ts";
+import { WorkerStore } from "./store/worker-store.ts";
 import { git } from "./worker/git.ts";
 import { readPower } from "./worker/power.ts";
 
@@ -41,10 +42,10 @@ export async function examine(home: Home, services: Services): Promise<[string, 
   const { hub, port } = { hub: config.worker.hub, port: config.hub.port };
   const [discord, connection, agents, projects, background, tools] = await Promise.all([
     discordToken && place ? checkDiscord(discordToken, place) : hub ? [] : [bad("Discord isn't set up. Run: cortana discord")],
-    checkHub(hubUrl(hub ?? "127.0.0.1", port), workerKey, hub),
+    checkHubs([hub ?? "127.0.0.1", ...otherHubs(home.path("worker.db"))].map((place) => hubUrl(place, port)), workerKey, hub),
     checkAgents(),
     Promise.all(Object.entries(config.worker.projects).map(([name, project]) => checkProject(name, project))),
-    checkBackground(services, !!discordToken && !hub),
+    checkBackground(services, !!discordToken),
     checkGitHub(),
   ]);
   return [
@@ -57,6 +58,25 @@ export async function examine(home: Home, services: Services): Promise<[string, 
 
 export const checkNode = (version: string): Finding =>
   Number(version.split(".")[0]) >= 24 ? ok(`Node ${version}`) : bad(`Node ${version} is too old. Install version 24 or newer`);
+
+/** Where else this Mac's worker was told to look, if it has run before. */
+function otherHubs(database: string): string[] {
+  if (!existsSync(database)) return [];
+  const store = new WorkerStore(database);
+  try {
+    return store.hub().hubs;
+  } finally {
+    store.close();
+  }
+}
+
+/** Only one of them is active, so one is enough. */
+async function checkHubs(urls: string[], key: string, elsewhere?: string): Promise<Finding> {
+  const findings = await Promise.all([...new Set(urls)].map(async (url) => ({ url, ...(await checkHub(url, key, elsewhere)) })));
+  const good = findings.find(({ level }) => level === "ok");
+  if (!good) return findings.find(({ level }) => level === "bad") ?? findings[0]!;
+  return ok(good.url === urls[0] ? good.text : `Can reach the hub at ${new URL(good.url).hostname}`);
+}
 
 /** Knocks with this Mac's key, and leaves before it would count as a worker. */
 export function checkHub(url: string, key: string, elsewhere?: string): Promise<Finding> {

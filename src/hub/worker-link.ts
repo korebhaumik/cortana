@@ -33,7 +33,13 @@ export interface WorkerLinkOptions {
   onReady(host: string): void;
   onLost(host: string): void;
   onCondition?(host: string, condition: Condition): void;
-  onEvent(host: string, taskId: string, seq: number, event: TaskEvent): void;
+  /** False if it can't be handled now. The host then keeps it and sends it to the next hub. */
+  onEvent(host: string, taskId: string, seq: number, event: TaskEvent): boolean;
+  /** Goes out with every welcome. */
+  about(): { term: number; hubs: string[] };
+  /** Another hub that wants to stand by. */
+  onStandby?(host: string, socket: WebSocket): void;
+  mayStandBy?(host: string): boolean;
   log?(line: string): void;
   heartbeatMs?: number;
 }
@@ -50,6 +56,7 @@ export class WorkerLink {
   readonly #servers: Server[] = [];
   readonly #open = new Set<Socket>();
   #closing = false;
+  #pausing = false;
   readonly #sockets = new WebSocketServer({ noServer: true, maxPayload: 16 * 1024 * 1024 });
   readonly #joins = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
   readonly #workers = new Map<string, Connected>();
@@ -93,6 +100,12 @@ export class WorkerLink {
   drop(host: string): void {
     this.#workers.get(host)?.socket.terminate();
     this.#workers.delete(host);
+  }
+
+  /** Lets go of the workers, so they look for the next hub. Hubs that stand by stay connected. */
+  pause(): void {
+    this.#pausing = true;
+    for (const { socket } of this.#workers.values()) socket.terminate();
   }
 
   async close(): Promise<void> {
@@ -158,6 +171,15 @@ export class WorkerLink {
     const keyHash = key && hashKey(key);
     const host = keyHash && this.#options.hostFor(keyHash);
     if (!host) return void refuse("401 Unauthorized");
+    if (request.url === "/standby") {
+      if (this.#pausing) return void refuse("503 Service Unavailable");
+      if (!this.#options.mayStandBy?.(host)) return void refuse("403 Forbidden");
+      return this.#sockets.handleUpgrade(request, socket, head, (ws) => {
+        this.#keepAlive(ws);
+        this.#options.onStandby?.(host, ws);
+      });
+    }
+    if (this.#pausing) return void refuse("503 Service Unavailable");
     this.#sockets.handleUpgrade(request, socket, head, (ws) => {
       // The host may have been removed while the connection was opening.
       if (this.#options.hostFor(keyHash) === host) this.#connected(ws, host);
@@ -208,7 +230,7 @@ export class WorkerLink {
         this.#workers.set(host, { socket, hello: message });
         log?.(`${host} connected`);
         onHello(host, message);
-        this.send(host, { type: "welcome" });
+        this.send(host, { type: "welcome", ...this.#options.about() });
         onReady(host);
       } else if (!current()) {
         return; // An older connection, or one that never introduced itself.
@@ -216,8 +238,7 @@ export class WorkerLink {
         this.#workers.get(host)!.condition = message;
         this.#options.onCondition?.(host, message);
       } else {
-        onEvent(host, message.taskId, message.seq, message.event);
-        this.send(host, { type: "ack", taskId: message.taskId, seq: message.seq });
+        if (onEvent(host, message.taskId, message.seq, message.event)) this.send(host, { type: "ack", taskId: message.taskId, seq: message.seq });
       }
     });
     socket.on("close", () => {

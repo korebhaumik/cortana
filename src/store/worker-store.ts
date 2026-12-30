@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { ModelName } from "../agents/profiles.ts";
-import { taskEvent, type TaskEvent, type TaskStart, type TaskState } from "../protocol.ts";
+import { taskEvent, type Hello, type TaskEvent, type TaskStart, type TaskState } from "../protocol.ts";
 import { openDatabase } from "./database.ts";
 
 export interface WorkerTask {
@@ -32,7 +32,8 @@ const SCHEMA = `
   );
   CREATE TABLE IF NOT EXISTS outbox (
     task_id TEXT NOT NULL, seq INTEGER NOT NULL, event TEXT NOT NULL, PRIMARY KEY (task_id, seq)
-  );`;
+  );
+  CREATE TABLE IF NOT EXISTS notes (name TEXT PRIMARY KEY, value TEXT NOT NULL);`;
 
 /** The worker's own record of its tasks, and the events the hub has not confirmed yet. */
 export class WorkerStore {
@@ -74,8 +75,29 @@ export class WorkerStore {
     return this.#db.prepare("SELECT * FROM tasks WHERE id = ?").get(id) as unknown as WorkerTask | undefined;
   }
 
-  ids(): string[] {
-    return this.#db.prepare("SELECT id FROM tasks").all().map((row) => String(row.id));
+  /** What the hub is told on connecting. */
+  report(): Hello["tasks"] {
+    return this.#db
+      .prepare("SELECT id, project, state, branch, seq, EXISTS (SELECT 1 FROM outbox WHERE task_id = id) AS unsent FROM tasks")
+      .all()
+      .map(({ id, project, state, branch, seq, unsent }) => ({
+        id: String(id),
+        project: String(project),
+        state: state as TaskState,
+        ...(branch ? { branch: String(branch) } : {}),
+        seq: Number(seq),
+        unsent: !!unsent,
+      }));
+  }
+
+  /** The hub's term, and where else it may be found. */
+  hub(): { term: number; hubs: string[] } {
+    const row = this.#db.prepare("SELECT value FROM notes WHERE name = 'hub'").get();
+    return row ? JSON.parse(String(row.value)) : { term: 0, hubs: [] };
+  }
+
+  setHub(hub: { term: number; hubs: string[] }): void {
+    this.#db.prepare("INSERT OR REPLACE INTO notes (name, value) VALUES ('hub', ?)").run(JSON.stringify(hub));
   }
 
   inState(state: "queued" | "running"): WorkerTask[] {
