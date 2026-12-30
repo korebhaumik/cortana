@@ -41,9 +41,37 @@ describe("reviews", { concurrency: 4 }, () => {
     const branch = /`(feat\/[^`]+)`/.exec(chat.status())![1]!;
     assert.match(git("log", "--format=%s", branch), /add fix.txt[^]*add a.txt/);
 
+    // The same reviewer looks again, at the new commit only.
+    assert.match(await chat.choose(3, "Review"), /^Started `\w+` again/);
+    await until(() => chat.cards.length === 4, "the second findings");
+    assert.match(chat.said(), /codex looked again: feat: add fix.txt/);
+    const sessions = new DatabaseSync(join(env.dir, "worker.db"), { readOnly: true });
+    t.after(() => sessions.close());
+    assert.equal(sessions.prepare("SELECT count(*) AS n FROM tasks WHERE review IS NOT NULL").get()!.n, 1);
+    assert.equal(chat.threads.size, 1);
+    await chat.choose(4, "Not now");
+
     // Going on with the task closes buttons about the earlier version.
     await chat.reply("thread-1", "SAY more");
-    await until(() => /moved on/.test(chat.cards[2]!.text), "the old button to close");
+    await until(() => /moved on|Review/.test(chat.cards[2]!.text), "the old button to close");
+  });
+
+  it("starts a new review for another model, and after one that broke off", async (t) => {
+    const { chat, dir } = await setUp(t);
+    await chat.command("task", { project: "demo", prompt: "WRITE a.txt" });
+    await chat.choose(1, "Review");
+    await chat.choose(2, "Send to author");
+    await until(() => chat.cards.length === 3, "a new Review button");
+    // The reviewer's copy is gone, so continuing fails and the next press starts over.
+    const db = new DatabaseSync(join(dir, "worker.db"), { readOnly: true });
+    const { path } = db.prepare("SELECT path FROM tasks WHERE review IS NOT NULL").get()!;
+    db.close();
+    rmSync(String(path), { recursive: true });
+    assert.match(await chat.choose(3, "Review"), /again/);
+    await until(() => chat.cards.length === 4, "another try");
+    assert.match(await chat.choose(4, "Review"), /^Started `\w+` on/);
+    await until(() => chat.cards.length === 5, "the findings of a new reviewer");
+    assert.equal(chat.said().match(/codex carried on/g)!.length, 2);
   });
 
   it("has another model review Sol's work, and keeps it from writing", async (t) => {

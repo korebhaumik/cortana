@@ -10,7 +10,7 @@ import type { AnswerMessage, FileLink, FinalState, TaskEvent, TaskStart } from "
 import type { WorkerStore, WorkerTask } from "../store/worker-store.ts";
 import { DESCRIBE, openPullRequest, type PullRequest } from "./pull-request.ts";
 import { saveFiles, type Fetch } from "./files.ts";
-import { createReviewTree, createWorktree, diffOf, summarize, type WorkSummary, type Worktree } from "./git.ts";
+import { createReviewTree, createWorktree, diffOf, moveReviewTree, summarize, type WorkSummary, type Worktree } from "./git.ts";
 
 const STOP_GRACE_MS = 5000;
 const MAX_TEXT = 100_000;
@@ -32,6 +32,17 @@ const reviewBrief = (request: string, base: string, branch?: string | null) => `
 You are the reviewer, working unattended in a separate copy of the project.${branch ? ` It is at the tip of the branch ${branch}. See its changes with: git diff ${base} HEAD` : ""}
 You can read files and run commands that change nothing. Anything else is refused, so don't try to fix things.
 Look for real problems: wrong behaviour, missed cases, security, lost data, and work that doesn't do what was asked. Check each one against the code before you report it. List them most serious first, each with its file and line, what goes wrong and when, and a suggested fix. Leave out matters of taste. If you find nothing, say so plainly. Finish with what you couldn't check.`;
+
+const reviewAgain = (request: string, base: string, { from, to }: { from: string; to: string }) => `${request}
+
+---
+This continues your earlier review, and you still can't change anything. ${
+  from === to
+    ? "The branch hasn't changed since."
+    : `Your copy is now at the branch's latest commit. See what changed since your last look with: git diff ${from} HEAD
+Everything on the branch: git diff ${base} HEAD`
+}
+Use what you already know, and read again only what changed or what it affects. Check whether your earlier points are dealt with, and look for new problems. Report only what is still wrong, most serious first, in the same way as before. If nothing is, say so plainly.`;
 
 const REFUSED = "That was refused, because a review can't change anything. Carry on without it.";
 
@@ -232,6 +243,7 @@ export class Runner {
     const { store, config, worktrees } = this.#options;
     const review = reviewOf(task);
     let { branch, base } = task;
+    const again = !!task.path && !!task.session_id;
     // The branch being reviewed: another task's, or one that was named.
     const reviewed = review && (review.task ? store.get(review.task)?.branch : review.branch);
     if (review?.task && !reviewed) throw new Error("This Mac doesn't have the work to review.");
@@ -252,6 +264,7 @@ export class Runner {
     }
     const { pending } = store.get(task.id)!;
     store.clearPending(task.id);
+    if (again && reviewed) return reviewAgain(pending ?? "Continue.", base!, await moveReviewTree(task.path!, reviewed));
     if (task.session_id) return pending ?? "Continue.";
     const request = pending ? `${task.prompt}\n\n${pending}` : task.prompt;
     return review ? reviewBrief(request, base!, reviewed) : brief(branch!, request, asks);

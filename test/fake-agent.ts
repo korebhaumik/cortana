@@ -127,6 +127,11 @@ acp
       await say(`${kind} saw: ${head}\nWRITE fix.txt`);
       return { stopReason: "end_turn" };
     }
+    if (text.includes("This continues your earlier review")) {
+      const from = /git diff (\w{40}) HEAD\nEverything/.exec(text)?.[1];
+      await say(`${kind} looked again: ${from ? execFileSync("git", ["log", "--format=%s", `${from}..HEAD`], { cwd, encoding: "utf8" }).trim() : "no change"}`);
+      return { stopReason: "end_turn" };
+    }
     if (text.startsWith("That was refused")) await say("codex carried on\nWRITE fix.txt");
     if (text.startsWith("Your work is committed.")) {
       await say(kind === "codex" ? "Sure, done!" : "feat(demo): add a file\n\n## What\nAdds a file.\n\n🤖 Generated with [Claude Code](https://claude.com)\nCo-Authored-By: Claude <x@example.invalid>");

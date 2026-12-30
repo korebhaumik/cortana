@@ -95,7 +95,7 @@ Sonnet and OpenCode run only when you name them.
 
 ### In a task's thread
 
-**Reviews.** Finished heavy work gets a **Review** button, and you can ask Cortana for a review at any time. Sol does it at high reasoning, or Opus if Sol wrote the code. The reviewer works in a separate copy and can't change files: Claude models get only reading tools and commands that change nothing, and Codex runs in its read-only mode. Helium and OpenCode can't be limited like that, so they don't review. **Send to author** passes the findings to the agent that wrote the code.
+**Reviews.** Finished heavy work gets a **Review** button, and you can ask Cortana for a review at any time. Sol does it at high reasoning, or Opus if Sol wrote the code. The reviewer works in a separate copy and can't change files: Claude models get only reading tools and commands that change nothing, and Codex runs in its read-only mode. Helium and OpenCode can't be limited like that, so they don't review. **Send to author** passes the findings to the agent that wrote the code. Reviewing the same task again continues the same reviewer's session, so it only reads what changed. For fresh eyes, ask Cortana for a review by another model, such as Opus.
 
 **Questions.** If an agent needs a decision, you get a ping and buttons. You can also type your answer in the thread. The time limit stands still while it waits, and after 12 hours the agent goes on without an answer. Codex asks in its last message instead, and you reply.
 

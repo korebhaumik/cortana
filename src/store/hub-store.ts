@@ -117,6 +117,11 @@ export class HubStore {
     return this.active().filter((task) => task.review_of === id);
   }
 
+  /** Finished reviews of a task, the latest first. */
+  finishedReviewsOf(id: string): HubTask[] {
+    return this.#db.prepare("SELECT * FROM tasks WHERE review_of = ? AND state = 'done' ORDER BY rowid DESC").all(id) as unknown as HubTask[];
+  }
+
   addActions(messageId: string, text: string, actions: Action[]): void {
     const add = this.#db.prepare("INSERT INTO actions (id, message_id, label, kind, task_id, data, text) VALUES (?, ?, ?, ?, ?, ?, ?)");
     for (const { id, label, kind, task_id, data } of actions) add.run(id, messageId, label, kind, task_id, data, text);

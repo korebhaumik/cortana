@@ -10,7 +10,8 @@ import { setUp, until, type FakeChat } from "../test/helpers.ts";
  *   node scripts/check-relay.ts [name of one check]
  */
 type Env = Awaited<ReturnType<typeof setUp>>;
-const REAL = {}; // The worker's own defaults: the real agents.
+/** The real agents, even when this Mac is on battery. */
+const REAL = { power: async () => ({ portable: false, onBattery: false }) };
 const { opencodeModel } = configSchema.shape.worker.parse({ name: "air", projects: {} });
 const WAIT = 150_000;
 const finished = (chat: FakeChat, n = 1) => (chat.said(n).match(/^(✅|❌|⏹️|⚠️ The)/gm) ?? []).length;
@@ -93,7 +94,11 @@ const CHECKS: Record<string, (t: Cleaner) => Promise<string>> = {
     await done(env, 3);
     must(Number(remote("rev-list", "--count", `main..${branch}`)) >= 2, `the fix isn't on the branch: ${chat.said()}`);
     must(created().length === 1 && edited().length === 1, "the description wasn't updated once");
-    return `${value("--title")} | ${show(value("--body"))}\n    review: ${show(findings)}\n    fix: ${show(chat.said().slice(-600))}`;
+    await chat.choose(3, "Review");
+    await until(() => chat.cards.length > 3, () => `second findings: ${chat.said()}`, WAIT);
+    must(/reviewing this again/.test(chat.said()), "started a new reviewer");
+    const second = chat.threads.get("thread-1")!.at(-1)!;
+    return `${value("--title")} | ${show(value("--body"))}\n    review: ${show(findings)}\n    second review: ${show(second)}`;
   },
 };
 

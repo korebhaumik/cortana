@@ -72,10 +72,10 @@ describe("question cards", { concurrency: 7 }, () => {
   });
 
   it("closes the question when the task stops, and doesn't count the wait as work", async (t) => {
-    const { chat } = await setUp(t, { taskMinutes: 4 / 60 });
+    const { chat } = await setUp(t, { taskMinutes: 8 / 60 });
     await chat.command("task", { project: "demo", prompt: ask() });
     await shown(chat);
-    await new Promise((resolve) => setTimeout(resolve, 4500)); // Longer than a task may work.
+    await new Promise((resolve) => setTimeout(resolve, 8500)); // Longer than a task may work.
     assert.match(chat.status(), /Waiting/);
     await chat.command("stop", {}, { channelId: "thread-1" });
     await until(() => chat.said().includes("⏹️"), "the stop");

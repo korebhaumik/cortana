@@ -42,13 +42,7 @@ export async function createWorktree(repo: string, path: string, wanted: string,
 /** A copy to look at, on no branch, so that nothing the author does meanwhile changes it. */
 export async function createReviewTree(repo: string, path: string, branch?: string, baseRef?: string): Promise<{ path: string; base: string }> {
   const base = await baseCommit(repo, baseRef);
-  let head = base;
-  if (branch) {
-    const refs = [`refs/heads/${branch}`, `refs/remotes/origin/${branch}`];
-    const found = (await Promise.all(refs.map((ref) => succeeds(git(repo, "show-ref", "--verify", "--quiet", ref))))).indexOf(true);
-    if (found < 0) throw new Error(`There is no branch called "${branch}" on this Mac.`);
-    head = refs[found]!;
-  }
+  const head = branch ? await refOf(repo, branch) : base;
   await mkdir(dirname(path), { recursive: true });
   await git(repo, "worktree", "add", "--detach", path, head);
   return { path, base: await git(repo, "merge-base", base, head) };
@@ -64,6 +58,20 @@ export interface WorkSummary {
 export async function diffOf({ path, branch, base }: Worktree, max = 1_000_000): Promise<string | undefined> {
   const diff = await git(path, "diff", "--no-color", "--no-ext-diff", `${base}...refs/heads/${branch}`).catch(() => "");
   return diff && diff.length <= max ? `${diff}\n` : undefined;
+}
+
+/** Moves a review's copy to where the branch is now, and says where it was. */
+export async function moveReviewTree(path: string, branch: string): Promise<{ from: string; to: string }> {
+  const from = await git(path, "rev-parse", "HEAD");
+  await git(path, "checkout", "--quiet", "--detach", await refOf(path, branch));
+  return { from, to: await git(path, "rev-parse", "HEAD") };
+}
+
+async function refOf(repo: string, branch: string): Promise<string> {
+  const refs = [`refs/heads/${branch}`, `refs/remotes/origin/${branch}`];
+  const found = (await Promise.all(refs.map((ref) => succeeds(git(repo, "show-ref", "--verify", "--quiet", ref))))).indexOf(true);
+  if (found < 0) throw new Error(`There is no branch called "${branch}" on this Mac.`);
+  return refs[found]!;
 }
 
 export async function summarize({ path, branch, base }: Worktree): Promise<WorkSummary> {
