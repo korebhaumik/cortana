@@ -57,7 +57,7 @@ export class AgentSession {
         // A session with limits is refused everything beyond them.
         const refused = only
           ? !isOwnTool(params, calls.get(params.toolCall.toolCallId), only.server.name)
-          : readOnly && !isReading(params);
+          : readOnly && !isReading(calls.get(params.toolCall.toolCallId));
         if (refused) refusals.count++;
         const option = (refused ? ["reject_once"] : ["allow_once", "allow_always"])
           .map((kind) => params.options.find((o) => o.kind === kind))
@@ -69,7 +69,7 @@ export class AgentSession {
       .onRequest(acp.methods.client.elicitation.create, ({ params }) => (ask ? answerForm(params, ask) : { action: "decline" }))
       .onNotification(acp.methods.client.session.update, ({ params }) => {
         const { update } = params;
-        if (only && update.sessionUpdate === "tool_call") calls.set(update.toolCallId, update);
+        if ((only || readOnly) && update.sessionUpdate === "tool_call") calls.set(update.toolCallId, update);
         if (listening) onUpdate(update);
       })
       .connect(child.stream);
@@ -163,9 +163,12 @@ export class AgentSession {
   }
 }
 
-/** Claude Code asks before reading outside its folder, which is harmless. Everything else could change something. */
-function isReading({ toolCall }: acp.RequestPermissionRequest): boolean {
-  const { toolName } = (toolCall._meta?.claudeCode ?? {}) as { toolName?: string };
+/**
+ * Claude Code asks before reading outside its folder, which is harmless. Everything else could change
+ * something. Its adapter names the tool here when it announces the call, but not in the request.
+ */
+function isReading(call: acp.ToolCall | undefined): boolean {
+  const { toolName } = (call?._meta?.claudeCode ?? {}) as { toolName?: string };
   return toolName === "Read" || toolName === "Grep" || toolName === "Glob";
 }
 

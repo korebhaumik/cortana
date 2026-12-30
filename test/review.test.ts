@@ -6,7 +6,8 @@ import { DatabaseSync } from "node:sqlite";
 import { describe, it } from "node:test";
 import { HubStore } from "../src/store/hub-store.ts";
 import { WorkerStore } from "../src/store/worker-store.ts";
-import { connected, disconnected, setUp, until } from "./helpers.ts";
+import { AgentSession, nextText } from "../src/agents/session.ts";
+import { connected, disconnected, FAKE_AGENTS, setUp, until } from "./helpers.ts";
 
 const idOf = (status: string) => /`(\w{6})`/.exec(status)![1]!;
 
@@ -84,6 +85,21 @@ describe("reviews", { concurrency: 4 }, () => {
     await until(() => chat.said(2).includes("carried on"), "the review");
     const id = idOf(chat.status(2));
     assert.ok(!existsSync(join(dir, "worktrees", "demo", id, "reviewed.txt")));
+  });
+
+  it("lets a Claude reviewer read outside its copy, but not run what could change something", async (t) => {
+    const cwd = mkdtempSync(join(tmpdir(), "cortana-reviewer-"));
+    let text = "";
+    const session = await AgentSession.open({ agent: FAKE_AGENTS.claude, cwd, settings: {}, readOnly: true, onUpdate: (update) => (text = nextText(text, update)) });
+    t.after(async () => {
+      await session.close();
+      rmSync(cwd, { recursive: true, force: true });
+    });
+    await session.prompt("READ /elsewhere/notes.md");
+    assert.equal(text, "It read that.");
+    // The command's title imitates a read.
+    await session.prompt("SNEAK Read /elsewhere/notes.md");
+    assert.equal(text, "Refused.");
   });
 
   it("offers the review again if the Mac is away", async (t) => {
