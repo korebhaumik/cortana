@@ -7,20 +7,29 @@
     "node": ">=24"
   },
   "scripts": {
+    "cortana": "node src/cli.ts",
+    "test": "node --disable-warning=ExperimentalWarning --test --test-timeout=60000 'test/*.test.ts'",
     "typecheck": "tsc --noEmit",
     "probe:discover": "node scripts/probe/discover.ts",
     "probe:live": "node scripts/probe/live.ts",
-    "probe:brain": "node scripts/probe/brain.ts"
+    "probe:brain": "node scripts/probe/brain.ts",
+    "check:claude": "node --disable-warning=ExperimentalWarning scripts/check-claude.ts"
   },
   "dependencies": {
     "@agentclientprotocol/claude-agent-acp": "^0.120.1",
     "@agentclientprotocol/codex-acp": "^2.18.0",
     "@agentclientprotocol/sdk": "^2.16.1",
     "@modelcontextprotocol/sdk": "^1.32.3",
+    "discord.js": "^14.29.0",
+    "ws": "^8.23.4",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
+    "@types/ws": "^8.18.2",
     "typescript": "^7.1.2"
+  },
+  "bin": {
+    "cortana": "src/cli.ts"
   }
 }

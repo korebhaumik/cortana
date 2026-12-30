@@ -4,9 +4,10 @@ import { mkdtemp, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import * as acp from "@agentclientprotocol/sdk";
-import { AGENTS, type AgentId } from "./agents.ts";
+import { AGENTS, type AgentId } from "../../src/agents/commands.ts";
+import { configure } from "../../src/agents/settings.ts";
 import { agentText, withAgent, withTimeout } from "./client.ts";
-import { allowMentioning, configure, LIGHT, prompt, toolServer } from "./session.ts";
+import { allowMentioning, LIGHT, prompt, toolServer } from "./session.ts";
 
 /**
  * Real, small sessions on each agent.
@@ -29,7 +30,7 @@ async function basic(id: AgentId, cwd: string, out: Results): Promise<void> {
   await withAgent(agent, cwd, allow, async (c) => {
     const s = await c.ctx.request(acp.methods.agent.session.new, { cwd, mcpServers: [toolServer(ticket)] });
     sessionId = s.sessionId;
-    out.settings = await configure(c, sessionId, s.configOptions ?? [], LIGHT[id]);
+    out.settings = await configure(c.ctx, sessionId, s.configOptions ?? [], LIGHT[id]);
     const started = performance.now();
     const reply = await prompt(
       c,
@@ -63,7 +64,7 @@ async function control(id: AgentId, cwd: string, out: Results): Promise<void> {
   };
   await withAgent(AGENTS[id], cwd, allowMentioning("sleep"), async (c) => {
     const s = await c.ctx.request(acp.methods.agent.session.new, { cwd, mcpServers: [] });
-    await configure(c, s.sessionId, s.configOptions ?? [], LIGHT[id]);
+    await configure(c.ctx, s.sessionId, s.configOptions ?? [], LIGHT[id]);
     const turn = prompt(c, s.sessionId, `Run this exact shell command in the foreground and wait for it: sleep ${nap}`);
     for (let i = 0; i < 50 && !napping(); i++) await sleep(500);
     out.commandStarted = napping();

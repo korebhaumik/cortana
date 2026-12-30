@@ -1,7 +1,6 @@
-import { spawn, type ChildProcess } from "node:child_process";
-import { Readable, Writable } from "node:stream";
 import * as acp from "@agentclientprotocol/sdk";
-import { agentEnv, type AgentCommand } from "./agents.ts";
+import type { AgentCommand } from "../../src/agents/commands.ts";
+import { startAgentProcess } from "../../src/agents/process.ts";
 
 /** `detail` is the request joined with what the agent said earlier about that tool call. */
 export type PermissionPolicy = (detail: string) => boolean;
@@ -13,14 +12,12 @@ export interface Recording {
   questions: string[];
   /** Claude Code's own start-up report: the real model and tool list. */
   claudeInit?: { model: string; tools: string[] };
-  stderr: string;
 }
 
 export interface Connection {
   ctx: acp.ClientContext;
   init: acp.InitializeResponse;
   rec: Recording;
-  pid: number;
 }
 
 export function agentText(updates: acp.SessionUpdate[]): string {
@@ -41,51 +38,14 @@ export async function withTimeout<T>(work: Promise<T>, ms: number, label: string
   }
 }
 
-/** Ends the agent and the children it started: it leads its own process group. */
-async function stop(child: ChildProcess): Promise<void> {
-  const signal = (name: NodeJS.Signals) => {
-    try {
-      if (child.pid) process.kill(-child.pid, name);
-    } catch {
-      // The group has already exited.
-    }
-  };
-  if (child.exitCode === null && child.signalCode === null) {
-    const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
-    signal("SIGTERM");
-    await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 2000))]);
-  }
-  signal("SIGKILL");
-}
-
 export async function withAgent<T>(
   agent: AgentCommand,
   cwd: string,
   allow: PermissionPolicy,
   run: (connection: Connection) => Promise<T>,
 ): Promise<T> {
-  const child = spawn(agent.command, agent.args, {
-    cwd,
-    env: agentEnv(),
-    stdio: ["pipe", "pipe", "pipe"],
-    detached: true,
-  });
-  const rec: Recording = { updates: [], permissions: [], questions: [], stderr: "" };
-  child.stderr.on("data", (chunk: Buffer) => {
-    rec.stderr = (rec.stderr + chunk.toString()).slice(-4000);
-  });
-  const failed = new Promise<never>((_, reject) => {
-    child.once("error", reject);
-    child.once("exit", (code, signal) =>
-      reject(new Error(`${agent.id} exited (${code ?? signal}): ${rec.stderr.slice(-600)}`)),
-    );
-  });
-  failed.catch(() => {});
-
-  const stream = acp.ndJsonStream(
-    Writable.toWeb(child.stdin),
-    Readable.toWeb(child.stdout) as ReadableStream<Uint8Array>,
-  );
+  const child = startAgentProcess(agent, cwd);
+  const rec: Recording = { updates: [], permissions: [], questions: [] };
   const session = acp
     .client({ name: "cortana-probe" })
     .onRequest(acp.methods.client.session.requestPermission, ({ params }) => {
@@ -112,18 +72,18 @@ export async function withAgent<T>(
       const message = params.message ?? params;
       if (message.subtype === "init") rec.claudeInit = { model: message.model, tools: message.tools };
     })
-    .connectWith(stream, async (ctx) => {
+    .connectWith(child.stream, async (ctx) => {
       const init = await ctx.request(acp.methods.agent.initialize, {
         protocolVersion: acp.PROTOCOL_VERSION,
         clientInfo: { name: "cortana-probe", version: "0.0.0" },
         clientCapabilities: { elicitation: { form: {} } },
       });
-      return run({ ctx, init, rec, pid: child.pid! });
+      return run({ ctx, init, rec });
     });
   try {
-    return await Promise.race([session, failed]);
+    return await Promise.race([session, child.ended]);
   } finally {
     session.catch(() => {});
-    await stop(child);
+    await child.stop();
   }
 }

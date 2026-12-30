@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import * as acp from "@agentclientprotocol/sdk";
-import { AGENTS } from "./agents.ts";
+import { AGENTS } from "../../src/agents/commands.ts";
 import { withAgent, withTimeout } from "./client.ts";
 
 /** Opens a session on every agent without prompting, and saves what each advertises. */

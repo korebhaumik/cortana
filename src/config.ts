@@ -1,0 +1,75 @@
+import { randomBytes } from "node:crypto";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { homedir, hostname } from "node:os";
+import { join } from "node:path";
+import { z } from "zod";
+
+const discordId = z.string().regex(/^\d{17,20}$/, "must be a Discord ID (17 to 20 digits)");
+
+export const configSchema = z.object({
+  hub: z
+    .object({
+      port: z.number().int().default(4680),
+      discord: z
+        .object({ guildId: discordId, channelId: discordId, ownerId: discordId })
+        .optional(),
+    })
+    .prefault({}),
+  worker: z.object({
+    name: z.string().min(1),
+    maxTasks: z.number().int().positive().default(1),
+    taskMinutes: z.number().positive().default(60),
+    projects: z.record(
+      z.string().regex(/^[a-z0-9][a-z0-9_-]*$/),
+      z.object({ path: z.string(), base: z.string().optional() }),
+    ),
+  }),
+});
+export type Config = z.infer<typeof configSchema>;
+export type WorkerConfig = Config["worker"];
+
+const secretsSchema = z.object({ workerKey: z.string().min(32), discordToken: z.string().optional() });
+export type Secrets = z.infer<typeof secretsSchema>;
+
+/** Everything Cortana keeps for one host. Set CORTANA_HOME to use another folder. */
+export class Home {
+  readonly dir: string;
+  constructor(dir = process.env.CORTANA_HOME ?? join(homedir(), ".cortana")) {
+    this.dir = dir;
+  }
+
+  path(...parts: string[]): string {
+    return join(this.dir, ...parts);
+  }
+
+  /** Creates what is missing and leaves existing settings alone. */
+  init(): void {
+    mkdirSync(this.dir, { recursive: true, mode: 0o700 });
+    if (!existsSync(this.path("config.json"))) {
+      this.saveConfig(configSchema.parse({ worker: { name: hostname().split(".")[0], projects: {} } }));
+    }
+    if (!existsSync(this.path("secrets.json"))) {
+      this.saveSecrets({ workerKey: randomBytes(32).toString("hex") });
+    }
+  }
+
+  config = (): Config => this.#read("config.json", configSchema);
+  secrets = (): Secrets => this.#read("secrets.json", secretsSchema);
+  saveConfig = (config: Config) => this.#write("config.json", config);
+  saveSecrets = (secrets: Secrets) => this.#write("secrets.json", secrets);
+
+  #read<T>(name: string, schema: z.ZodType<T>): T {
+    const file = this.path(name);
+    if (!existsSync(file)) throw new Error(`${file} is missing. Run "cortana init" first.`);
+    const result = schema.safeParse(JSON.parse(readFileSync(file, "utf8")));
+    if (!result.success) throw new Error(`${file} is not valid:\n${z.prettifyError(result.error)}`);
+    return result.data;
+  }
+
+  #write(name: string, value: unknown): void {
+    const temporary = this.path(`${name}.tmp`);
+    writeFileSync(temporary, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
+    chmodSync(temporary, 0o600);
+    renameSync(temporary, this.path(name));
+  }
+}

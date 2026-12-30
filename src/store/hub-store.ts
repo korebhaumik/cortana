@@ -1,0 +1,74 @@
+import type { DatabaseSync } from "node:sqlite";
+import type { TaskState } from "../protocol.ts";
+import { openDatabase } from "./database.ts";
+
+export interface HubTask {
+  id: string;
+  project: string;
+  host: string;
+  prompt: string;
+  model: string;
+  reasoning: string;
+  state: TaskState;
+  branch: string | null;
+  thread_id: string;
+  status_id: string;
+  last_seq: number;
+  created_at: number;
+}
+
+const SCHEMA = `
+  CREATE TABLE IF NOT EXISTS tasks (
+    id TEXT PRIMARY KEY, project TEXT NOT NULL, host TEXT NOT NULL, prompt TEXT NOT NULL, model TEXT NOT NULL,
+    reasoning TEXT NOT NULL, state TEXT NOT NULL, branch TEXT, thread_id TEXT NOT NULL UNIQUE, status_id TEXT NOT NULL,
+    last_seq INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL
+  );`;
+
+export class HubStore {
+  readonly #db: DatabaseSync;
+  constructor(path: string) {
+    this.#db = openDatabase(path, SCHEMA);
+  }
+
+  add(task: Omit<HubTask, "state" | "branch" | "last_seq" | "created_at">): void {
+    this.#db
+      .prepare(
+        `INSERT INTO tasks (id, project, host, prompt, model, reasoning, state, thread_id, status_id, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?)`,
+      )
+      .run(task.id, task.project, task.host, task.prompt, task.model, task.reasoning, task.thread_id, task.status_id, Date.now());
+  }
+
+  get(id: string): HubTask | undefined {
+    return this.#db.prepare("SELECT * FROM tasks WHERE id = ?").get(id) as unknown as HubTask | undefined;
+  }
+
+  byThread(threadId: string): HubTask | undefined {
+    return this.#db.prepare("SELECT * FROM tasks WHERE thread_id = ?").get(threadId) as unknown as HubTask | undefined;
+  }
+
+  active(host?: string): HubTask[] {
+    return this.#db
+      .prepare("SELECT * FROM tasks WHERE state IN ('queued', 'running') AND host = coalesce(?, host) ORDER BY created_at")
+      .all(host ?? null) as unknown as HubTask[];
+  }
+
+  recent(limit: number): HubTask[] {
+    return this.#db
+      .prepare("SELECT * FROM tasks ORDER BY created_at DESC, rowid DESC LIMIT ?")
+      .all(limit) as unknown as HubTask[];
+  }
+
+  setState(id: string, state: TaskState, branch?: string): void {
+    this.#db.prepare("UPDATE tasks SET state = ?, branch = coalesce(?, branch) WHERE id = ?").run(state, branch ?? null, id);
+  }
+
+  /** False when this event was already handled, which happens when a worker resends after a dropped link. */
+  isNew(id: string, seq: number): boolean {
+    return this.#db.prepare("UPDATE tasks SET last_seq = ? WHERE id = ? AND last_seq < ?").run(seq, id, seq).changes > 0;
+  }
+
+  close(): void {
+    this.#db.close();
+  }
+}

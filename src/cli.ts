@@ -1,0 +1,141 @@
+#!/usr/bin/env node
+import { existsSync } from "node:fs";
+import { resolve } from "node:path";
+import { parseArgs } from "node:util";
+import { z } from "zod";
+import { AGENTS } from "./agents/commands.ts";
+import { configSchema, Home } from "./config.ts";
+import { DiscordChat } from "./hub/discord.ts";
+import { Hub } from "./hub/hub.ts";
+import { Worker } from "./worker/worker.ts";
+import { git } from "./worker/git.ts";
+
+const USAGE = `cortana init                                     create the settings folder
+cortana discord --server ID --channel ID --owner ID
+                                                 connect your bot; asks for its token
+cortana project NAME FOLDER [--base BRANCH]      let tasks use a git repository
+cortana hub                                      run the Discord side
+cortana worker                                   run tasks on this Mac`;
+
+const { positionals, values } = parseArgs({
+  allowPositionals: true,
+  options: {
+    server: { type: "string" },
+    channel: { type: "string" },
+    owner: { type: "string" },
+    base: { type: "string" },
+  },
+});
+const home = new Home();
+const log = (line: string) => console.log(`${new Date().toLocaleTimeString()} ${line}`);
+
+async function main([command, ...args]: string[]): Promise<void> {
+  switch (command) {
+    case "init":
+      home.init();
+      return console.log(`Settings are in ${home.dir}`);
+    case "discord": {
+      const { server, channel, owner } = values;
+      const config = home.config();
+      const next = configSchema.parse({
+        ...config,
+        hub: { ...config.hub, discord: { guildId: server, channelId: channel, ownerId: owner } },
+      });
+      const discordToken = await askHidden("Bot token (not shown): ");
+      if (!discordToken) throw new Error("No token given, so nothing was changed.");
+      home.saveSecrets({ ...home.secrets(), discordToken });
+      home.saveConfig(next);
+      return console.log("Saved. Start it with: cortana hub");
+    }
+    case "project": {
+      const [name, folder] = args;
+      if (!name || !folder) throw new Error(USAGE);
+      const path = await git(resolve(folder), "rev-parse", "--show-toplevel").catch(() => {
+        throw new Error(`${resolve(folder)} is not a git repository.`);
+      });
+      const config = home.config();
+      config.worker.projects[name] = values.base ? { path, base: values.base } : { path };
+      home.saveConfig(configSchema.parse(config));
+      return console.log(`Added ${name}: ${path}. Restart the worker to use it.`);
+    }
+    case "hub": {
+      const { hub } = home.config();
+      const { discordToken, workerKey } = home.secrets();
+      if (!hub.discord || !discordToken) throw new Error('Discord is not set up. Run "cortana discord" first.');
+      const running = await Hub.start({
+        chat: new DiscordChat(discordToken, hub.discord, log),
+        owner: hub.discord,
+        port: hub.port,
+        key: workerKey,
+        secrets: [discordToken, workerKey],
+        database: home.path("hub.db"),
+        log,
+      });
+      log(`hub ready on port ${running.port}`);
+      return closeOnSignal(() => running.close());
+    }
+    case "worker": {
+      const { hub, worker } = home.config();
+      for (const [name, { path }] of Object.entries(worker.projects)) {
+        if (!existsSync(path)) throw new Error(`Project ${name} points to ${path}, which doesn't exist.`);
+      }
+      const running = new Worker({
+        config: worker,
+        hubUrl: `ws://127.0.0.1:${hub.port}`,
+        key: home.secrets().workerKey,
+        agent: AGENTS.claude,
+        database: home.path("worker.db"),
+        worktrees: home.path("worktrees"),
+        log,
+      });
+      log(`worker ${worker.name} started`);
+      return closeOnSignal(() => running.close());
+    }
+    default:
+      console.log(USAGE);
+      if (command) process.exitCode = 1;
+  }
+}
+
+function closeOnSignal(close: () => Promise<void>): void {
+  let closing = false;
+  for (const signal of ["SIGINT", "SIGTERM"] as const) {
+    process.on(signal, () => {
+      if (closing) return;
+      closing = true;
+      log("stopping");
+      close().then(
+        () => process.exit(0),
+        () => process.exit(1),
+      );
+    });
+  }
+}
+
+async function askHidden(question: string): Promise<string> {
+  const { stdin, stdout } = process;
+  if (!stdin.isTTY) throw new Error("Run this in a terminal, so the token can be typed without being shown.");
+  stdout.write(question);
+  stdin.setRawMode(true);
+  stdin.setEncoding("utf8");
+  try {
+    let typed = "";
+    for await (const chunk of stdin) {
+      for (const key of String(chunk)) {
+        if (key === "\r" || key === "\n") return typed.trim();
+        if (key === "\u0003") throw new Error("Cancelled.");
+        typed = key === "\u007f" ? typed.slice(0, -1) : typed + key;
+      }
+    }
+    return typed.trim();
+  } finally {
+    stdin.setRawMode(false);
+    stdout.write("\n");
+  }
+}
+
+main(positionals).catch((error: unknown) => {
+  if (error instanceof z.ZodError) console.error(z.prettifyError(error));
+  else console.error(error instanceof Error ? error.message : error);
+  process.exit(1);
+});
