@@ -129,6 +129,14 @@ Things can repeat hourly, daily, on weekdays, weekly or monthly, in the local ti
 
 **The latest code.** A new task first fetches the project's main branch, or the base you set for it, from `origin` and starts from there. Your own branch and files aren't touched. If your local branch has commits that aren't on `origin`, the task starts from your branch instead. If `origin` can't be reached, the task uses what the Mac already has and says so.
 
+**A setup command.** New worktrees don't have installed dependencies. To prepare them before the agent starts, give the project a command, then restart the worker. Each Mac has its own setting.
+
+```bash
+bun run cortana project scratch ~/dev/projects/scratch --setup "bun install"
+```
+
+It runs once per task, not for reviews, and counts towards the task's time limit. If it fails or takes over 10 minutes, the agent starts anyway, and the thread shows the end of its output. `--setup ""` removes it.
+
 **Reviews.** Finished heavy work gets a **Review** button, and you can ask Cortana for a review at any time. Sol does it at high reasoning, or Opus if Sol wrote the code. The reviewer works in a separate copy and can't change files: Claude models get only reading tools and commands that change nothing, and Codex runs in its read-only mode. Helium and OpenCode can't be limited like that, so they don't review. **Send to author** passes the findings to the agent that wrote the code. Reviewing the same task again continues the same reviewer's session, so it only reads what changed. For fresh eyes, ask Cortana for a review by another model, such as Opus.
 
 **Questions.** If an agent needs a decision, you get a ping and buttons. You can also type your answer in the thread. The time limit stands still while it waits, and after 12 hours the agent goes on without an answer. Codex asks in its last message instead, and you reply.

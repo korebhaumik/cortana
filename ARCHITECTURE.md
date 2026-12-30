@@ -37,7 +37,7 @@ Discord ── hub ──────── WebSocket ──┬── worker (th
 | `src/hub/keeper.ts`, `lease.ts`, `standbys.ts`, `state.ts` | Which hub is active, and copies for the others |
 | `src/worker/worker.ts` | The connection to the hub |
 | `src/worker/runner.ts` | The task queue and each task's run |
-| `src/worker/git.ts`, `pull-request.ts`, `files.ts` | Worktrees and diffs, publishing, attachments |
+| `src/worker/git.ts`, `setup.ts`, `pull-request.ts`, `files.ts` | Worktrees and diffs, setup commands, publishing, attachments |
 | `src/agents/` | Starting agents, sessions, models, questions, plan usage and limits, and checks of sign-ins and of the adapter's version |
 | `src/store/` | SQLite storage for the hub, the worker and Cortana's session |
 | `src/service.ts`, `doctor.ts` | Background programs at login, and setup checks |
@@ -47,7 +47,7 @@ Discord ── hub ──────── WebSocket ──┬── worker (th
 1. A message goes to Cortana's session, which calls `start_task`. A `/task` command skips that step.
 2. `choose-host.ts` picks a connected Mac that has the project and a signed-in agent.
 3. The hub opens a thread, saves the task and sends `start` to that worker.
-4. The worker saves the task and queues it. When there is room, it fetches the project's base branch, and creates a branch and a worktree from it.
+4. The worker saves the task and queues it. When there is room, it fetches the project's base branch, creates a branch and a worktree from it, and runs the project's setup command there if it has one.
 5. The runner opens an ACP session there with the chosen model, reasoning and mode. Progress and questions go back as events.
 6. If the agent leaves uncommitted changes, it is reminded once. Finished work on GitHub projects is then pushed as a draft pull request.
 7. A `finished` event carries the summary, the changed files, the diff and the pull request.
