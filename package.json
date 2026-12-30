@@ -7,7 +7,7 @@
     "node": ">=24"
   },
   "scripts": {
-    "cortana": "node src/cli.ts",
+    "cortana": "node --disable-warning=ExperimentalWarning src/cli.ts",
     "test": "node --disable-warning=ExperimentalWarning --test --test-timeout=60000 'test/*.test.ts'",
     "typecheck": "tsc --noEmit",
     "probe:discover": "node scripts/probe/discover.ts",

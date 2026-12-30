@@ -45,8 +45,10 @@ async function main([command, ...args]: string[]): Promise<void> {
         ...config,
         hub: { ...config.hub, discord: { guildId: server, channelId: channel, ownerId: owner } },
       });
-      const discordToken = await askHidden("Bot token (not shown): ");
-      if (!discordToken) throw new Error("No token given, so nothing was changed.");
+      const discordToken = await askHidden("Paste the bot token, then press Return (it stays hidden): ");
+      if (!/^[\w-]+\.[\w-]+\.[\w-]+$/.test(discordToken)) {
+        throw new Error("That isn't a bot token, so nothing was changed. It has three parts joined by dots.");
+      }
       home.saveSecrets({ ...home.secrets(), discordToken });
       home.saveConfig(next);
       return console.log("Saved. Start it with: cortana hub");
@@ -137,6 +139,9 @@ function closeOnSignal(close: () => Promise<void>): void {
   }
 }
 
+/** Some terminals mark pasted text with invisible codes. */
+const clean = (typed: string) => typed.replace(/\u001b\[20[01]~/g, "").trim();
+
 async function askHidden(question: string): Promise<string> {
   const { stdin, stdout } = process;
   if (!stdin.isTTY) throw new Error("Run this in a terminal, so the token can be typed without being shown.");
@@ -147,12 +152,16 @@ async function askHidden(question: string): Promise<string> {
     let typed = "";
     for await (const chunk of stdin) {
       for (const key of String(chunk)) {
-        if (key === "\r" || key === "\n") return typed.trim();
+        if (key === "\r" || key === "\n") return clean(typed);
         if (key === "\u0003") throw new Error("Cancelled.");
-        typed = key === "\u007f" ? typed.slice(0, -1) : typed + key;
+        if (key === "\u007f" || key === "\b") typed = typed.slice(0, -1);
+        else if (key === "\u0015") typed = ""; // Ctrl+U clears the line, as in a shell.
+        else if (key >= " " || key === "\u001b") typed += key; // Other control keys do nothing.
       }
+      const { length } = clean(typed);
+      stdout.write(`\r\u001b[K${question}${length ? `${length} characters received` : ""}`);
     }
-    return typed.trim();
+    return clean(typed);
   } finally {
     stdin.setRawMode(false);
     stdout.write("\n");
