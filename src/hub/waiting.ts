@@ -1,5 +1,6 @@
 import type { PullState } from "../protocol.ts";
 import { threadOf, type HubStore, type HubTask } from "../store/hub-store.ts";
+import { planReady } from "./relay.ts";
 import { clip, plain } from "./text.ts";
 
 const HOUR = 3_600_000;
@@ -24,10 +25,11 @@ export interface WaitingOptions {
   restMs?: number | undefined;
 }
 
-type Kind = "question" | "broken" | "pull" | "finished";
+type Kind = "question" | "plan" | "broken" | "pull" | "finished";
 
 const GROUPS: Record<Kind, string> = {
   question: "❓ **Questions**",
+  plan: "📝 **Plans that need your go-ahead**",
   broken: "⚠️ **Failed or interrupted**",
   pull: "🔀 **Draft pull requests**",
   finished: "📬 **Finished**",
@@ -154,8 +156,9 @@ export class Waiting {
   }
 }
 
-function kindOf({ question, state, pr }: HubTask): Kind {
+function kindOf({ question, state, pr, planning }: HubTask): Kind {
   if (question) return "question";
+  if (planReady({ state, planning })) return "plan";
   if (state !== "done") return "broken";
   return pr ? "pull" : "finished";
 }

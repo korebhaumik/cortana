@@ -31,7 +31,7 @@ Discord ── hub ──────── WebSocket ──┬── worker (th
 | `src/hub/chat.ts`, `discord.ts` | What the hub needs from a chat, and Discord's version of it |
 | `src/hub/voice.ts`, `transcribe.swift` | Turns recordings into text, with the speech model of macOS |
 | `src/hub/scheduler.ts`, `times.ts`, `research.ts`, `brief.ts` | What happens later: reminders, research, tasks and briefs |
-| `src/hub/waiting.ts` | What needs you: questions, failed tasks, pull requests and finished work |
+| `src/hub/waiting.ts` | What needs you: questions, plans, failed tasks, pull requests and finished work |
 | `src/hub/relay.ts`, `cards.ts` | Task progress and answers in threads, and questions with buttons |
 | `src/hub/worker-link.ts`, `enrolment.ts` | Worker connections, and one-time codes for new Macs |
 | `src/hub/choose-host.ts` | Picks a Mac for a task |
@@ -54,6 +54,8 @@ Discord ── hub ──────── WebSocket ──┬── worker (th
 7. A `finished` event carries the summary, the changed files, the diff and the pull request.
 
 The worktree and the session ID are kept, so a later message continues the same conversation on the same branch. A review gets a detached worktree and a read-only session instead of a branch.
+
+A task that plans first runs steps 4 to 7 without the setup command, commits or a pull request, in the same read-only session as a review. Its worker keeps the `phase`, and only the hub's `build` message ends the planning. The hub sends that for the button, for Cortana's `build_plan`, or for a reply that is nothing but a go-ahead. The same session then goes on with write access.
 
 Work for the project `personal` skips steps 4 and 6. It runs in `~/.cortana/personal`, a plain folder that every worker offers and all such tasks share, so it has no branch, diff, review or pull request.
 

@@ -19,7 +19,7 @@ These checks use real agents and spend the user's plan, so ask before running th
 
 | Command | Run it after changing |
 |---|---|
-| `bun run check:cortana` | `src/hub/instructions.ts`. Checks what Cortana chooses for 42 requests, without starting anything. |
+| `bun run check:cortana` | `src/hub/instructions.ts`. Checks what Cortana chooses for 45 requests, without starting anything. |
 | `bun run check:agents` | How agents are started or configured. Add model names to limit it, and `--compiled` to compile Claude's adapter first. |
 | `bun run check:relay` | Questions, files, reviews or pull requests. Discord and GitHub are stand-ins. |
 

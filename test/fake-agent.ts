@@ -158,7 +158,18 @@ acp
       git("commit", "-m", "chore: tidy up");
       await say("Committed.");
     }
-    for (const line of text.split("\n")) {
+    if (text.includes("this is only the planning")) {
+      const asked = text.split("\n")[0]!;
+      writeFileSync(`${cwd}.planned`, text); // The real ones remember it.
+      const limit = /^LIMIT .*$/m.exec(text);
+      if (limit) useUp(limit[0]);
+      if (await allowed("sneak", "echo x > planned.txt")) writeFileSync(join(cwd, "planned.txt"), "x");
+      else if (kind === "codex") return { stopReason: "cancelled" };
+      await say(`Plan 1: ${asked}`);
+      return { stopReason: "end_turn" };
+    }
+    const approved = text.startsWith("The user approved your plan") ? readFileSync(`${cwd}.planned`, "utf8").split("\n") : [];
+    for (const line of [...approved, ...text.split("\n")]) {
       if (stopped) break;
       const [order, rest = ""] = [line.split(" ")[0], line.split(" ").slice(1).join(" ")];
       if (order === "WRITE" || order === "MESS") {

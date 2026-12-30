@@ -32,6 +32,10 @@ export interface WorkerTask {
   handed_from: string | null;
   /** The commit its worktree was at when that was removed. */
   removed_at: string | null;
+  /** Whether it only plans for now, or has your go-ahead and is about to build. */
+  phase: "plan" | "build" | null;
+  /** The latest plan, for a model that takes over. */
+  planned: string | null;
   /** Its latest event. */
   seq: number;
 }
@@ -59,14 +63,16 @@ export class WorkerStore {
       ["tasks", "waits", "INTEGER NOT NULL DEFAULT 0"],
       ["tasks", "handed_from", "TEXT"],
       ["tasks", "removed_at", "TEXT"],
+      ["tasks", "phase", "TEXT"],
+      ["tasks", "planned", "TEXT"],
     ]);
   }
 
   /** Adds a task at the end of the queue. */
-  add(task: Pick<WorkerTask, "id" | "project" | "prompt" | "model" | "reasoning" | "wanted">, review?: TaskStart["review"]): void {
+  add(task: Pick<WorkerTask, "id" | "project" | "prompt" | "model" | "reasoning" | "wanted">, review?: TaskStart["review"], plan = false): void {
     this.#db
-      .prepare("INSERT INTO tasks (id, project, prompt, model, reasoning, wanted, review, state) VALUES (?, ?, ?, ?, ?, ?, ?, 'queued')")
-      .run(task.id, task.project, task.prompt, task.model, task.reasoning, task.wanted, review ? JSON.stringify(review) : null);
+      .prepare("INSERT INTO tasks (id, project, prompt, model, reasoning, wanted, review, phase, state) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'queued')")
+      .run(task.id, task.project, task.prompt, task.model, task.reasoning, task.wanted, review ? JSON.stringify(review) : null, plan ? "plan" : null);
     this.enqueue(task.id);
   }
 
@@ -98,6 +104,14 @@ export class WorkerStore {
 
   setRemovedAt(id: string, commit: string): void {
     this.#db.prepare("UPDATE tasks SET removed_at = ? WHERE id = ?").run(commit, id);
+  }
+
+  setPlan(id: string, plan: string): void {
+    this.#db.prepare("UPDATE tasks SET planned = ? WHERE id = ?").run(plan, id);
+  }
+
+  approve(id: string): void {
+    this.#db.prepare("UPDATE tasks SET phase = 'build', cut_off = NULL WHERE id = ?").run(id);
   }
 
   /** What the hub is told on connecting. */
@@ -158,9 +172,9 @@ export class WorkerStore {
     this.#db.prepare("UPDATE tasks SET handed_from = model, model = ?, session_id = NULL WHERE id = ?").run(model, id);
   }
 
-  /** From now on the session knows what was cut off or handed over. */
+  /** From now on the session knows what was cut off, handed over or approved. */
   setSession(id: string, sessionId: string): void {
-    this.#db.prepare("UPDATE tasks SET session_id = ?, cut_off = NULL, handed_from = NULL WHERE id = ?").run(sessionId, id);
+    this.#db.prepare("UPDATE tasks SET session_id = ?, cut_off = NULL, handed_from = NULL, phase = nullif(phase, 'build') WHERE id = ?").run(sessionId, id);
   }
 
   setPullRequest(id: string, pr: { url: string; body?: string | undefined }): void {

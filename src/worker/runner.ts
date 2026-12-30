@@ -11,6 +11,7 @@ import type { Answer, Question } from "../agents/questions.ts";
 import { AgentSession, nextText } from "../agents/session.ts";
 import { PLAN_AGENTS, type PlanAgent } from "../agents/usage.ts";
 import type { WorkerConfig } from "../config.ts";
+import { clip } from "../hub/text.ts";
 import { isActive, PERSONAL, type AgentUsage, type AnswerMessage, type Cleaned, type FileLink, type FinalState, type Leftover, type Survey, type TaskEvent, type TaskStart } from "../protocol.ts";
 import type { WorkerStore, WorkerTask } from "../store/worker-store.ts";
 import { runSetup } from "./setup.ts";
@@ -35,6 +36,14 @@ const brief = (branch: string, request: string, asks: keyof typeof HOW_TO_ASK) =
 
 ---
 You are working unattended in your own git worktree, on the branch ${branch}. Do the work, run the relevant checks, and commit it on this branch with a brief Conventional Commits message. Don't push, switch branches or open a pull request: Cortana does that, and keeps the pull request's description up to date. ${HOW_TO_ASK[asks]} Finish with a short summary of what changed and how you checked it.`;
+
+/** One line after the request, as in the others, so that `requestIn` finds the request again. */
+const planBrief = (request: string) => `${request}
+
+---
+You are working unattended, and this is only the planning. You can read files and run commands that change nothing. Anything else is refused, so don't try to build it yet. Look at what is there, then reply with a plan that the user can judge in Discord: what will change and where, the choices you made and why, what could go wrong, and how you will check it. Keep it short and plain, without tables. Put questions that only the user can answer at the end, each with your suggestion. The user may reply several times. Answer, and always end with the whole plan as it now stands. You are told when you have the go-ahead, and nothing else counts as one.`;
+
+const APPROVED = "The user approved your plan, so you can change files now. Carry it out as you last agreed. If you have to do something important differently, say so in your summary.";
 
 const personalBrief = (request: string, asks: keyof typeof HOW_TO_ASK) => `${request}
 
@@ -61,7 +70,7 @@ Use what you already know, and read again only what changed or what it affects. 
 
 const STALE = "⚠️ I couldn't fetch the latest code, so this uses what this Mac already has, which may be older. To see why, run `git fetch` in the project.";
 
-const REFUSED = "That was refused, because a review can't change anything. Carry on without it.";
+const REFUSED = "That was refused, because you can't change anything here. Carry on without it.";
 
 const afterLimit = (message: string) => `Your plan's usage limit cut you off, and you can go on now. Check what is already done, then carry on from there and finish. This is the message you were working on:
 
@@ -69,9 +78,9 @@ ${message}`;
 
 const ASKED = "\n\nThis is what the user asked for:\n\n";
 
-const takeOver = ({ handed_from: from, branch, base }: WorkerTask, request: string) => `Another agent (${from}) began this work and can't go on, because its plan is used up. You take over in the same ${
+const takeOver = ({ handed_from: from, branch, base, planned }: WorkerTask, request: string) => `Another agent (${from}) began this work and can't go on, because its plan is used up. You take over in the same ${
   branch ? `worktree. See what it did with: git log -p ${base}..HEAD, and git status for what it hadn't committed` : "folder, which may have files that it made"
-}. Check that work, then carry on from there and finish.${ASKED}${request}`;
+}. Check that work, then carry on from there and finish.${planned ? `\n\nThis is the latest plan that it gave the user:\n\n${planned}` : ""}${ASKED}${request}`;
 
 /** What the user asked for, from a message that was cut off, without the notes that Cortana put around it. */
 const requestIn = (message: string) =>
@@ -79,6 +88,9 @@ const requestIn = (message: string) =>
 
 const COMMIT_REMINDER =
   "There are uncommitted changes. Commit the ones that belong to this task and remove anything temporary you created. Then repeat your short summary.";
+
+/** How an agent says what it is going to do, before it does it. */
+const HEADS_UP = /(?:^|\n)\W*What I['’]ll do[ :*_]*\s*([^]+)/i;
 
 interface Run {
   session?: AgentSession;
@@ -144,7 +156,7 @@ export class Runner {
   start(request: TaskStart): void {
     const { store } = this.#options;
     if (store.get(request.taskId)) return; // Already have it: never do the same work twice.
-    store.add({ ...request, id: request.taskId, wanted: request.branch }, request.review);
+    store.add({ ...request, id: request.taskId, wanted: request.branch }, request.review, request.plan);
     if (!this.#has(request.project)) {
       return this.#finish(request.taskId, "failed", `This host has no project called "${request.project}".`);
     }
@@ -213,6 +225,19 @@ export class Runner {
       return emit(taskId, { kind: "notice", text: `This host has no project called "${task.project}".` });
     }
     store.enqueue(taskId, text);
+    this.#queued(taskId);
+  }
+
+  /** Your go-ahead for a plan. Only this lets its agent change anything. */
+  build(taskId: string, text: string): void {
+    const { store, emit } = this.#options;
+    const task = store.get(taskId);
+    if (!task) return;
+    const notice = (text: string) => emit(taskId, { kind: "notice", text });
+    if (task.phase !== "plan") return notice("There's no plan here that waits for a go-ahead.");
+    if (this.#runs.has(taskId) || isActive(task.state) || !task.planned) return notice("The plan isn't ready yet. Give the go-ahead once you've seen it.");
+    store.approve(taskId);
+    store.enqueue(taskId, text.trim() || undefined);
     this.#queued(taskId);
   }
 
@@ -465,6 +490,7 @@ export class Runner {
       const last = requestIn(task.cut_off ?? "");
       const request = last.includes(task.prompt) ? last : [task.prompt, last && `The user's latest message was:\n\n${last}`].filter(Boolean).join("\n\n");
       const all = takeOver(task, [request, pending].filter(Boolean).join("\n\n"));
+      if (task.phase === "plan") return planBrief(all);
       return branch ? brief(branch, all, asks) : personalBrief(all, asks);
     }
     // A review that was cut off goes on with the same copy, rather than looking again at what changed.
@@ -477,16 +503,23 @@ export class Runner {
       if (moved.stale) this.#options.emit(task.id, { kind: "notice", text: STALE });
       return reviewAgain(pending ?? "Continue.", base!, moved);
     }
+    if (task.phase === "build") {
+      const all = [APPROVED, pending && `The user added:\n\n${pending}`].filter(Boolean).join("\n\n");
+      return branch ? brief(branch, all, asks) : personalBrief(all, asks);
+    }
     if (task.session_id) return pending ?? "Continue.";
     const request = pending ? `${task.prompt}\n\n${pending}` : task.prompt;
     if (review) return reviewBrief(request, base!, reviewed?.branch);
+    if (task.phase === "plan") return planBrief(request);
     return branch ? brief(branch, request, asks) : personalBrief(request, asks);
   }
 
   async #execute(taskId: string, run: Run): Promise<void> {
     const { store, config, agents, check, emit } = this.#options;
-    const { model: wanted, review: reviewing } = store.get(taskId)!;
-    const readOnly = reviewing !== null;
+    const { model: wanted, review: reviewing, phase } = store.get(taskId)!;
+    const planning = phase === "plan";
+    const readOnly = reviewing !== null || planning;
+    let told = planning;
     const profile = profileFor(wanted, config.opencodeModel);
     const minutes = config.taskMinutes;
     // The clock stands still while the agent waits for you.
@@ -516,7 +549,7 @@ export class Runner {
       const cutOff = handed_from ? null : cut_off;
       let first = await this.#prepare(store.get(taskId)!, asks);
       const task = store.get(taskId)!;
-      emit(taskId, { kind: "running", ...(task.branch ? { branch: task.branch } : {}) });
+      emit(taskId, { kind: "running", planning, ...(task.branch ? { branch: task.branch } : {}) });
       if (!run.ending) first += await this.#setUp(task, run);
       if (!run.ending) {
         run.session = await AgentSession.open({
@@ -527,6 +560,11 @@ export class Runner {
           ask: asks === "cards" && !readOnly ? ask : undefined,
           resumeId: task.session_id ?? undefined,
           onUpdate: (update) => {
+            const headsUp = told || update.sessionUpdate !== "tool_call" ? undefined : HEADS_UP.exec(text)?.[1]?.trim();
+            if (headsUp) {
+              told = true;
+              emit(taskId, { kind: "notice", text: `📝 **What I'll do**\n${clip(headsUp, 1500)}` });
+            }
             text = nextText(text, update);
             if (update.sessionUpdate === "tool_call" && update.title) {
               emit(taskId, { kind: "activity", text: update.title });
@@ -554,12 +592,13 @@ export class Runner {
         }
         if (reason !== "end_turn" && !run.ending) failure = `The agent stopped early (${reason}).`;
         next = run.waiting.shift();
-        if (next === undefined && !failure && !reminded && task.branch && (await summarize(worktreeOf(task))).uncommitted > 0) {
+        if (next === undefined && !failure && !reminded && !planning && task.branch && (await summarize(worktreeOf(task))).uncommitted > 0) {
           reminded = true;
           next = run.waiting.shift() ?? COMMIT_REMINDER;
         }
       }
-      if (!failure && !run.ending && task.branch) {
+      if (planning && !failure && !run.ending) store.setPlan(taskId, text.trim());
+      if (!failure && !run.ending && !planning && task.branch) {
         run.finishing = true;
         summary = text.trim();
         pr = await this.#pullRequest(store.get(taskId)!, run, async () => {
@@ -579,12 +618,12 @@ export class Runner {
       await run.session?.close();
     }
     const task = store.get(taskId)!;
-    const tree = task.path && task.branch ? worktreeOf(task) : undefined;
+    const tree = task.path && task.branch && !planning ? worktreeOf(task) : undefined;
     const work = tree && (await summarize(tree).catch(() => undefined));
     const diff = tree && work?.commits ? await diffOf(tree) : undefined;
     const { url, note } = pr ?? {};
     if (url) store.setPullRequest(taskId, { url, body: pr!.body });
-    const outcome = { ...work, diff, ...(pr ? { pr: { ...(url ? { url } : {}), ...(note ? { note } : {}) } } : {}) };
+    const outcome = { ...work, diff, planned: planning, ...(pr ? { pr: { ...(url ? { url } : {}), ...(note ? { note } : {}) } } : {}) };
     if (limit && !run.ending) {
       store.setCutOff(taskId, current!);
       for (const message of run.waiting.splice(0)) store.addPending(taskId, message);
@@ -604,8 +643,9 @@ export class Runner {
   async #setUp(task: WorkerTask, run: Run): Promise<string> {
     const { config, emit } = this.#options;
     const command = Object.hasOwn(config.projects, task.project) ? config.projects[task.project]!.setup : undefined;
+    if (task.phase === "plan") return ""; // It is set up once there is something to build.
     // A worktree is only set up again if it was removed in between, or if that never got as far as a session.
-    const fresh = this.#fresh.delete(task.id) || (!task.session_id && !task.handed_from);
+    const fresh = this.#fresh.delete(task.id) || task.phase === "build" || (!task.session_id && !task.handed_from);
     if (!command || !task.branch || !fresh) return ""; // Reviews only look, so they have no branch.
     emit(task.id, { kind: "activity", text: `Setting up: ${command}` });
     run.setup = new AbortController();
@@ -659,14 +699,14 @@ export class Runner {
     store.setState(taskId, state);
     store.clearWaits(taskId);
     const branch = store.get(taskId)?.branch ?? undefined;
-    emit(taskId, { kind: "finished", state, text: text.slice(0, MAX_TEXT), branch, commits: 0, files: [], uncommitted: 0, limited: false, ...work });
+    emit(taskId, { kind: "finished", state, text: text.slice(0, MAX_TEXT), branch, commits: 0, files: [], uncommitted: 0, limited: false, planned: false, ...work });
   }
 }
 
 /** Changes whenever a task in the personal space does anything. */
 const generalWork = (tasks: WorkerTask[]) => tasks.flatMap(({ project, id, seq }) => (project === PERSONAL ? [`${id}:${seq}`] : [])).join();
 
-type Outcome = WorkSummary & { diff: string | undefined; pr: { url?: string; note?: string }; limited: boolean };
+type Outcome = WorkSummary & { diff: string | undefined; pr: { url?: string; note?: string }; limited: boolean; planned: boolean };
 
 /** A time limit that can stand still. */
 class Clock {
