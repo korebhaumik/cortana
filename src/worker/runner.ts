@@ -12,6 +12,7 @@ import { PLAN_AGENTS, type PlanAgent } from "../agents/usage.ts";
 import type { WorkerConfig } from "../config.ts";
 import { PERSONAL, type AgentUsage, type AnswerMessage, type FileLink, type FinalState, type TaskEvent, type TaskStart } from "../protocol.ts";
 import type { WorkerStore, WorkerTask } from "../store/worker-store.ts";
+import { runSetup } from "./setup.ts";
 import { DESCRIBE, openPullRequest, type PullRequest } from "./pull-request.ts";
 import { saveFiles, type Fetch } from "./files.ts";
 import { createReviewTree, createWorktree, diffOf, moveReviewTree, summarize, type WorkSummary, type Worktree } from "./git.ts";
@@ -69,6 +70,8 @@ const COMMIT_REMINDER =
 
 interface Run {
   session?: AgentSession;
+  /** Ends the project's setup command, while that runs. */
+  setup?: AbortController;
   waiting: string[];
   ending?: { state: FinalState; reason: string };
   /** The work is done, and only the pull request is left. Messages now wait for the next run. */
@@ -270,6 +273,7 @@ export class Runner {
     if (!run || run.ending) return;
     run.ending = ending;
     run.question?.settle(undefined, "No longer needed");
+    run.setup?.abort();
     const { session } = run;
     if (!session) return; // Still starting: the run checks `ending` once the session opens.
     session.cancel().catch(() => {});
@@ -387,9 +391,10 @@ export class Runner {
     try {
       const { mode } = readOnly ? reviewProfileFor(wanted) : profile;
       const { cut_off: cutOff, pending } = store.get(taskId)!;
-      const first = await this.#prepare(store.get(taskId)!, asks);
+      let first = await this.#prepare(store.get(taskId)!, asks);
       const task = store.get(taskId)!;
       emit(taskId, { kind: "running", ...(task.branch ? { branch: task.branch } : {}) });
+      if (!run.ending) first += await this.#setUp(task, run);
       if (!run.ending) {
         run.session = await AgentSession.open({
           agent: agents[profile.agent],
@@ -470,6 +475,23 @@ export class Runner {
     if (!run.waiting.length) return;
     if (run.ending || failure) emit(taskId, { kind: "notice", text: "Your last message wasn't delivered. Send it again to continue." });
     else await this.message(taskId, run.waiting.join("\n\n"));
+  }
+
+  /** Runs the project's setup command in a new worktree, and returns what to tell the agent about it. */
+  async #setUp(task: WorkerTask, run: Run): Promise<string> {
+    const { config, emit } = this.#options;
+    const command = Object.hasOwn(config.projects, task.project) ? config.projects[task.project]!.setup : undefined;
+    // With a session, the agent has worked here before. Reviews only look.
+    if (!command || !task.branch || task.session_id) return "";
+    emit(task.id, { kind: "activity", text: `Setting up: ${command}` });
+    run.setup = new AbortController();
+    const problem = await runSetup(command, task.path!, run.setup.signal);
+    delete run.setup;
+    if (run.ending) return "";
+    const about = `The project's setup command, \`${command}\`,`;
+    if (!problem) return `\n\n${about} has already run here. If it changed files that git tracks, only commit those that belong to this task.`;
+    emit(task.id, { kind: "notice", text: `⚠️ ${about} ${problem.reason}, so the agent starts without it.${problem.output ? `\n\`\`\`\n${problem.output.replaceAll("```", "'''")}\n\`\`\`` : ""}` });
+    return `\n\n${about} ${problem.reason}, so dependencies may be missing. The end of its output:\n${problem.output}`;
   }
 
   async #resetOf(agent: AgentId): Promise<number | undefined> {

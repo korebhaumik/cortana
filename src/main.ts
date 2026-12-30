@@ -26,7 +26,9 @@ const USAGE = `cortana init                                     create the setti
 cortana discord [--server ID] [--channel ID] [--owner ID] [--alerts ID]
                                                  connect your bot; asks for its token.
                                                  IDs in .env are used if you leave them out
-cortana project NAME FOLDER [--base BRANCH]      let tasks use a git repository
+cortana project NAME FOLDER [--base BRANCH] [--setup COMMAND]
+                                                 let tasks use a git repository. The command
+                                                 prepares each new copy, such as "bun install"
 cortana hub                                      run the Discord side
 cortana worker                                   run tasks on this Mac
 cortana worker join HUB CODE                     let a hub on another Mac use this one
@@ -43,6 +45,7 @@ const { positionals, values } = parseArgs({
     owner: { type: "string" },
     alerts: { type: "string" },
     base: { type: "string" },
+    setup: { type: "string" },
   },
 });
 const home = new Home();
@@ -86,8 +89,9 @@ async function main([command, ...args]: string[]): Promise<void> {
         throw new Error(`${resolve(folder)} is not a git repository.`);
       });
       const config = home.config();
-      const { pullRequests = true } = config.worker.projects[name] ?? {};
-      config.worker.projects[name] = { path, pullRequests, ...(values.base ? { base: values.base } : {}) };
+      const { pullRequests = true, setup: known } = config.worker.projects[name] ?? {};
+      const setup = values.setup ?? known; // An empty one removes it.
+      config.worker.projects[name] = { path, pullRequests, ...(values.base ? { base: values.base } : {}), ...(setup?.trim() ? { setup } : {}) };
       home.saveConfig(configSchema.parse(config));
       return console.log(`Added ${name}: ${path}. Restart the worker to use it.`);
     }
