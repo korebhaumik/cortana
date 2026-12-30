@@ -47,7 +47,7 @@ Discord ── hub ──────── WebSocket ──┬── worker (th
 1. A message goes to Cortana's session, which calls `start_task`. A `/task` command skips that step.
 2. `choose-host.ts` picks a connected Mac that has the project and a signed-in agent.
 3. The hub opens a thread, saves the task and sends `start` to that worker.
-4. The worker saves the task and queues it. When there is room, it creates a branch and a worktree from the project's base commit.
+4. The worker saves the task and queues it. When there is room, it fetches the project's base branch, and creates a branch and a worktree from it.
 5. The runner opens an ACP session there with the chosen model, reasoning and mode. Progress and questions go back as events.
 6. If the agent leaves uncommitted changes, it is reminded once. Finished work on GitHub projects is then pushed as a draft pull request.
 7. A `finished` event carries the summary, the changed files, the diff and the pull request.

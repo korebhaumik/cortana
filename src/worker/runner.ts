@@ -56,6 +56,8 @@ Everything on the branch: git diff ${base} HEAD`
 }
 Use what you already know, and read again only what changed or what it affects. Check whether your earlier points are dealt with, and look for new problems. Report only what is still wrong, most serious first, in the same way as before. If nothing is, say so plainly.`;
 
+const STALE = "⚠️ I couldn't fetch the latest code, so this uses what this Mac already has, which may be older. To see why, run `git fetch` in the project.";
+
 const REFUSED = "That was refused, because a review can't change anything. Carry on without it.";
 
 const afterLimit = (message: string) => `Your plan's usage limit cut you off, and you can go on now. Check what is already done, then carry on from there and finish. This is the message you were working on:
@@ -314,7 +316,8 @@ export class Runner {
     let { branch, base } = task;
     const again = !!task.path && !!task.session_id;
     // The branch being reviewed: another task's, or one that was named.
-    const reviewed = review && (review.task ? store.get(review.task)?.branch : review.branch);
+    const target = review && (review.task ? store.get(review.task)?.branch : review.branch);
+    const reviewed = target ? { branch: target, own: !!review?.task } : undefined;
     if (review?.task && !reviewed) throw new Error("This Mac doesn't have the work to review.");
     if (task.project === PERSONAL) {
       if (review) throw new Error("The personal space has no branches to review.");
@@ -327,13 +330,14 @@ export class Runner {
       const path = join(worktrees, task.project, task.id);
       const creating = this.#creating.then(async () =>
         review
-          ? { ...(await createReviewTree(project.path, path, reviewed || undefined, project.base)), branch: null }
+          ? { ...(await createReviewTree(project.path, path, reviewed, project.base)), branch: null }
           : createWorktree(project.path, path, task.wanted, project.base),
       );
       this.#creating = creating.catch(() => {});
       const tree = await creating;
       store.setWorktree(task.id, tree);
       ({ branch, base } = tree);
+      if (tree.stale) this.#options.emit(task.id, { kind: "notice", text: STALE });
     }
     const { pending } = store.get(task.id)!;
     store.clearPending(task.id);
@@ -342,10 +346,14 @@ export class Runner {
       store.setCutOff(task.id, null);
       return [afterLimit(task.cut_off), pending].filter(Boolean).join("\n\n");
     }
-    if (again && reviewed) return reviewAgain(pending ?? "Continue.", base!, await moveReviewTree(task.path!, reviewed));
+    if (again && reviewed) {
+      const moved = await moveReviewTree(task.path!, reviewed);
+      if (moved.stale) this.#options.emit(task.id, { kind: "notice", text: STALE });
+      return reviewAgain(pending ?? "Continue.", base!, moved);
+    }
     if (task.session_id) return pending ?? "Continue.";
     const request = pending ? `${task.prompt}\n\n${pending}` : task.prompt;
-    if (review) return reviewBrief(request, base!, reviewed);
+    if (review) return reviewBrief(request, base!, reviewed?.branch);
     return branch ? brief(branch, request, asks) : personalBrief(request, asks);
   }
 
