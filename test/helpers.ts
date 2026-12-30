@@ -76,7 +76,7 @@ export class FakeChat implements Chat {
   async choose(n: number, label: string, from: Partial<ButtonPress> = {}) {
     const button = () => this.cards[n - 1]?.buttons.find((b) => b.label === label);
     await until(() => !!button(), () => `the button ${label} on card ${n}. Cards: ${JSON.stringify(this.cards)}`);
-    await new Promise((resolve) => setTimeout(resolve, 20)); // It is saved just after it is posted.
+    await new Promise((resolve) => setTimeout(resolve, 150)); // It is saved just after it is posted.
     return this.press(n, button()!.id, from);
   }
   async start() {}

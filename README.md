@@ -93,6 +93,8 @@ Sonnet and OpenCode run only when you name them.
 | `/agents` | Shows which agents are installed and signed in |
 | `/stop [task]` | Stops a task, or removes it from the queue. Inside its thread, no ID is needed. |
 
+**Pictures and files.** Cortana can see pictures you send, so you can ask about a screenshot directly. For other files it only sees the name, and an agent has to open them. You can also refer to a file from an earlier message, such as "send that screenshot to the to-do task".
+
 ### In a task's thread
 
 **Reviews.** Finished heavy work gets a **Review** button, and you can ask Cortana for a review at any time. Sol does it at high reasoning, or Opus if Sol wrote the code. The reviewer works in a separate copy and can't change files: Claude models get only reading tools and commands that change nothing, and Codex runs in its read-only mode. Helium and OpenCode can't be limited like that, so they don't review. **Send to author** passes the findings to the agent that wrote the code. Reviewing the same task again continues the same reviewer's session, so it only reads what changed. For fresh eyes, ask Cortana for a review by another model, such as Opus.

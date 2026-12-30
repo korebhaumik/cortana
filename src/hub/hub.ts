@@ -28,7 +28,7 @@ export interface HubOptions {
   /** Cortana's lasting facts, as a Markdown file. */
   memory: string;
   /** Cortana's own session. Without it, only commands work. */
-  brain?: Pick<BrainOptions, "dir" | "socket" | "agents" | "turnsPerSession" | "idleMs" | "turnMs">;
+  brain?: Pick<BrainOptions, "dir" | "socket" | "agents" | "turnsPerSession" | "idleMs" | "turnMs" | "fetch">;
   log?(line: string): void;
   statusEveryMs?: number;
   heartbeatMs?: number;
@@ -493,14 +493,18 @@ export class Hub {
       return task ? use(task) : "There's no task with that ID. Use task_status to see them.";
     };
     return {
-      start_task: ({ title, kind, review_of, branch, ...task }: ToolInput<"start_task">) => {
-        const { files } = this.#brain!;
+      start_task: ({ title, kind, review_of, branch, files: ids, ...task }: ToolInput<"start_task">) => {
+        const picked = this.#brain!.pick(ids);
+        if ("problem" in picked) return picked.problem;
+        const { files } = picked;
         if (kind !== "review") return this.#start(task, { kind, title, files, note: kind === "light" ? KEEP_SMALL : "" });
         return review_of ? this.#review(review_of, task) : this.#start(task, { kind, title, files, review: branch ? { branch } : {} });
       },
-      message_task: ({ task: id, text }) =>
+      message_task: ({ task: id, text, files: ids }) =>
         withTask(id, (task) => {
-          if (!this.#link.send(task.host, { type: "message", taskId: task.id, text, files: this.#brain!.files })) return `${task.host} isn't connected, so it wasn't delivered.`;
+          const picked = this.#brain!.pick(ids);
+          if ("problem" in picked) return picked.problem;
+          if (!this.#link.send(task.host, { type: "message", taskId: task.id, text, files: picked.files })) return `${task.host} isn't connected, so it wasn't delivered.`;
           this.#relay.say(task, `💬 Cortana passed this on: ${text}`);
           return `Delivered. Its answer will appear in <#${threadOf(task)}>.`;
         }),

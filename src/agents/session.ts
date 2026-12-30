@@ -130,13 +130,11 @@ export class AgentSession {
     return this.#refusals.count;
   }
 
-  async prompt(message: string): Promise<acp.StopReason> {
+  async prompt(message: string, pictures: { data: string; mimeType: string }[] = []): Promise<acp.StopReason> {
     const text = this.#preface + message;
     this.#preface = "";
-    const turn = this.#ctx.request(acp.methods.agent.session.prompt, {
-      sessionId: this.id,
-      prompt: [{ type: "text", text }],
-    });
+    const prompt: acp.ContentBlock[] = [{ type: "text", text }, ...pictures.map((picture) => ({ type: "image" as const, ...picture }))];
+    const turn = this.#ctx.request(acp.methods.agent.session.prompt, { sessionId: this.id, prompt });
     return (await this.#process.during(turn)).stopReason;
   }
 

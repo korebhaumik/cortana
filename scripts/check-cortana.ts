@@ -1,6 +1,7 @@
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { crc32, deflateSync } from "node:zlib";
 import { Brain, type BrainModel } from "../src/hub/brain.ts";
 import { Memory } from "../src/hub/memory.ts";
 import type { ToolInput } from "../src/hub/tools.ts";
@@ -83,6 +84,7 @@ async function cortana(facts = "", problem?: string) {
   if (facts) writeFileSync(`${dir}.md`, `- ${facts}\n`);
   const starts: Start[] = [];
   const calls: string[] = [];
+  const passed: string[][] = [];
   let answered = (_reply: string) => {};
   const noted = (name: string, answer: string) => () => (calls.push(name), answer);
   const memory = new Memory(`${dir}.md`, (text) => text);
@@ -97,22 +99,23 @@ async function cortana(facts = "", problem?: string) {
     typing: async () => {},
     onStuck: (_, reason) => answered(`STUCK: ${reason}`),
     log: () => {},
+    fetch: async () => new Response(new Uint8Array(green())),
     tools: {
       start_task: (start) => (starts.push(start) === 1 && problem) || "Started `b7c8d9` on mini in <#333>.",
-      message_task: noted("message_task", "Delivered. Its answer will appear in <#222>."),
+      message_task: ({ files = [] }) => (calls.push("message_task"), passed.push(files), "Delivered. Its answer will appear in <#222>."),
       task_status: noted("task_status", TASKS),
       stop_task: noted("stop_task", "Stopping `d4e5f6`. I'll confirm in its thread."),
       remember: ({ fact }) => (calls.push("remember"), memory.add(fact), `Saved: ${fact}`),
       forget: ({ fact }) => (calls.push("forget"), memory.forget(fact), `Forgot: ${fact}`),
     },
   });
-  const ask = async (text: string) => {
+  const ask = async (text: string, files: string[] = []) => {
     const reply = new Promise<string>((resolve) => (answered = resolve));
     const from = Date.now();
-    brain.hear({ text, files: [] });
+    brain.hear({ text, files: files.map((name) => ({ name, url: "https://cdn.discordapp.com/x" })) });
     return { reply: await reply, seconds: (Date.now() - from) / 1000 };
   };
-  return { brain, ask, starts, calls, dir, close: async () => (await brain.close(), store.close()) };
+  return { brain, ask, starts, calls, passed, dir, close: async () => (await brain.close(), store.close()) };
 }
 
 async function route({ say, facts, problem, wrong }: Case): Promise<boolean> {
@@ -151,9 +154,42 @@ async function limits(): Promise<boolean> {
   }
 }
 
+/** A plain green PNG. */
+function green(): Buffer {
+  const chunk = (type: string, data: Buffer) => {
+    const body = Buffer.concat([Buffer.from(type), data]);
+    const [size, sum] = [Buffer.alloc(4), Buffer.alloc(4)];
+    size.writeUInt32BE(data.length);
+    sum.writeUInt32BE(crc32(body));
+    return Buffer.concat([size, body, sum]);
+  };
+  const header = Buffer.from([0, 0, 0, 64, 0, 0, 0, 64, 8, 2, 0, 0, 0]);
+  const row = Buffer.concat([Buffer.from([0]), Buffer.concat(Array(64).fill(Buffer.from([0, 170, 60])))]);
+  return Buffer.concat([Buffer.from("\x89PNG\r\n\x1a\n", "latin1"), chunk("IHDR", header), chunk("IDAT", deflateSync(Buffer.concat(Array(64).fill(row)))), chunk("IEND", Buffer.alloc(0))]);
+}
+
+/** It answers questions about a picture itself, and can pass it on later. */
+async function pictures(): Promise<boolean> {
+  const results = await Promise.all((["opus", "sol"] as BrainModel[]).map(async (model) => {
+    const c = await cortana();
+    try {
+      c.brain.use(model);
+      const { reply } = await c.ask("what colour is this?", ["image.png"]);
+      const alone = !c.starts.length && !c.calls.length;
+      const sent = (await c.ask("send that image to the dark mode task and ask it to use this colour")).reply;
+      const ok = /green/i.test(reply) && alone && c.passed[0]?.length === 1;
+      console.log(`${ok ? "✔" : "✖"} | ${model} sees a picture and passes it on later\n    ${reply} | ${JSON.stringify(c.passed)} | ${sent.replace(/\n/g, " / ")}`);
+      return ok;
+    } finally {
+      await c.close();
+    }
+  }));
+  return results.every(Boolean);
+}
+
 const words = process.argv.slice(2).join(" ");
 const chosen = CASES.filter(({ say }) => say.includes(words));
-const jobs = [...(words ? [] : [limits]), ...chosen.map((each) => () => route(each))];
+const jobs = [...(words && words !== "pictures" ? [] : [pictures]), ...(words ? [] : [limits]), ...chosen.map((each) => () => route(each))];
 const total = jobs.length;
 let passed = 0;
 // A few at a time: each one is a separate Claude Code process.

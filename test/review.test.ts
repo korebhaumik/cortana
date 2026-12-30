@@ -45,7 +45,7 @@ describe("reviews", { concurrency: 4 }, () => {
     assert.match(await chat.choose(3, "Review"), /^Started `\w+` again/);
     await until(() => chat.cards.length === 4, "the second findings");
     assert.match(chat.said(), /codex looked again: feat: add fix.txt/);
-    const sessions = new DatabaseSync(join(env.dir, "worker.db"), { readOnly: true });
+    const sessions = new DatabaseSync(join(env.dir, "worker.db"), { readOnly: true, timeout: 5000 });
     t.after(() => sessions.close());
     assert.equal(sessions.prepare("SELECT count(*) AS n FROM tasks WHERE review IS NOT NULL").get()!.n, 1);
     assert.equal(chat.threads.size, 1);
@@ -63,7 +63,7 @@ describe("reviews", { concurrency: 4 }, () => {
     await chat.choose(2, "Send to author");
     await until(() => chat.cards.length === 3, "a new Review button");
     // The reviewer's copy is gone, so continuing fails and the next press starts over.
-    const db = new DatabaseSync(join(dir, "worker.db"), { readOnly: true });
+    const db = new DatabaseSync(join(dir, "worker.db"), { readOnly: true, timeout: 5000 });
     const { path } = db.prepare("SELECT path FROM tasks WHERE review IS NOT NULL").get()!;
     db.close();
     rmSync(String(path), { recursive: true });
