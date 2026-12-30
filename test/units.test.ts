@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "node:test";
@@ -7,7 +8,7 @@ import { WebSocket } from "ws";
 import { nextPort } from "./helpers.ts";
 import { readPicture } from "../src/hub/images.ts";
 import { WorkerLink } from "../src/hub/worker-link.ts";
-import { agentEnv } from "../src/agents/commands.ts";
+import { agentEnv, AGENTS } from "../src/agents/commands.ts";
 import { newest } from "../src/agents/profiles.ts";
 import { daysLeft } from "../src/agents/readiness.ts";
 import { branchName } from "../src/branch-name.ts";
@@ -15,6 +16,7 @@ import { discordFrom, Home } from "../src/config.ts";
 import { Memory } from "../src/hub/memory.ts";
 import { redactor, split, withoutLocalLinks } from "../src/hub/text.ts";
 import { taskStart } from "../src/protocol.ts";
+import { withBun } from "../src/runtime.ts";
 
 it("names branches by the kind of change", () => {
   assert.equal(branchName("Fix the login redirect bug"), "fix/login-redirect-bug");
@@ -39,6 +41,23 @@ it("never gives agents Cortana's secrets or provider keys", () => {
     NVIDIA_API_KEY: "x",
   });
   assert.deepEqual(env, { PATH: "/bin", HOME: "/home" });
+});
+
+it("starts its programs without the project's Bun settings", (t) => {
+  const project = mkdtempSync(join(tmpdir(), "cortana-bun-"));
+  t.after(() => rmSync(project, { recursive: true }));
+  writeFileSync(join(project, ".env"), "FROM_PROJECT=yes\n");
+  writeFileSync(join(project, "bunfig.toml"), 'preload = ["./preload.ts"]\n');
+  writeFileSync(join(project, "preload.ts"), 'console.log("preloaded");\n');
+  writeFileSync(join(project, "program.ts"), "console.log(process.env.FROM_PROJECT ?? 'nothing');\n");
+  const { command, args } = withBun(join(project, "program.ts"));
+  assert.equal(execFileSync(command, args, { cwd: project, encoding: "utf8" }), "nothing\n");
+
+  for (const { command, args } of [AGENTS.claude, AGENTS.codex]) {
+    assert.deepEqual({ command, args }, withBun(args.at(-1)!));
+    assert.ok(existsSync(args.at(-1)!), args.at(-1));
+  }
+  assert.ok(existsSync(AGENTS.codex.env!.CODEX_PATH!), "Codex's own program");
 });
 
 it("picks the newest version by number, not by spelling", () => {

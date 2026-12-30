@@ -7,7 +7,7 @@ import { setUp, until, type FakeChat } from "../test/helpers.ts";
 /**
  * Checks reviews, questions, attachments and pull requests with the real agents. Discord and GitHub
  * are stand-ins on this Mac, so nothing is published. Uses your plans' quota, about 10 short tasks.
- *   node scripts/check-relay.ts [name of one check]
+ *   bun scripts/check-relay.ts [name of one check]
  */
 type Env = Awaited<ReturnType<typeof setUp>>;
 /** The real agents, even when this Mac is on battery. */

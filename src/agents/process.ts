@@ -20,7 +20,7 @@ export interface AgentProcess {
 export function startAgentProcess(agent: AgentCommand, cwd: string): AgentProcess {
   const child: ChildProcessByStdio<Writable, Readable, Readable> = spawn(agent.command, agent.args, {
     cwd,
-    env: agentEnv(),
+    env: { ...agentEnv(), ...agent.env },
     stdio: ["pipe", "pipe", "pipe"],
     detached: true,
   });

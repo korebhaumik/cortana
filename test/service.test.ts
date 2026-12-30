@@ -18,17 +18,17 @@ function folder(t: TestContext): string {
 describe("running in the background", () => {
   it("writes settings that launchd can read, whatever the paths contain", (t) => {
     const file = join(folder(t), "test.plist");
-    const command = ["/a b/node", "/x & <y>/cli.ts", "hub"];
+    const command = ["/a b/bun", "/x & <y>/cli.ts", "hub"];
     writeFileSync(file, plist({ label: "com.example", command, env: { PATH: "/bin" }, log: "/tmp/log", throttle: 100 }));
     const read = JSON.parse(execFileSync("plutil", ["-convert", "json", "-o", "-", file], { encoding: "utf8" }));
     assert.deepEqual(read.ProgramArguments, command);
     assert.deepEqual([read.RunAtLoad, read.KeepAlive, read.ThrottleInterval, read.EnvironmentVariables.PATH], [true, true, 100, "/bin"]);
   });
 
-  it("keeps your search path, without npm's additions", () => {
-    const path = searchPath("/repo/node_modules/.bin:/me/bin:relative:/me/bin:/usr/bin");
+  it("keeps your search path, without what bun run adds", () => {
+    const path = searchPath("/private/tmp/bun-node-502-9749a871a:/repo/node_modules/.bin:/me/bin:relative:/me/bin:/usr/bin");
     assert.match(path, /^\/me\/bin:\/usr\/bin:\/opt\/homebrew\/bin:/);
-    assert.doesNotMatch(path, /node_modules|relative/);
+    assert.doesNotMatch(path, /node_modules|relative|bun-node/);
   });
 
   it("runs only once, and starts again after a crash", async (t) => {

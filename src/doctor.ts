@@ -10,6 +10,7 @@ import { checkAgent, daysLeft } from "./agents/readiness.ts";
 import { discordFrom, type Home } from "./config.ts";
 import { checkDiscord } from "./hub/discord-check.ts";
 import { hubUrl, tailscaleAddress } from "./network.ts";
+import { runtimeProblem } from "./runtime.ts";
 import { ROLES, type Services } from "./service.ts";
 import { WorkerStore } from "./store/worker-store.ts";
 import { git } from "./worker/git.ts";
@@ -49,15 +50,17 @@ export async function examine(home: Home, services: Services): Promise<[string, 
     checkGitHub(),
   ]);
   return [
-    ["This Mac", [checkNode(process.versions.node), ...background, tailscaleAddress() ? ok("Tailscale is on") : note("Tailscale is off, so other Macs can't connect"), connection]],
+    ["This Mac", [checkBun(), ...background, tailscaleAddress() ? ok("Tailscale is on") : note("Tailscale is off, so other Macs can't connect"), connection]],
     ...(discord.length ? ([["Discord", discord]] as [string, Finding[]][]) : []),
     ["Agents", agents],
     ["Projects", [...(projects.length ? projects.flat() : [note("There are none yet. Add one with: cortana project NAME FOLDER")]), tools]],
   ];
 }
 
-export const checkNode = (version: string): Finding =>
-  Number(version.split(".")[0]) >= 24 ? ok(`Node ${version}`) : bad(`Node ${version} is too old. Install version 24 or newer`);
+export function checkBun(version = process.versions.bun): Finding {
+  const problem = runtimeProblem(version);
+  return problem ? bad(problem) : ok(`Bun ${version}`);
+}
 
 /** Where else this Mac's worker was told to look, if it has run before. */
 function otherHubs(database: string): string[] {

@@ -63,10 +63,10 @@ An earlier run told Codex and Antigravity to stick to our tools, and both refuse
 
 ```sh
 mkdir -p .probe
-npm run probe:discover -- .probe
-npm run probe:live -- .probe basic
-npm run probe:live -- .probe control
-npm run probe:brain -- .probe
+bun run probe:discover .probe
+bun run probe:live .probe basic
+bun run probe:live .probe control
+bun run probe:brain .probe
 ```
 
 Add agent names at the end to test only those. Each suite takes up to about 75 seconds.

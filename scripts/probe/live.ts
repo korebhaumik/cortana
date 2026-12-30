@@ -16,7 +16,7 @@ import { allowMentioning, LIGHT, prompt, toolServer } from "./session.ts";
  */
 const [root, suite, ...only] = process.argv.slice(2);
 if (!root || (suite !== "basic" && suite !== "control")) {
-  throw new Error("usage: node scripts/probe/live.ts <scratch-dir> basic|control [agent...]");
+  throw new Error("usage: bun scripts/probe/live.ts <scratch-dir> basic|control [agent...]");
 }
 type Results = Record<string, unknown>;
 const seconds = (since: number) => Number(((performance.now() - since) / 1000).toFixed(1));

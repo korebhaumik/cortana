@@ -3,20 +3,21 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
+  "packageManager": "bun@1.5.0",
   "engines": {
-    "node": ">=24"
+    "bun": ">=1.5.0"
   },
   "scripts": {
-    "cortana": "node --disable-warning=ExperimentalWarning src/cli.ts",
-    "test": "node --disable-warning=ExperimentalWarning --test --test-timeout=60000 'test/*.test.ts'",
-    "typecheck": "tsc --noEmit",
-    "probe:discover": "node scripts/probe/discover.ts",
-    "probe:live": "node scripts/probe/live.ts",
-    "probe:brain": "node scripts/probe/brain.ts",
-    "check:relay": "node --disable-warning=ExperimentalWarning scripts/check-relay.ts",
-    "check:handover": "node --disable-warning=ExperimentalWarning scripts/check-handover.ts",
-    "check:cortana": "node --disable-warning=ExperimentalWarning scripts/check-cortana.ts",
-    "check:agents": "node --disable-warning=ExperimentalWarning scripts/check-agents.ts"
+    "cortana": "bun src/cli.ts",
+    "test": "bun test --parallel --timeout 60000",
+    "typecheck": "bun check",
+    "probe:discover": "bun scripts/probe/discover.ts",
+    "probe:live": "bun scripts/probe/live.ts",
+    "probe:brain": "bun scripts/probe/brain.ts",
+    "check:relay": "bun scripts/check-relay.ts",
+    "check:handover": "bun scripts/check-handover.ts",
+    "check:cortana": "bun scripts/check-cortana.ts",
+    "check:agents": "bun scripts/check-agents.ts"
   },
   "dependencies": {
     "@agentclientprotocol/claude-agent-acp": "^0.120.1",
@@ -29,8 +30,7 @@
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
-    "@types/ws": "^8.18.2",
-    "typescript": "^7.1.2"
+    "@types/ws": "^8.18.2"
   },
   "bin": {
     "cortana": "src/cli.ts"

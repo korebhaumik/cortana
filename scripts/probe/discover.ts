@@ -6,7 +6,7 @@ import { withAgent, withTimeout } from "./client.ts";
 
 /** Opens a session on every agent without prompting, and saves what each advertises. */
 const root = process.argv[2];
-if (!root) throw new Error("usage: node scripts/probe/discover.ts <scratch-dir>");
+if (!root) throw new Error("usage: bun scripts/probe/discover.ts <scratch-dir>");
 
 await Promise.all(
   Object.values(AGENTS).map(async (agent) => {

@@ -77,7 +77,7 @@ async function run(number: number): Promise<boolean> {
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const file = fileURLToPath(import.meta.url);
-  const hubs = HOSTS.map((host) => ({ host, child: spawn(process.execPath, ["--disable-warning=ExperimentalWarning", file, "hub", dir, host, url], { stdio: "inherit" }) }));
+  const hubs = HOSTS.map((host) => ({ host, child: spawn(process.execPath, [file, "hub", dir, host, url], { stdio: "inherit" }) }));
   let trouble = 0;
   try {
     await wait(1500);

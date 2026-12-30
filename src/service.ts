@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import type { Home } from "./config.ts";
+import { withBun } from "./runtime.ts";
 
 const run = promisify(execFile);
 const CLI = fileURLToPath(new URL("./cli.ts", import.meta.url));
@@ -46,11 +47,12 @@ export class Services {
     mkdirSync(this.#home.path("logs"), { recursive: true, mode: 0o700 });
     mkdirSync(this.#folder, { recursive: true });
     const { CORTANA_HOME } = process.env;
+    const bun = withBun(CLI, role);
     writeFileSync(
       this.file(role),
       plist({
         label: this.label(role),
-        command: [process.execPath, "--disable-warning=ExperimentalWarning", CLI, role],
+        command: [bun.command, ...bun.args],
         env: { PATH: searchPath(process.env.PATH ?? ""), ...(CORTANA_HOME ? { CORTANA_HOME } : {}) },
         log: this.log(role),
         // Discord resets the token of a bot that signs in 1,000 times in a day, so a hub that keeps crashing must wait.
@@ -105,7 +107,9 @@ export function trimLog(file: string, max = MAX_LOG): void {
 /** launchd starts programs without your shell's settings, so they are told where the agents are. */
 export function searchPath(path: string): string {
   const usual = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"];
-  const own = path.split(":").filter((dir) => dir.startsWith("/") && !dir.includes("node_modules") && !dir.includes("node-gyp-bin"));
+  // Without Node, `bun run` adds a temporary folder where `node` is really Bun.
+  const added = /node_modules|node-gyp-bin|\/bun-node-/;
+  const own = path.split(":").filter((dir) => dir.startsWith("/") && !added.test(dir));
   return [...new Set([...own, ...usual])].join(":");
 }
 

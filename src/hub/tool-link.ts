@@ -3,6 +3,7 @@ import { chmodSync, rmSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
 import { fileURLToPath } from "node:url";
 import type * as acp from "@agentclientprotocol/sdk";
+import { withBun } from "../runtime.ts";
 
 const MAX_CALL = 200_000;
 
@@ -50,8 +51,7 @@ export class ToolLink {
   get server(): acp.McpServerStdio {
     return {
       name: "cortana",
-      command: process.execPath,
-      args: [fileURLToPath(new URL("./tool-server.ts", import.meta.url))],
+      ...withBun(fileURLToPath(new URL("./tool-server.ts", import.meta.url))),
       env: [
         { name: "CORTANA_SOCKET", value: this.#path },
         { name: "CORTANA_TOKEN", value: this.#token },
