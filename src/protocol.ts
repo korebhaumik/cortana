@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { MODEL_NAMES } from "./agents/profiles.ts";
 
-export const PROTOCOL = 6;
+export const PROTOCOL = 7;
 
 const finalStates = ["done", "failed", "stopped", "interrupted"] as const;
 export type FinalState = (typeof finalStates)[number];

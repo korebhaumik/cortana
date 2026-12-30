@@ -93,7 +93,11 @@ const CHECKS: Record<string, (t: Cleaner) => Promise<string>> = {
     await done(env, 3);
     must(Number(remote("rev-list", "--count", `main..${branch}`)) >= 2, `the fix isn't on the branch: ${chat.said()}`);
     must(created().length === 1 && edited().length === 1, "the description wasn't updated once");
-    return `${value("--title")} | ${show(value("--body"))}\n    review: ${show(findings)}\n    fix: ${show(chat.said().slice(-600))}`;
+    await chat.choose(3, "Review");
+    await until(() => chat.cards.length > 3, () => `second findings: ${chat.said()}`, WAIT);
+    must(/reviewing this again/.test(chat.said()), "started a new reviewer");
+    const second = chat.threads.get("thread-1")!.at(-1)!;
+    return `${value("--title")} | ${show(value("--body"))}\n    review: ${show(findings)}\n    second review: ${show(second)}`;
   },
 };
 

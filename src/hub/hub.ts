@@ -179,9 +179,15 @@ export class Hub {
     if (this.#store.reviewsOf(author.id).length) return "A review of that task is already under way.";
     // A second opinion should come from a different model than the author.
     const model = options.model ?? (/\bsol\b/.test(author.model) ? "opus" : "sol");
+    const reasoning = options.reasoning ?? "high";
+    // The same reviewer goes on where it left off, so it doesn't have to read everything again.
+    const earlier = this.#store
+      .finishedReviewsOf(author.id)
+      .find((review) => review.host === author.host && review.reasoning === reasoning && review.model.split(/[^a-z]+/i).includes(model));
+    if (earlier) return this.#reviewAgain(author, earlier, model, options.prompt?.trim() || "Review the work on this branch again.");
     const prompt = `${options.prompt?.trim() || "Review the work on this branch."}\n\nThe author was asked to do this:\n${author.prompt}`;
     return this.#start(
-      { project: author.project, host: author.host, prompt, model, reasoning: options.reasoning ?? "high" },
+      { project: author.project, host: author.host, prompt, model, reasoning },
       { kind: "review", review: { task: author.id } },
     );
   }
@@ -253,6 +259,14 @@ export class Hub {
 
   #offerReview(task: HubTask): void {
     this.#offer(task, "Want a second pair of eyes on this?", [{ label: "Review", kind: "review" }]);
+  }
+
+  #reviewAgain(author: HubTask, review: HubTask, model: string, text: string): string {
+    const { host, id: taskId } = review;
+    const full = this.#store.active(host).length >= (this.#link.hello(host)?.maxTasks ?? 1);
+    if (!this.#link.send(host, { type: "message", taskId, text })) return `${plain(host)} isn't connected. Try again when it's back.`;
+    this.#relay.say(review, `🔍 ${model} is reviewing this again. It continues its earlier review and looks at what changed.`);
+    return `${full ? "Queued" : "Started"} \`${taskId}\` again on ${plain(host)} in <#${threadOf(author)}>.`;
   }
 
   #offerRevision(author: HubTask, findings: string): void {
