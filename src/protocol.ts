@@ -1,14 +1,17 @@
 import { z } from "zod";
 import { MODEL_NAMES } from "./agents/profiles.ts";
 
-export const PROTOCOL = 8;
+export const PROTOCOL = 9;
 
 /** Every Mac has this space for work that belongs to no project. It is a plain folder, so there are no branches. */
 export const PERSONAL = "personal";
 
 const finalStates = ["done", "failed", "stopped", "interrupted"] as const;
 export type FinalState = (typeof finalStates)[number];
-export type TaskState = "queued" | "running" | FinalState;
+/** A waiting task goes on by itself once its agent's plan has a new limit. */
+const activeStates = ["queued", "running", "waiting"] as const;
+export type TaskState = (typeof activeStates)[number] | FinalState;
+export const isActive = (state: TaskState): boolean => activeStates.some((active) => active === state);
 
 export const taskEvent = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("queued"), ahead: z.number() }),
@@ -18,6 +21,8 @@ export const taskEvent = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("settings"), model: z.string(), reasoning: z.string() }),
   z.object({ kind: z.literal("activity"), text: z.string() }),
   z.object({ kind: z.literal("notice"), text: z.string() }),
+  /** The agent's plan is used up. The task goes on at that time, in milliseconds. */
+  z.object({ kind: z.literal("waiting"), agent: z.string(), until: z.number() }),
   /** The agent waits for an answer. */
   z.object({
     kind: z.literal("question"),
@@ -38,6 +43,8 @@ export const taskEvent = z.discriminatedUnion("kind", [
     uncommitted: z.number().default(0),
     /** Everything the branch changes. Missing if that is nothing, or too much to send. */
     diff: z.string().optional(),
+    /** It failed because the agent's plan is used up, and can be tried again. */
+    limited: z.boolean().default(false),
     /** Its draft pull request, or why there is none. */
     pr: z.object({ url: z.string().startsWith("https://github.com/").optional(), note: z.string().optional() }).optional(),
   }),
@@ -87,6 +94,8 @@ export const toWorker = z.discriminatedUnion("type", [
   z.object({ type: z.literal("message"), taskId: z.string(), text: z.string(), files }),
   z.object({ type: z.literal("stop"), taskId: z.string() }),
   answer,
+  /** Goes on with a task that its plan's limit stopped, without waiting for the reset. */
+  z.object({ type: z.literal("retry"), taskId: z.string() }),
   z.object({ type: z.literal("ack"), taskId: z.string(), seq: z.number() }),
   /** Asks how much of each agent's plan is used. */
   z.object({ type: z.literal("usage"), id: z.string() }),
@@ -103,7 +112,7 @@ export const hello = z.object({
     z.object({
       id: z.string(),
       project: z.string(),
-      state: z.enum(["queued", "running", ...finalStates]),
+      state: z.enum([...activeStates, ...finalStates]),
       branch: z.string().optional(),
       /** Its latest event. */
       seq: z.number(),

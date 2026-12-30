@@ -36,6 +36,8 @@ export interface WorkerOptions {
   fetch?: Fetch;
   /** The GitHub command-line tool. */
   gh?: string;
+  /** How often to look for tasks whose plan has a new limit, and how long after the reset they go on. */
+  limits?: { everyMs: number; marginMs: number };
   /** Keeps this Mac awake during tasks. */
   awake?: Pick<Awake, "hold">;
 }
@@ -69,6 +71,8 @@ export class Worker {
       ...(options.fetch ? { fetch: options.fetch } : {}),
       ...(options.gh ? { gh: options.gh } : {}),
       ...(options.awake ? { awake: options.awake } : {}),
+      ...(options.limits ? { limits: options.limits } : {}),
+      usage: (agent) => (options.usage ?? readUsage)(agent, options.log),
       answerMs: options.answerMs ?? 12 * 3_600_000,
       emit: (taskId, event) => this.#emit(taskId, event),
     });
@@ -205,6 +209,9 @@ export class Worker {
         break;
       case "answer":
         this.#runner.answer(message);
+        break;
+      case "retry":
+        this.#runner.retry(message.taskId);
         break;
       case "stop":
         this.#runner.stop(message.taskId);

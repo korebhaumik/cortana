@@ -3,7 +3,7 @@ import { MODEL_NAMES, profileFor, REVIEW_MODELS } from "../agents/profiles.ts";
 import { daysLeft, signInCommand } from "../agents/readiness.ts";
 import { updateCommand, type AdapterVersions } from "../agents/updates.ts";
 import { branchName } from "../branch-name.ts";
-import { PERSONAL, PROTOCOL, type AnswerMessage, type Condition, type FileLink, type FinalState, type Hello, type JoinReply, type JoinRequest, type TaskEvent, type TaskStart } from "../protocol.ts";
+import { isActive, PERSONAL, PROTOCOL, type AnswerMessage, type Condition, type FileLink, type FinalState, type Hello, type JoinReply, type JoinRequest, type TaskEvent, type TaskStart } from "../protocol.ts";
 import { HubStore, threadOf, type HubTask, type TaskKind } from "../store/hub-store.ts";
 import { BrainStore } from "../store/brain-store.ts";
 import { ScheduleStore } from "../store/schedule-store.ts";
@@ -13,7 +13,7 @@ import type { ButtonPress, Chat, Command, Message } from "./chat.ts";
 import { chooseHost, findHost, type HostView } from "./choose-host.ts";
 import { Enrolment } from "./enrolment.ts";
 import { MAX_FACTS, Memory } from "./memory.ts";
-import { Relay } from "./relay.ts";
+import { moment, Relay } from "./relay.ts";
 import { researcher } from "./research.ts";
 import { Scheduler } from "./scheduler.ts";
 import { Standbys } from "./standbys.ts";
@@ -365,7 +365,7 @@ export class Hub {
     const choice = chooseHost(this.#hostViews(), { project, agent, host: named, usual });
     if ("problem" in choice) return choice.problem;
     const host = choice.host.name;
-    const full = this.#store.active(host).length >= this.#link.hello(host)!.maxTasks;
+    const full = this.#store.places(host) >= this.#link.hello(host)!.maxTasks;
     const author = review?.task ? this.#store.get(review.task) : undefined;
     const task = { id: randomBytes(3).toString("hex"), project, host, prompt, model, reasoning, kind, review_of: author?.id ?? null };
     // A review of a task speaks in that task's thread.
@@ -390,7 +390,7 @@ export class Hub {
     if (author.kind === "review") return "That task is a review itself.";
     if (author.project === PERSONAL) return "That task ran in the personal space, which has no branches, so there is nothing to review.";
     if (!author.branch) return "That task has no branch to review yet.";
-    if (author.state === "running" || author.state === "queued") return `\`${author.id}\` is still ${author.state}. Review it once it's done.`;
+    if (isActive(author.state)) return `\`${author.id}\` is still ${author.state}. Review it once it's done.`;
     if (this.#store.reviewsOf(author.id).length) return "A review of that task is already under way.";
     // A second opinion should come from a different model than the author.
     const model = options.model ?? (/\bsol\b/.test(author.model) ? "opus" : "sol");
@@ -438,6 +438,14 @@ export class Hub {
           return `${plain(task.host)} isn't connected. Try again when it's back.`;
         }
         return "Resuming.";
+      case "retry":
+        if (!this.#link.send(task.host, { type: "retry", taskId: task.id })) {
+          this.#offerRetry(task);
+          return `${plain(task.host)} isn't connected. Try again when it's back.`;
+        }
+        return "Trying again.";
+      case "stop":
+        return this.#stopTask(task);
       default:
         return "Closed.";
     }
@@ -447,8 +455,8 @@ export class Hub {
     const full = buttons.map((button) => ({ data: "", ...button, task_id: task.id }));
     this.#relay.offer(task, text, full, (messageId, shown, actions) => {
       this.#store.addActions(messageId, shown, actions);
-      const { question } = this.#store.get(task.id)!;
-      if (task.question && question !== task.question) this.#retireOffers(task, "No longer needed"); // It closed before this was posted.
+      const { question, state } = this.#store.get(task.id)!;
+      if ((task.question && question !== task.question) || (task.state === "waiting" && state !== "waiting")) this.#retireOffers(task, "No longer needed"); // It closed before this was posted.
     }, notify);
   }
 
@@ -482,13 +490,33 @@ export class Hub {
     this.#offer(task, "It can go on where it left off.", [{ label: "Resume", kind: "resume" }]);
   }
 
+  /** For a task that a plan's limit stopped. */
+  #offerRetry(task: HubTask): void {
+    if (task.state !== "waiting") return this.#offer(task, "It can go on where it left off.", [{ label: "Resume", kind: "retry" }]);
+    this.#offer(task, `It goes on by itself${task.resumes ? ` ${moment(task.resumes)}` : " once the limit resets"}.`, [
+      { label: "Try now", kind: "retry" },
+      { label: "Stop", kind: "stop" },
+    ]);
+  }
+
+  /** A plan is used up, which you may not notice until much later. */
+  #waiting(task: HubTask, { agent, until }: Extract<TaskEvent, { kind: "waiting" }>): void {
+    const plan = `${plain(AGENT_NAMES[agent] ?? agent)}'s plan limit is used up`;
+    this.#relay.say(task, `⏸️ ${plan}, so ${task.review_of ? "the review" : "this"} waits until ${moment(until)}.`);
+    this.#offerRetry(task);
+    if (!task.scheduled) return;
+    this.#alert(`⏸️ **${plain(task.scheduled)}** waits until ${moment(until)}, because ${plan}. It is in <#${threadOf(task)}>.`).catch(() =>
+      this.#options.log?.("could not say that a scheduled task waits"),
+    );
+  }
+
   #offerReview(task: HubTask): void {
     this.#offer(task, "Want a second pair of eyes on this?", [{ label: "Review", kind: "review" }]);
   }
 
   #reviewAgain(author: HubTask, review: HubTask, model: string, text: string): string {
     const { host, id: taskId } = review;
-    const full = this.#store.active(host).length >= (this.#link.hello(host)?.maxTasks ?? 1);
+    const full = this.#store.places(host) >= (this.#link.hello(host)?.maxTasks ?? 1);
     if (!this.#link.send(host, { type: "message", taskId, text })) return `${plain(host)} isn't connected. Try again when it's back.`;
     this.#relay.say(review, `🔍 ${model} is reviewing this again. It continues its earlier review and looks at what changed.`);
     return `${full ? "Queued" : "Started"} \`${taskId}\` again on ${plain(host)} in <#${threadOf(author)}>.`;
@@ -513,7 +541,7 @@ export class Hub {
     return this.#store.hosts().map(({ name, paused }) => {
       const hello = this.#link.hello(name);
       const { portable = false, savingPower = false, agents } = this.#link.condition(name) ?? {};
-      const active = this.#store.active(name).length;
+      const active = this.#store.places(name);
       return { name, online: !!hello, paused: !!paused, projects: hello?.projects ?? [], active, maxTasks: hello?.maxTasks ?? 1, portable, savingPower, agents };
     });
   }
@@ -591,11 +619,14 @@ export class Hub {
         const hello = this.#link.hello(name);
         const active = this.#store.active(name);
         const running = active.filter((task) => task.state === "running").length;
+        const waiting = active.filter((task) => task.state === "waiting").length;
+        const queued = active.length - running - waiting;
         const facts = [
           ...(paused ? ["paused"] : []),
           ...(this.#link.condition(name)?.savingPower ? ["on battery, so only if you name it"] : []),
           ...(hello ? [`${running} of ${hello.maxTasks} running`] : []),
-          ...(active.length > running ? [`${active.length - running} queued`] : []),
+          ...(queued ? [`${queued} queued`] : []),
+          ...(waiting ? [`${waiting} waiting for a plan limit`] : []),
           ...(hello ? [`projects: ${code(hello.projects) || "none yet"}`] : []),
         ];
         return [`${hello ? "🟢" : "⚪"} **${plain(name)}**${hello ? "" : " offline"}`, ...facts].join(" · ");
@@ -662,7 +693,7 @@ export class Hub {
 
   /** Why a task's thread has to stay open. */
   #busyWith(task: HubTask): string | undefined {
-    if (task.state === "running" || task.state === "queued") return `\`${task.id}\` is still ${task.state}, so its thread stays open.`;
+    if (isActive(task.state)) return `\`${task.id}\` is still ${task.state}, so its thread stays open.`;
     return this.#store.reviewsOf(task.id).length ? `\`${task.id}\` is still being reviewed, so its thread stays open.` : undefined;
   }
 
@@ -700,13 +731,13 @@ export class Hub {
     const id = options.task?.trim();
     const here = this.#store.byThread(channelId);
     // In a thread whose task is finished, a review may still be running.
-    const reviewing = here && here.state !== "running" && here.state !== "queued" ? this.#store.reviewsOf(here.id)[0] : undefined;
+    const reviewing = here && !isActive(here.state) ? this.#store.reviewsOf(here.id)[0] : undefined;
     const task = id ? this.#store.get(id) : (reviewing ?? here ?? (running.length === 1 ? running[0] : undefined));
     return task ? this.#stopTask(task) : id ? "There's no task with that ID. See `/status`." : "Say which task, or use this in its thread. See `/status`.";
   }
 
   #stopTask(task: HubTask): string {
-    if (task.state !== "queued" && task.state !== "running") return `\`${task.id}\` isn't running. It is ${task.state}.`;
+    if (!isActive(task.state)) return `\`${task.id}\` isn't running. It is ${task.state}.`;
     this.#store.setStopping(task.id, true);
     if (this.#link.send(task.host, { type: "stop", taskId: task.id })) return `Stopping \`${task.id}\`. I'll confirm in its thread.`;
     this.#relay.say(task, `Stop pending. ${task.host} isn't connected, so this may still be running there. I'll stop it when it's back.`);
@@ -996,7 +1027,12 @@ export class Hub {
   }
 
   #handle(taskId: string, event: TaskEvent): void {
-    if (event.kind === "queued") this.#store.setState(taskId, "queued");
+    if (event.kind === "queued") {
+      const before = this.#store.get(taskId)!;
+      if (before.state === "waiting") this.#retireOffers(before);
+      this.#store.setState(taskId, "queued");
+    }
+    if (event.kind === "waiting") this.#store.setWaiting(taskId, event.until);
     if (event.kind === "running") {
       this.#store.setState(taskId, "running", event.branch);
       this.#retireOffers(this.#store.get(taskId)!);
@@ -1022,7 +1058,9 @@ export class Hub {
     this.#relay.show(task, event);
     if (event.kind === "finished") this.#report(task, event.state, event.text);
     if (event.kind === "question") this.#question(task, event);
+    if (event.kind === "waiting") this.#waiting(task, event);
     if (event.kind !== "finished") return;
+    if (event.limited && !task.review_of) this.#offerRetry(task);
     if (event.state === "interrupted" && !task.review_of) this.#offerResume(task);
     if (event.state !== "done") return this.#retryReview(task, event.state);
     if (task.kind === "heavy" && event.commits) {
@@ -1040,7 +1078,7 @@ export class Hub {
     }
     for (const { id, project, state, branch, seq, unsent } of hello.tasks) {
       const task = this.#store.get(id);
-      const busy = state === "queued" || state === "running";
+      const busy = isActive(state);
       if (!task) {
         // Started just before the other hub was lost.
         if (busy && this.#store.warnNow(`unknown ${id}`, Infinity)) {
@@ -1050,8 +1088,9 @@ export class Hub {
         this.#store.catchUp(id, state, seq, branch);
         const now = this.#store.get(id)!;
         this.#relay.update(now);
+        if (state === "waiting" && task.state !== "waiting") this.#offerRetry(now);
         if (busy || state === task.state) continue;
-        this.#report(now, state, "Its report was lost when the hub moved.");
+        this.#report(now, state as FinalState, "Its report was lost when the hub moved.");
         this.#relay.say(now, `This is ${state}. Its report went to the hub's other Mac just before that was lost. Reply here to ask for it again.`);
         if (state === "interrupted" && !now.review_of) this.#offerResume(now);
       }
@@ -1064,7 +1103,7 @@ export class Hub {
 
   #end(task: HubTask, state: FinalState, text: string): void {
     this.#store.setState(task.id, state);
-    this.#relay.show({ ...task, state }, { kind: "finished", state, text, commits: 0, files: [], uncommitted: 0 });
+    this.#relay.show({ ...task, state }, { kind: "finished", state, text, commits: 0, files: [], uncommitted: 0, limited: false });
     this.#report(task, state, text);
     this.#retryReview(task, state);
   }
@@ -1102,7 +1141,7 @@ const MODELS_OF: Record<string, string> = { claude: "opus/sonnet/haiku", codex: 
 
 const describe = (task: HubTask) =>
   [
-    `- ${task.id}: ${task.state}${task.stopping ? ", stop pending" : ""}${task.question ? ", waiting for the user to answer its question in the thread" : ""}`,
+    `- ${task.id}: ${task.state}${task.state === "waiting" ? ` for its plan's limit to reset${task.resumes ? ` ${moment(task.resumes)}` : ""}` : ""}${task.stopping ? ", stop pending" : ""}${task.question ? ", waiting for the user to answer its question in the thread" : ""}`,
     `${task.project} on ${task.host}`,
     `${task.model}, ${task.reasoning}`,
     ...(task.branch ? [`branch ${task.branch}`] : []),
