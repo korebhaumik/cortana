@@ -110,8 +110,17 @@ export class WorkerLink {
       socket.once("close", () => this.#open.delete(socket));
     });
     server.on("upgrade", (request, socket, head) => this.#upgrade(request, socket, head));
-    server.listen(port, address);
-    await once(server, "listening");
+    // Connections to an earlier hub can keep the port busy for a moment after it has closed.
+    for (let n = 1; ; n++) {
+      try {
+        server.listen(port, address);
+        await once(server, "listening");
+        break;
+      } catch (error) {
+        if ((error as { code?: string }).code !== "EADDRINUSE" || n === 20 || this.#closing) throw error;
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      }
+    }
     this.#servers.push(server);
   }
 

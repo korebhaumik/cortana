@@ -45,6 +45,18 @@ npm run cortana -- hub
 npm run cortana -- worker
 ```
 
+**6. Keep it running.** Once that works, stop both with Ctrl+C and let macOS run them in the background. They start when you log in, and again after a crash.
+
+```bash
+npm run cortana -- install
+```
+
+- After an update or a change in `config.json`, run `npm run cortana -- restart`. A running task is interrupted by that, and gets a **Resume** button.
+- `npm run cortana -- uninstall` stops both and removes them from login.
+- Their logs are in `~/.cortana/logs`.
+- A Mac doesn't fall asleep by itself while a task runs. A laptop still sleeps when you close its lid. A desktop that runs the hub stays awake all the time.
+- After a restart of the Mac, nothing runs until you log in to it.
+
 ## Add another Mac
 
 One Mac runs the hub. The others only run `worker`, and connect to it over Tailscale, so nothing is open to the internet. All of them need the same version of Cortana.
@@ -52,7 +64,7 @@ One Mac runs the hub. The others only run `worker`, and connect to it over Tails
 1. On the new Mac, install Node 24, turn on Tailscale, sign in to the agents you want, copy this folder there and run `npm install`.
 2. Run `npm run cortana -- init`, then add its projects as in step 4 above. Use the same project names on each Mac.
 3. In Discord, `/hosts add` gives you a command with a one-time code. Run it on the new Mac within 10 minutes.
-4. Press **Confirm** in Discord, then run `npm run cortana -- worker` on the new Mac.
+4. Press **Confirm** in Discord, then run `npm run cortana -- install` on the new Mac.
 
 If the hub's Mac has its firewall on, allow incoming connections for Node.
 
@@ -108,6 +120,8 @@ Sonnet and OpenCode run only when you name them.
 Reply in a task's thread to talk to its agent. If it has finished, it continues on the same branch. If it is still working, Claude Code and Codex get the message right away, and the other two get it when their turn ends.
 
 **Which Mac?** The one you name. Otherwise it must be connected, have the project and have the agent signed in. Among those, Cortana takes the project's usual Mac, then a desktop before a laptop, then the least busy. A laptop on battery only gets tasks that name it, unless `workOnBattery` is `true` in its `config.json`.
+
+**If a Mac restarts during a task,** the task is marked as interrupted. Press **Resume** in its thread, or reply there, to carry on with the same work.
 
 **If a Mac drops off,** its tasks stay with it and are never started again elsewhere. The thread says so after a minute, and the result arrives when it reconnects. A `/stop` waits for it too.
 

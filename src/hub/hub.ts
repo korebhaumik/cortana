@@ -217,6 +217,12 @@ export class Hub {
         this.#relay.say(task, "📨 Sent the review to the author.");
         return "Sent.";
       }
+      case "resume":
+        if (!this.#link.send(task.host, { type: "message", taskId: task.id, text: RESUME })) {
+          this.#offerResume(task);
+          return `${plain(task.host)} isn't connected. Try again when it's back.`;
+        }
+        return "Resuming.";
       default:
         return "Closed.";
     }
@@ -255,6 +261,10 @@ export class Hub {
     const task = this.#store.get(answer.taskId)!;
     this.#store.addAnswer(answer);
     return this.#link.send(task.host, answer) ? "Got it." : `${plain(task.host)} isn't connected. It gets your answer when it's back.`;
+  }
+
+  #offerResume(task: HubTask): void {
+    this.#offer(task, "It can go on where it left off.", [{ label: "Resume", kind: "resume" }]);
   }
 
   #offerReview(task: HubTask): void {
@@ -620,6 +630,7 @@ export class Hub {
     this.#relay.show(task, event);
     if (event.kind === "question") this.#question(task, event);
     if (event.kind !== "finished") return;
+    if (event.state === "interrupted" && !task.review_of) this.#offerResume(task);
     if (event.state !== "done") return this.#retryReview(task, event.state);
     if (task.kind === "heavy" && event.commits) {
       this.#offerReview(task);
@@ -656,6 +667,9 @@ interface Details {
   review?: NonNullable<TaskStart["review"]>;
   files?: FileLink[];
 }
+
+const RESUME =
+  "You were interrupted because this Mac or its worker restarted. Check what is already done in your worktree, then carry on from there and finish the task.";
 
 const KEEP_SMALL =
   "\n\nThis is meant to be a small change. If it turns out to need much more than that, stop before making it and explain what it would take.";
