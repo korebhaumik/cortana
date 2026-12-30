@@ -10,7 +10,8 @@ import { setUp, until, type FakeChat } from "../test/helpers.ts";
  *   node scripts/check-relay.ts [name of one check]
  */
 type Env = Awaited<ReturnType<typeof setUp>>;
-const REAL = {}; // The worker's own defaults: the real agents.
+/** The real agents, even when this Mac is on battery. */
+const REAL = { power: async () => ({ portable: false, onBattery: false }) };
 const { opencodeModel } = configSchema.shape.worker.parse({ name: "air", projects: {} });
 const WAIT = 150_000;
 const finished = (chat: FakeChat, n = 1) => (chat.said(n).match(/^(✅|❌|⏹️|⚠️ The)/gm) ?? []).length;
