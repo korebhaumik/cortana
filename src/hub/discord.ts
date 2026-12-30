@@ -76,7 +76,7 @@ export const COMMANDS = [
     .addStringOption((o) => o.setName("reasoning").setDescription("Default: medium").addChoices(...choices(REASONING))),
   new SlashCommandBuilder()
     .setName("schedules")
-    .setDescription("Show reminders that are planned")
+    .setDescription("Show reminders, research and tasks that are planned")
     .addStringOption((o) => o.setName("cancel").setDescription("ID of one to cancel")),
   new SlashCommandBuilder().setName("memory").setDescription("Show what Cortana remembers"),
   new SlashCommandBuilder()

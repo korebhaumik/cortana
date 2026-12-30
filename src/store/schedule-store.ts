@@ -1,9 +1,13 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { Repeat } from "../hub/times.ts";
+import type { TaskRequest, ToolInput } from "../hub/tools.ts";
 import { openDatabase } from "./database.ts";
 
 /** What happens when it is due. */
-export type Work = { kind: "reminder"; text: string };
+export type Work =
+  | { kind: "reminder"; text: string }
+  | { kind: "research"; prompt: string; model: ToolInput<"research">["model"]; onlyIfNew: boolean }
+  | { kind: "task"; start: TaskRequest };
 
 export interface Schedule {
   id: string;
@@ -13,21 +17,29 @@ export interface Schedule {
   first: string;
   repeat: Repeat | null;
   due: number;
+  /** Findings that are not posted yet. */
+  result: string | null;
+  /** The findings posted before, so that the next run can tell what is new. */
+  last: string | null;
 }
 
 const SCHEMA = `
   CREATE TABLE IF NOT EXISTS schedules (
     id TEXT PRIMARY KEY, title TEXT NOT NULL, work TEXT NOT NULL, first TEXT NOT NULL, repeat TEXT, due INTEGER NOT NULL
   );`;
+const ADDED: [string, string, string][] = [
+  ["schedules", "result", "TEXT"],
+  ["schedules", "last", "TEXT"],
+];
 
 /** What Cortana does later. It is in the hub's database, so a hub that takes over has it too. */
 export class ScheduleStore {
   readonly #db: DatabaseSync;
   constructor(path: string) {
-    this.#db = openDatabase(path, SCHEMA);
+    this.#db = openDatabase(path, SCHEMA, ADDED);
   }
 
-  add({ id, title, work, first, repeat, due }: Schedule): void {
+  add({ id, title, work, first, repeat, due }: Omit<Schedule, "result" | "last">): void {
     this.#db.prepare("INSERT INTO schedules (id, title, work, first, repeat, due) VALUES (?, ?, ?, ?, ?, ?)").run(id, title, JSON.stringify(work), first, repeat, due);
   }
 
@@ -41,9 +53,13 @@ export class ScheduleStore {
     return rows.map((row) => ({ ...row, work: JSON.parse(row.work) as Work }));
   }
 
+  setResult(id: string, result: string): void {
+    this.#db.prepare("UPDATE schedules SET result = ? WHERE id = ?").run(result, id);
+  }
+
   /** Moves it to its next time. */
-  advance(id: string, due: number): void {
-    this.#db.prepare("UPDATE schedules SET due = ? WHERE id = ?").run(due, id);
+  advance(id: string, due: number, last: string | null): void {
+    this.#db.prepare("UPDATE schedules SET due = ?, last = ?, result = NULL WHERE id = ?").run(due, last, id);
   }
 
   remove(id: string): boolean {

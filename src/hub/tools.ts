@@ -24,14 +24,27 @@ export const TOOLS = {
       branch: z.string().optional().describe("For a review of a branch that isn't from a task here"),
       host: z.string().optional().describe("Only if the user named a Mac, or the work depends on a branch that is on one"),
       files,
+      at: at.optional().describe("Only to start it later, in the user's local time, like 2026-12-31T02:00. For a repeated one, the first time"),
+      repeat,
     }),
   },
   remind: {
     description: "Reminds the user of something later, with a ping in the alerts channel.",
     input: z.object({ text: z.string().min(1).max(1500).describe("What the reminder says, addressed to the user"), at, repeat }),
   },
+  research: {
+    description: "Looks something up on the web in the background, now or later, and posts what it finds in the alerts channel. It can't see projects or change anything.",
+    input: z.object({
+      title: z.string().max(80).describe("What it is about, in 3 to 7 words"),
+      prompt: z.string().min(1).describe("What to find out. It sees nothing else of this conversation."),
+      model: z.enum(["opus", "haiku"]).describe("haiku for simple checks and anything that repeats often, otherwise opus"),
+      at: at.optional().describe("Leave out to start now. Otherwise the user's local time, like 2026-12-31T09:00"),
+      repeat,
+      only_if_new: z.boolean().optional().describe("True if the user only wants to hear when something has changed or happened"),
+    }),
+  },
   cancel_schedule: {
-    description: "Cancels a reminder, repeats included. To change one, cancel it and make a new one.",
+    description: "Cancels a reminder, research or a scheduled task, repeats included. To change one, cancel it and make a new one.",
     input: z.object({ id: z.string().describe("Its ID, from the list in <now>") }),
   },
   message_task: {
@@ -63,6 +76,8 @@ export const TOOLS = {
 
 export type ToolName = keyof typeof TOOLS;
 export type ToolInput<N extends ToolName> = z.infer<(typeof TOOLS)[N]["input"]>;
+/** What to start, without when. */
+export type TaskRequest = Omit<ToolInput<"start_task">, "files" | "at" | "repeat">;
 /** What each tool does. The text goes back to Cortana. */
 export type ToolHandlers = { [N in ToolName]: (input: ToolInput<N>) => string | Promise<string> };
 

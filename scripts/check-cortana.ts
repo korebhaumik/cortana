@@ -60,6 +60,9 @@ const CASES: Case[] = [
   { say: "remind me tomorrow at 9 to call the bank", wrong: only("remind 2026-12-31T09:00 once") },
   { say: "remind me in 20 minutes to take the pizza out", wrong: only("remind 2026-12-30T14:25 once") },
   { say: "every weekday at 8:30 remind me to check the backups", wrong: (starts, calls) => none(starts) || (!/^remind 2026-12-31T08:30 weekdays$/.test(calls.join()) && "wrong time or repeat") },
+  { say: "research the best espresso machines under 500 euros in the background and let me know", wrong: only("research now once false") },
+  { say: "check every morning whether a new Bun version is out, and only tell me if there is one", wrong: only("research 2026-12-31T09:00 daily true") },
+  { say: "tonight, refactor tackle's settings code", wrong: one((s) => s.at === "2026-12-31T02:00" && !s.repeat && s.model === "opus") },
   { say: "I don't need the dentist reminder any more", wrong: only("cancel_schedule c0ffee") },
   {
     say: "fix the spelling of 'recieve' in tackle",
@@ -116,9 +119,10 @@ async function cortana(facts = "", problem?: string) {
     log: () => {},
     fetch: async () => new Response(new Uint8Array(green())),
     tools: {
-      start_task: (start) => (starts.push(start) === 1 && problem) || "Started `b7c8d9` on mini in <#333>.",
+      start_task: (start) => (starts.push(start) === 1 && problem) || (start.at && `Scheduled: \`e1f2a3\` 🛠️ ${start.title} · ${stamp(start.at)}`) || "Started `b7c8d9` on mini in <#333>.",
       message_task: ({ files = [] }) => (calls.push("message_task"), passed.push(files), "Delivered. Its answer will appear in <#222>."),
       remind: ({ at, repeat = "once" }) => (calls.push(`remind ${at} ${repeat}`), `Scheduled: \`e1f2a3\` ⏰ Reminder · ${stamp(at)}`),
+      research: ({ at, repeat = "once", only_if_new = false, prompt }) => (calls.push(`research ${at ?? "now"} ${repeat} ${only_if_new}${/german|berlin/i.test(prompt) ? " with a guessed place" : ""}`), at ? `Scheduled: \`e1f2a3\` 🔎 Research · ${stamp(at)}` : "Started `e1f2a3` in the background. The result goes to the alerts channel."),
       cancel_schedule: ({ id }) => (calls.push(`cancel_schedule ${id}`), "Cancelled: Call the dentist"),
       task_status: noted("task_status", TASKS),
       plan_usage: noted("plan_usage", USAGE),

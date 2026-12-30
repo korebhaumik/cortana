@@ -15,6 +15,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
  *   TOOL <name> <json>  call one of Cortana's tools, asking first as the real agents do
  *   SNEAK <text>    ask to run a shell command whose title is the text
  *   READ <file>     ask to read a file outside its folder
+ *   BROWSE <text>   ask to search the web, and reply with the tools this session was given
  *   ASK <json>      ask with a form that has these fields, and reply with the outcome
  *   OPEN            reply with what is in the attached files
  *   LOOK            reply with the pictures it was shown
@@ -44,6 +45,7 @@ const kind = process.argv[2] ?? "claude";
 const configOptions = OPTIONS[kind]!;
 let cwd = "";
 let instructions = "";
+let given: unknown;
 let tools: acp.McpServerStdio | undefined;
 let cancelled = () => {};
 let steered = (_text: string) => {};
@@ -61,6 +63,7 @@ acp
   .onRequest(acp.methods.agent.session.new, ({ params }) => {
     cwd = params.cwd;
     tools = params.mcpServers[0] as acp.McpServerStdio | undefined;
+    given = (params._meta?.claudeCode as { options?: { tools?: unknown } } | undefined)?.options?.tools;
     const block = params.systemPrompt?.content[0];
     instructions = block?.type === "text" ? block.text : "";
     if (tools) appendFileSync(`${cwd}.sessions`, `${JSON.stringify({ pid: process.pid, kind, meta: params._meta })}\n`);
@@ -188,6 +191,8 @@ acp
         await say(ran ? "It ran." : "Refused.");
       } else if (order === "READ") {
         await say((await allowed("read", `Read ${rest}`, undefined, "Read")) ? "It read that." : "Refused.");
+      } else if (order === "BROWSE") {
+        await say((await allowed("web", rest, undefined, "WebSearch")) ? `Searched with ${JSON.stringify(given)}.` : "Refused.");
       } else if (order === "ASK") {
         await tool("question");
         const reply = await client.request(acp.methods.client.elicitation.create, {

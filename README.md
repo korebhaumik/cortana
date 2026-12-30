@@ -4,7 +4,7 @@ Tell a private Discord bot what you want, and it hands the work to the right cod
 
 - **Agents:** Claude Code, Codex, Antigravity and OpenCode, through plain messages or slash commands.
 - **Results:** reviews, an agent's questions, files, diffs and draft pull requests, all in the task's thread.
-- **While you're away:** reminders, in an alerts channel.
+- **While you're away:** reminders, web research and nightly tasks, reported in an alerts channel.
 - **Several Macs:** connected over Tailscale, and a second one can take over when the main one is off.
 
 ## Set up
@@ -22,7 +22,7 @@ You need [Bun](https://bun.com) 1.5 and at least one of the four agents installe
    USER_ID=...
    ```
 
-   Add `ALERTS_CHANNEL_ID=...` if reminders and warnings should go to a channel of their own.
+   Add `ALERTS_CHANNEL_ID=...` if reminders and background results should go to a channel of their own.
 
 4. **Connect it,** and add a git repository that has at least one commit:
 
