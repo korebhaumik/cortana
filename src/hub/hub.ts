@@ -119,7 +119,7 @@ export class Hub {
     if (options.brain) await hub.#startBrain(options.brain);
     if (options.adapter) {
       void hub.#checkAdapter();
-      hub.#looking = setInterval(() => void hub.#checkAdapter(), options.checkAdapterMs ?? 6 * 3_600_000);
+      hub.#looking = setInterval(() => void hub.#checkAdapter(), options.checkAdapterMs ?? 24 * 3_600_000);
     }
     return hub;
   }
