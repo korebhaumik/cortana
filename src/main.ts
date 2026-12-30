@@ -12,6 +12,7 @@ import { DiscordChat } from "./hub/discord.ts";
 import { DiscordBoard } from "./hub/discord-board.ts";
 import { Hub } from "./hub/hub.ts";
 import { Keeper } from "./hub/keeper.ts";
+import { transcriber } from "./hub/voice.ts";
 import { isLocked, lock } from "./lock.ts";
 import { ROLES, Services, trimLog, type Role } from "./service.ts";
 import { hubUrl, tailscaleAddress } from "./network.ts";
@@ -110,6 +111,7 @@ async function main([command, ...args]: string[]): Promise<void> {
             port: hub.port,
             local: { name: worker.name, key: workerKey },
             adapter: () => adapterVersions(),
+            transcribe: transcriber(() => build.transcriber()),
             address: tailscaleAddress,
             secrets: [discordToken, workerKey],
             database,

@@ -97,7 +97,13 @@ Sonnet and OpenCode run only when you name them.
 | `/archive [task]` | Closes the threads of finished tasks: several IDs, or `all`. Inside a thread, no ID is needed. Branches are kept, and writing in a thread opens it again. |
 | `/stop [task]` | Stops a task, or removes it from the queue. Inside its thread, no ID is needed. |
 
-**Pictures and files.** Cortana can see pictures you send, so you can ask about a screenshot directly. For other files it only sees the name, and an agent has to open them. You can also refer to a file from an earlier message, such as "send that screenshot to the to-do task".
+**Voice messages.** Send one in Cortana's channel or in a task's thread, and it counts as if you had typed it. The reply starts with what was heard, so you can correct it. Speech is turned into text on the Mac that runs the hub, by macOS itself, so the recording isn't sent to any other service.
+
+- It needs macOS 26 and Apple's command line tools (`xcode-select --install`) on that Mac. The first message takes a few seconds longer.
+- It listens for the language that Mac is set to. If macOS doesn't have the speech model for it yet, it downloads that once.
+- Names can be misheard. Cortana knows your projects and usually works out which one you mean, but an agent in a thread gets the words as they were heard.
+
+**Pictures and files.** Cortana can see pictures you send, so you can ask about a screenshot directly. Of a recording you attach, such as an `.mp3` or `.m4a`, it gets the words. For other files it only sees the name, and an agent has to open them. You can also refer to a file from an earlier message, such as "send that screenshot to the to-do task".
 
 ### In a task's thread
 

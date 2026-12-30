@@ -135,6 +135,7 @@ export class DiscordChat implements Chat {
         guildId: message.guildId,
         channelId: message.channelId,
         files: message.attachments.first(10).map(({ name, url }) => ({ name, url })),
+        voice: message.flags.has(MessageFlags.IsVoiceMessage),
       }).catch((error: unknown) => this.#log(`could not handle a message: ${nameOf(error)}`));
     });
   }

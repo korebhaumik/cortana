@@ -29,6 +29,7 @@ Discord ── hub ──────── WebSocket ──┬── worker (th
 | `src/hub/hub.ts` | The core of the hub: commands, tasks, hosts, buttons |
 | `src/hub/brain.ts`, `instructions.ts`, `tools.ts` | Cortana's own session, its standing instructions and its tools |
 | `src/hub/chat.ts`, `discord.ts` | What the hub needs from a chat, and Discord's version of it |
+| `src/hub/voice.ts`, `transcribe.swift` | Turns recordings into text, with the speech model of macOS |
 | `src/hub/relay.ts`, `cards.ts` | Task progress and answers in threads, and questions with buttons |
 | `src/hub/worker-link.ts`, `enrolment.ts` | Worker connections, and one-time codes for new Macs |
 | `src/hub/choose-host.ts` | Picks a Mac for a task |
@@ -70,6 +71,14 @@ The worktree and the session ID are kept, so a later message continues the same 
 - Antigravity and OpenCode can't run Cortana. Antigravity could still write in its most restricted mode, and OpenCode was not checked. See the [test results](docs/phase-0-results.md).
 - Each message carries the current projects, Macs and tasks, so the session doesn't rely on what it remembers.
 
+## Voice messages and recordings
+
+The hub turns speech into text before anything else sees a message, so Cortana's session and the workers only get text. `transcribe.swift` uses the speech model of macOS, and `Build` compiles it when it is first needed. The file's name holds a hash of the source, so an old one is never used.
+
+- **A voice message is what you said.** Its transcript replaces the message, and is shown to you, because agents act on it without asking.
+- **Any other recording is a file.** Its transcript goes along as information, not as instructions.
+- **Messages in a channel stay in order.** One that you write while the hub listens waits its turn.
+
 ## Which hub is active
 
 Hubs agree through a Discord thread called `cortana-hub`. `lease.ts` implements the claims and `keeper.ts` acts on them.
@@ -93,7 +102,7 @@ Everything is in `~/.cortana`, or in `CORTANA_HOME` if that is set.
 | `worker.db` | This Mac's tasks, and events the hub hasn't confirmed |
 | `worktrees/`, `attachments/` | Each task's checkout, and the files sent to it |
 | `logs/` | Output of the background programs |
-| `build/` | The compiled programs, made on this Mac by `install` and `restart` |
+| `build/` | The compiled programs, made on this Mac by `install` and `restart`, and the transcriber, made for the first recording |
 
 ## Security boundaries
 
