@@ -73,6 +73,8 @@ export const taskStart = z.object({
   review: z.object({ task: z.string().optional(), branch: z.string().optional() }).optional(),
   /** Makes a plan, and changes nothing until you give the go-ahead. */
   plan: z.boolean().default(false),
+  /** Starts on the branch of this earlier task, which is on the same Mac. */
+  on: z.string().optional(),
   files,
 });
 export type TaskStart = z.input<typeof taskStart>;

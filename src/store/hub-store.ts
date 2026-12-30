@@ -38,6 +38,13 @@ export interface HubTask {
   ended: number | null;
   /** It only makes a plan for now, and changes nothing until you give the go-ahead. */
   planning: number;
+  /** The task whose branch this one was started on. */
+  builds_on: string | null;
+  /** What it reported last, for work that follows. */
+  report: string | null;
+  commits: number;
+  /** The task it builds on has commits that it lacks. */
+  behind: number;
 }
 
 export type TaskKind = "light" | "heavy" | "review";
@@ -93,6 +100,10 @@ const ADDED: [string, string, string][] = [
   ["tasks", "nudged", "INTEGER NOT NULL DEFAULT 0"],
   ["tasks", "ended", "INTEGER"],
   ["tasks", "planning", "INTEGER NOT NULL DEFAULT 0"],
+  ["tasks", "builds_on", "TEXT"],
+  ["tasks", "report", "TEXT"],
+  ["tasks", "commits", "INTEGER NOT NULL DEFAULT 0"],
+  ["tasks", "behind", "INTEGER NOT NULL DEFAULT 0"],
   ["hosts", "standby", "INTEGER NOT NULL DEFAULT 0"],
   ["hosts", "address", "TEXT"],
 ];
@@ -103,13 +114,13 @@ export class HubStore {
     this.#db = openDatabase(path, SCHEMA, ADDED);
   }
 
-  add(task: Omit<HubTask, "state" | "branch" | "last_seq" | "created_at" | "stopping" | "question" | "pr" | "archived" | "scheduled" | "resumes" | "waits" | "nudged" | "ended" | "planning"> & { scheduled?: string | undefined; planning?: boolean | undefined }): void {
+  add(task: Omit<HubTask, "state" | "branch" | "last_seq" | "created_at" | "stopping" | "question" | "pr" | "archived" | "scheduled" | "resumes" | "waits" | "nudged" | "ended" | "planning" | "builds_on" | "report" | "commits" | "behind"> & { scheduled?: string | undefined; planning?: boolean | undefined; builds_on?: string | undefined }): void {
     this.#db
       .prepare(
-        `INSERT INTO tasks (id, project, host, prompt, model, reasoning, state, thread_id, status_id, created_at, kind, review_of, scheduled, planning)
-         VALUES (?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO tasks (id, project, host, prompt, model, reasoning, state, thread_id, status_id, created_at, kind, review_of, scheduled, planning, builds_on)
+         VALUES (?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(task.id, task.project, task.host, task.prompt, task.model, task.reasoning, task.thread_id, task.status_id, Date.now(), task.kind, task.review_of, task.scheduled ?? null, Number(!!task.planning));
+      .run(task.id, task.project, task.host, task.prompt, task.model, task.reasoning, task.thread_id, task.status_id, Date.now(), task.kind, task.review_of, task.scheduled ?? null, Number(!!task.planning), task.builds_on ?? null);
   }
 
   get(id: string): HubTask | undefined {
@@ -126,6 +137,19 @@ export class HubStore {
 
   setPlanning(id: string, planning: boolean): void {
     this.#db.prepare("UPDATE tasks SET planning = ? WHERE id = ?").run(Number(planning), id);
+  }
+
+  setReport(id: string, report: string, commits: number): void {
+    this.#db.prepare("UPDATE tasks SET report = ?, commits = ? WHERE id = ?").run(report, commits, id);
+  }
+
+  setBehind(id: string, behind: boolean): void {
+    this.#db.prepare("UPDATE tasks SET behind = ? WHERE id = ?").run(Number(behind), id);
+  }
+
+  /** Tasks that were started on this one's branch. */
+  builtOn(id: string): HubTask[] {
+    return this.#db.prepare("SELECT * FROM tasks WHERE builds_on = ? ORDER BY created_at").all(id) as unknown as HubTask[];
   }
 
   setReported(id: string): void {

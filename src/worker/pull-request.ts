@@ -10,6 +10,8 @@ export interface PullRequestOptions {
   tree: Worktree;
   /** The project's own base branch, if it isn't the repository's default. */
   base?: string | undefined;
+  /** The earlier work that this branch was started on. Its own changes are then shown against that. */
+  on?: { branch: string; pr?: string | undefined } | undefined;
   /** The pull request this task opened earlier. */
   earlier?: PullRequest | undefined;
   /** Writes the title and description. Only asked for when they are needed. */
@@ -43,7 +45,17 @@ export async function openPullRequest(options: PullRequestOptions): Promise<Part
   }
 }
 
-async function open({ tree, base: configured, earlier, describe, cancelled, gh: program = "gh" }: PullRequestOptions): Promise<PullRequest> {
+/** Whether a pull request was merged, as far as GitHub can say. */
+export async function isMerged(cwd: string, url: string, gh = "gh"): Promise<boolean> {
+  try {
+    const { stdout } = await run(gh, ["pr", "view", url, "--json", "state"], { cwd, timeout: 30_000, env: { ...process.env, GH_PROMPT_DISABLED: "1" } });
+    return JSON.parse(stdout).state === "MERGED";
+  } catch {
+    return false;
+  }
+}
+
+async function open({ tree, base: configured, on, earlier, describe, cancelled, gh: program = "gh" }: PullRequestOptions): Promise<PullRequest> {
   const { path: cwd, branch, base: start } = tree;
   const env = { ...process.env, GIT_TERMINAL_PROMPT: "0", GH_PROMPT_DISABLED: "1" };
   const call = async (command: string, args: string[]) =>
@@ -61,8 +73,11 @@ async function open({ tree, base: configured, earlier, describe, cancelled, gh: 
 
   const about = JSON.parse(await gh("repo", "view", repo, "--json", "defaultBranchRef,viewerPermission"));
   if (!["ADMIN", "MAINTAIN", "WRITE"].includes(about.viewerPermission)) throw new Reason(`your GitHub account can't push to ${repo}`);
-  const base = configured?.replace(/^origin\//, "") ?? String(about.defaultBranchRef?.name);
-  if (branch === base || branch === about.defaultBranchRef?.name) throw new Reason(`I never push to ${branch}`);
+  const main = configured?.replace(/^origin\//, "") ?? String(about.defaultBranchRef?.name);
+  // Once that work is merged or its branch is gone, the pull request goes to the usual base.
+  const below = on && (!on.pr || JSON.parse(await gh("pr", "view", on.pr, "--json", "state")).state === "OPEN") && (await git("ls-remote", "origin", `refs/heads/${on.branch}`)) ? on : undefined;
+  const base = below?.branch ?? main;
+  if (branch === main || branch === base || branch === about.defaultBranchRef?.name) throw new Reason(`I never push to ${branch}`);
 
   let untouched = false;
   if (earlier) {
@@ -73,6 +88,7 @@ async function open({ tree, base: configured, earlier, describe, cancelled, gh: 
 
   await git("fetch", "--quiet", "--no-tags", "origin", `refs/heads/${base}`);
   if (!(await contains("FETCH_HEAD", start))) {
+    if (on) throw new Reason(`it builds on ${on.branch}, and GitHub doesn't have that work in the same form, so this would show it all again`);
     throw new Reason(`your local ${base} has commits that aren't on GitHub, and a pull request would publish them`);
   }
   const ours = await git("rev-parse", `refs/heads/${branch}`);
@@ -88,14 +104,16 @@ async function open({ tree, base: configured, earlier, describe, cancelled, gh: 
   const text = !known || (untouched && theirs !== ours) ? await describe() : "";
   if (cancelled()) throw new Reason("the task was stopped");
   if (theirs !== ours) await git("push", "--quiet", "origin", `${ours}:refs/heads/${branch}`);
-  const written = parse(text);
+  const parsed = parse(text);
+  const depends = below ? `## Depends on\n${below.pr ?? `\`${below.branch}\``}` : "";
+  const written = parsed && { ...parsed, body: [parsed.body, depends].filter(Boolean).join("\n\n") };
   if (known) {
     if (!written) return { url: known.url, body: known.body };
     await gh("pr", "edit", known.url, "--title", written.title, "--body", written.body);
     return { url: known.url, body: written.body };
   }
 
-  const { title, body } = written ?? { title: await git("log", "--reverse", "--format=%s", `${start}..${ours}`).then((all) => all.split("\n")[0]!), body: "" };
+  const { title, body } = written ?? { title: await git("log", "--reverse", "--format=%s", `${start}..${ours}`).then((all) => all.split("\n")[0]!), body: depends };
   const made = await gh("pr", "create", "--draft", "--repo", repo, "--head", branch, "--base", base, "--title", title, "--body", body);
   const url = /https:\/\/github\.com\/\S+\/pull\/\d+/.exec(made)?.[0];
   if (!url) throw new Error("gh didn't say where the pull request is");

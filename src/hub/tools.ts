@@ -10,6 +10,8 @@ const files = z.array(z.string()).optional().describe("IDs of files from earlier
 const at = z.string().describe("When, in the user's local time, like 2026-12-31T09:00. For a repeated one, the first time");
 const repeat = z.enum(REPEATS).optional().describe("Only if it should happen again and again. weekly and monthly keep the day of the first time");
 
+const after = z.string().describe("Only for work that builds on earlier work: the ID of the task or research it follows. It starts once that is done, or now if it already is, and is told what came out of it. An ID that is still waiting works too");
+
 /** Everything Cortana can do. Its session has no other tools. */
 export const TOOLS = {
   start_task: {
@@ -25,6 +27,7 @@ export const TOOLS = {
       branch: z.string().optional().describe("For a review of a branch that isn't from a task here"),
       plan: z.boolean().optional().describe("True only if the user asks to see or agree on a plan before anything is built. The agent then changes nothing until build_plan"),
       host: z.string().optional().describe("Only if the user named a Mac, or the work depends on a branch that is on one"),
+      after: after.optional(),
       files,
       at: at.optional().describe("Only to start it later, in the user's local time, like 2026-12-31T02:00. For a repeated one, the first time"),
       repeat,
@@ -40,6 +43,7 @@ export const TOOLS = {
       title: z.string().max(80).describe("What it is about, in 3 to 7 words"),
       prompt: z.string().min(1).describe("What to find out. It sees nothing else of this conversation."),
       model: z.enum(["opus", "haiku"]).describe("haiku for simple checks and anything that repeats often, otherwise opus"),
+      after: after.optional(),
       at: at.optional().describe("Leave out to start now. Otherwise the user's local time, like 2026-12-31T09:00"),
       repeat,
       post_to: z
@@ -54,7 +58,7 @@ export const TOOLS = {
     input: z.object({ at: at.optional().describe("Leave out for one now. Otherwise the user's local time, like 2026-12-31T08:00. For a repeated one, the first time"), repeat }),
   },
   cancel_schedule: {
-    description: "Cancels a reminder, research, a brief or a scheduled task, repeats included. To change one, cancel it and make a new one.",
+    description: "Cancels a reminder, research, a brief, a scheduled task or work that waits for other work, repeats included. To change one, cancel it and make a new one.",
     input: z.object({ id: z.string().describe("Its ID, from the list in <now>") }),
   },
   message_task: {
@@ -95,7 +99,7 @@ export const TOOLS = {
 export type ToolName = keyof typeof TOOLS;
 export type ToolInput<N extends ToolName> = z.infer<(typeof TOOLS)[N]["input"]>;
 /** What to start, without when. */
-export type TaskRequest = Omit<ToolInput<"start_task">, "files" | "at" | "repeat">;
+export type TaskRequest = Omit<ToolInput<"start_task">, "files" | "at" | "repeat" | "after">;
 /** What each tool does. The text goes back to Cortana. */
 export type ToolHandlers = { [N in ToolName]: (input: ToolInput<N>) => string | Promise<string> };
 

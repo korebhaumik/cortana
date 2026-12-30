@@ -134,7 +134,7 @@ describe("reviews", { concurrency: 4 }, () => {
       wanted TEXT NOT NULL, pending TEXT, place INTEGER NOT NULL DEFAULT 0)`);
     before.close();
     const store = new WorkerStore(worker);
-    store.add({ id: "abc124", project: "demo", prompt: "x", model: "sol", reasoning: "high", wanted: "feat/x" }, { task: "abc123" });
+    store.add({ id: "abc124", project: "demo", prompt: "x", model: "sol", reasoning: "high", wanted: "feat/x" }, { review: { task: "abc123" } });
     assert.deepEqual(JSON.parse(store.get("abc124")!.review!), { task: "abc123" });
     store.close();
   });

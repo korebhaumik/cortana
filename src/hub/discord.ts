@@ -37,6 +37,7 @@ export const COMMANDS = [
     .addStringOption((o) => o.setName("model").setDescription("Default: opus").addChoices(...choices([...MODEL_NAMES])))
     .addStringOption((o) => o.setName("reasoning").setDescription("Default: medium").addChoices(...choices(REASONING)))
     .addStringOption((o) => o.setName("host").setDescription("Which Mac. Default: the best one available"))
+    .addStringOption((o) => o.setName("after").setDescription("ID of the task or research it builds on. It starts once that is done"))
     .addBooleanOption((o) => o.setName("plan").setDescription("Make a plan first, and build nothing until you say so")),
   new SlashCommandBuilder().setName("status").setDescription("Show the worker and recent tasks"),
   new SlashCommandBuilder().setName("agents").setDescription("Show which coding agents are ready"),
@@ -77,7 +78,7 @@ export const COMMANDS = [
     .addStringOption((o) => o.setName("reasoning").setDescription("Default: medium").addChoices(...choices(REASONING))),
   new SlashCommandBuilder()
     .setName("schedules")
-    .setDescription("Show reminders, research and tasks that are planned")
+    .setDescription("Show what is planned for later or waits for other work")
     .addStringOption((o) => o.setName("cancel").setDescription("ID of one to cancel")),
   new SlashCommandBuilder()
     .setName("waiting")
