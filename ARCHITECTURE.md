@@ -1,0 +1,97 @@
+# Architecture
+
+Cortana is two long-running programs, a **hub** and a **worker**, started from one command line. The hub talks to Discord and decides what runs where. A worker runs the coding agents on its Mac.
+
+```
+Discord ── hub ──────── WebSocket ──┬── worker (this Mac)      ── agents, over ACP
+            │                       └── worker (another Mac)   ── agents, over ACP
+            ├── Cortana's own agent session
+            └── standby hub on another Mac, kept up to date
+```
+
+- **One hub is active at a time.** Every Mac that runs tasks has a worker, including the hub's own.
+- **Workers connect to the hub,** never the other way round. The hub listens on loopback and, if Tailscale is on, on that address. The default port is 4680.
+- **Agents are separate processes** that speak the [Agent Client Protocol](https://agentclientprotocol.com) (ACP). Claude Code and Codex use adapters from `node_modules`; Antigravity and OpenCode speak it themselves.
+
+## Where things are
+
+| Path | Role |
+|---|---|
+| `src/cli.ts` | Commands, and the wiring of hub and worker |
+| `src/config.ts` | Settings, secrets and the `~/.cortana` folder |
+| `src/protocol.ts` | Every message between hubs and workers, as Zod schemas |
+| `src/hub/hub.ts` | The core of the hub: commands, tasks, hosts, buttons |
+| `src/hub/brain.ts`, `instructions.ts`, `tools.ts` | Cortana's own session, its standing instructions and its tools |
+| `src/hub/chat.ts`, `discord.ts` | What the hub needs from a chat, and Discord's version of it |
+| `src/hub/relay.ts`, `cards.ts` | Task progress and answers in threads, and questions with buttons |
+| `src/hub/worker-link.ts`, `enrolment.ts` | Worker connections, and one-time codes for new Macs |
+| `src/hub/choose-host.ts` | Picks a Mac for a task |
+| `src/hub/keeper.ts`, `lease.ts`, `standbys.ts`, `state.ts` | Which hub is active, and copies for the others |
+| `src/worker/worker.ts` | The connection to the hub |
+| `src/worker/runner.ts` | The task queue and each task's run |
+| `src/worker/git.ts`, `pull-request.ts`, `files.ts` | Worktrees and diffs, publishing, attachments |
+| `src/agents/` | Starting agents, sessions, models, questions and sign-in checks |
+| `src/store/` | SQLite storage for the hub, the worker and Cortana's session |
+| `src/service.ts`, `doctor.ts` | Background programs at login, and setup checks |
+
+## Life of a task
+
+1. A message goes to Cortana's session, which calls `start_task`. A `/task` command skips that step.
+2. `choose-host.ts` picks a connected Mac that has the project and a signed-in agent.
+3. The hub opens a thread, saves the task and sends `start` to that worker.
+4. The worker saves the task and queues it. When there is room, it creates a branch and a worktree from the project's base commit.
+5. The runner opens an ACP session there with the chosen model, reasoning and mode. Progress and questions go back as events.
+6. If the agent leaves uncommitted changes, it is reminded once. Finished work on GitHub projects is then pushed as a draft pull request.
+7. A `finished` event carries the summary, the changed files, the diff and the pull request.
+
+The worktree and the session ID are kept, so a later message continues the same conversation on the same branch. A review gets a detached worktree and a read-only session instead of a branch.
+
+## Hub and worker
+
+**Events survive a lost connection.** The worker numbers each event and keeps it in an outbox until the hub acknowledges it. When it reconnects, it lists the tasks it knows and sends what is unconfirmed, so the hub can catch up.
+
+**Work never runs twice.** A worker ignores a `start` for a task it already has, and the hub never moves a task to another Mac.
+
+**A task belongs to its worker.** It carries on without the hub. If the worker itself restarts, running tasks become `interrupted` and queued ones stay queued.
+
+**Versions must match.** Both sides send `PROTOCOL` when they connect, and a mismatch is refused.
+
+## Cortana's own session
+
+`brain.ts` runs a coding agent with everything but Cortana's tools taken away. The agent starts `tool-server.ts` as an MCP server, which passes each call to the hub over a local socket that only this user account can open.
+
+- Claude models get no built-in tools and ignore personal settings. Codex runs in its `read-only` mode, which still allows reading files.
+- Antigravity and OpenCode can't run Cortana. Antigravity could still write in its most restricted mode, and OpenCode was not checked. See the [test results](docs/phase-0-results.md).
+- Each message carries the current projects, Macs and tasks, so the session doesn't rely on what it remembers.
+
+## Which hub is active
+
+Hubs agree through a Discord thread called `cortana-hub`. `lease.ts` implements the claims and `keeper.ts` acts on them.
+
+- **Claiming:** a hub posts a claim with the next **term**. The highest term wins, and within a term the claim that Discord ordered first.
+- **Staying active:** the hub renews its claim every 30 seconds. After 90 seconds without confirmation it stops itself, well before the 180 seconds after which a standby may take over.
+- **Old hubs are ignored:** a worker remembers the highest term it has seen and refuses a hub with a lower one.
+- **Copies:** the active hub checks for changes every 2 seconds and sends standbys its database and memory file. A planned handover waits for a final copy. A sudden failure can lose the last few seconds.
+
+A hub with no standbys needs no claim and starts at once.
+
+## Data
+
+Everything is in `~/.cortana`, or in `CORTANA_HOME` if that is set.
+
+| Path | Contents |
+|---|---|
+| `config.json`, `secrets.json` | Settings; the bot token and this Mac's key |
+| `hub.db` | Hosts, tasks, buttons, roles, and Cortana's recent messages |
+| `memory.md` | Cortana's lasting facts |
+| `worker.db` | This Mac's tasks, and events the hub hasn't confirmed |
+| `worktrees/`, `attachments/` | Each task's checkout, and the files sent to it |
+| `logs/` | Output of the background programs |
+
+## Security boundaries
+
+- **Discord:** only the configured user in the configured server is accepted.
+- **Workers:** each has its own key, and the hub stores only its hash. The key decides which host a worker is. A new Mac needs a one-time code and a confirmation in Discord.
+- **Projects:** each worker accepts only projects in its own `config.json`.
+- **Agents:** provider keys and Discord variables are removed from their environment. A worktree is not a sandbox, so an agent can reach whatever the user account can.
+- **Text:** `redactor` in `src/hub/text.ts` hides known secrets and common key formats. Branches that seem to contain a key are not pushed.
