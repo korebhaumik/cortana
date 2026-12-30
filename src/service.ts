@@ -108,7 +108,7 @@ export function trimLog(file: string, max = MAX_LOG): void {
 export function searchPath(path: string): string {
   const usual = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"];
   // Without Node, `bun run` adds a temporary folder where `node` is really Bun.
-  const added = /node_modules|node-gyp-bin|\/bun-node-/;
+  const added = /node_modules|\/bun-node-/;
   const own = path.split(":").filter((dir) => dir.startsWith("/") && !added.test(dir));
   return [...new Set([...own, ...usual])].join(":");
 }
