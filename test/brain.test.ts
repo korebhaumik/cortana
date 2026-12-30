@@ -193,6 +193,26 @@ describe("Cortana", { concurrency: 4 }, () => {
     assert.match(await ask(chat, start({ prompt: "OPEN", files: ["zzzz"] })), /don't have file zzzz any more/);
   });
 
+  it("keeps an archived thread once it passed work on, even before the agent starts", async (t) => {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    const get = async () => new Response("x");
+    const { chat } = await withBrain(t, { fetch: get }, { fetch: async () => (await promise, new Response("x")) });
+    await ask(chat, start({ prompt: "SAY hi" }));
+    await until(() => chat.said().includes("✅"), "the task");
+    const id = /`(\w{6})`/.exec(chat.status())![1]!;
+    await chat.command("archive", { task: id });
+    await chat.command("delete");
+    const posts = chat.posts.length;
+    await chat.reply("main", `TOOL message_task ${JSON.stringify({ task: id, text: "SAY more" })}`, { files: [{ name: "b.log", url: "https://cdn.discordapp.com/attachments/b.log" }] });
+    await until(() => chat.posts.length > posts, "the answer");
+    assert.match(chat.posts.at(-1)!, /Delivered/);
+    assert.match(chat.status(), /done/); // The file is still on its way.
+    await chat.choose(1, "Delete for good");
+    await until(() => chat.posts.some((post) => post.startsWith("🗑️")), "the result");
+    assert.match(chat.posts.at(-1)!, /Deleted 0 threads[^]*in use again/);
+    resolve();
+  });
+
   it("remembers across restarts, model changes and hand edits", async (t) => {
     const { chat, dir, sessions, restart } = await withBrain(t);
     assert.equal(await ask(chat, 'TOOL remember {"fact":"The board means tackle"}'), "Saved: The board means tackle");

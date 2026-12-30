@@ -86,6 +86,8 @@ export class Hub {
   #acting = 0;
   /** The latest message in each channel that is still being taken in. */
   readonly #arriving = new Map<string, Promise<void>>();
+  /** Tasks whose thread is being deleted. They take no more work, since nobody would see it. */
+  readonly #deleting = new Set<string>();
   readonly #state: State;
   readonly standbys: Standbys;
 
@@ -392,6 +394,7 @@ export class Hub {
     const author = this.#store.get(id.trim());
     if (!author) return "There's no task with that ID.";
     if (author.kind === "review") return "That task is a review itself.";
+    if (this.#deleting.has(author.id)) return BEING_DELETED;
     if (author.project === PERSONAL) return "That task ran in the personal space, which has no branches, so there is nothing to review.";
     if (!author.branch) return "That task has no branch to review yet.";
     if (isActive(author.state)) return `\`${author.id}\` is still ${author.state}. Review it once it's done.`;
@@ -417,6 +420,7 @@ export class Hub {
     if (!action) return this.#cards.press(press);
     const task = this.#store.get(action.task_id);
     if (task && action.kind === "type") return "Type your answer in this thread.";
+    if (task && this.#deleting.has(threadTask(task))) return BEING_DELETED;
     if (!task || !this.#store.closeActions(press.messageId)) return "That question is already closed.";
     this.#relay.closeOffer(task, press.messageId, `${action.text}\n**${action.label}**`);
     switch (action.kind) {
@@ -541,6 +545,7 @@ export class Hub {
     const { host, id: taskId } = review;
     const full = this.#store.places(host) >= (this.#link.hello(host)?.maxTasks ?? 1);
     if (!this.#link.send(host, { type: "message", taskId, text })) return `${plain(host)} isn't connected. Try again when it's back.`;
+    this.#store.setArchived(author.id, false); // In use from now on, although the worker may take a while to say so.
     this.#relay.say(review, `🔍 ${model} is reviewing this again. It continues its earlier review and looks at what changed.`);
     return `${full ? "Queued" : "Started"} \`${taskId}\` again on ${plain(host)} in <#${threadOf(author)}>.`;
   }
@@ -821,20 +826,26 @@ export class Hub {
       if (!this.#mayAct()) return;
       const task = this.#store.get(id);
       if (!task) continue;
-      if (!task.archived || this.#busyWith(task)) {
-        problems.push(`\`${id}\` is in use again, so I kept it.`);
-        continue;
-      }
+      // Checked when its turn comes, because you can still write in it until then.
+      const begin = () => {
+        const now = this.#store.get(id);
+        if (!now?.archived || this.#busyWith(now) || !this.#mayAct()) return false;
+        this.#deleting.add(id);
+        return true;
+      };
       try {
-        await this.#relay.delete(task);
-        this.#store.remove(id);
-        deleted++;
+        if (await this.#relay.delete(task, begin)) {
+          this.#store.remove(id);
+          deleted++;
+        } else if (this.#mayAct()) problems.push(`\`${id}\` is in use again, so I kept it.`);
       } catch (error) {
         if (error instanceof NotAllowed) {
           problems.push("Discord doesn't let me delete threads. Give the bot's role the **Manage Threads** permission, then use `/delete` again.");
           break;
         }
         problems.push(`Discord didn't let me delete \`${id}\`: ${plain(reasonOf(error))}`);
+      } finally {
+        this.#deleting.delete(id);
       }
     }
     await this.#post([`🗑️ Deleted ${count(deleted, "thread")}.`, ...problems].join("\n"));
@@ -977,9 +988,11 @@ export class Hub {
       },
       message_task: ({ task: id, text, files: ids }) =>
         withTask(id, (task) => {
+          if (this.#deleting.has(threadTask(task))) return BEING_DELETED;
           const picked = this.#brain!.pick(ids);
           if ("problem" in picked) return picked.problem;
           if (!this.#link.send(task.host, { type: "message", taskId: task.id, text, files: picked.files })) return `${task.host} isn't connected, so it wasn't delivered.`;
+          this.#store.setArchived(threadTask(task), false); // In use from now on, although the worker may take a while to say so.
           this.#relay.say(task, `💬 Cortana passed this on: ${text}`);
           return `Delivered. Its answer will appear in <#${threadOf(task)}>.`;
         }),
@@ -1093,7 +1106,8 @@ export class Hub {
       if (heard && this.#mayAct() && (heard.text.trim() || heard.files.length)) this.#brain.hear(heard);
       return;
     }
-    this.#store.setArchived(task.review_of ?? task.id, false); // Writing in a thread opens it again.
+    if (this.#deleting.has(threadTask(task))) return this.#post(`I was already deleting the thread of \`${threadTask(task)}\`, so I didn't pass on what you just wrote there.`);
+    this.#store.setArchived(threadTask(task), false); // Writing in a thread opens it again.
     const heard = await this.#listen(message, async (text) => this.#relay.say(task, text));
     if (!heard || !this.#mayAct()) return;
     const { files, transcripts = [] } = heard;
@@ -1239,6 +1253,11 @@ interface Details {
 const MAX_TRANSCRIPT = 50_000;
 
 const reasonOf = (error: unknown) => (error instanceof Error ? error.message : "unknown error");
+
+const BEING_DELETED = "That task's thread is being deleted, so it takes no more work.";
+
+/** The task whose thread this one speaks in. */
+const threadTask = (task: HubTask) => task.review_of ?? task.id;
 
 const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
 

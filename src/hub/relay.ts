@@ -133,9 +133,13 @@ export class Relay {
     return this.#inTurn(() => this.#chat.archive(threadOf(task)));
   }
 
-  /** Deletes the task's thread and its status post for good. False if the thread was already gone. */
-  delete(task: HubTask): Promise<boolean> {
-    return this.#inTurn(() => this.#chat.deleteThread(threadOf(task), task.status_id));
+  /** Deletes the task's thread and its status post for good. Asks once more when its turn comes, and returns false if it should stay after all. */
+  delete(task: HubTask, begin: () => boolean): Promise<boolean> {
+    return this.#inTurn(async () => {
+      if (!begin()) return false;
+      await this.#chat.deleteThread(threadOf(task), task.status_id);
+      return true;
+    });
   }
 
   /** Does something after everything queued so far, and says how it went. */

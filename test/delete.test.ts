@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { HubStore } from "../src/store/hub-store.ts";
+import { WorkerStore } from "../src/store/worker-store.ts";
 import { setUp, until, type FakeChat } from "./helpers.ts";
 
 const idOf = (chat: FakeChat, n = 1) => /`(\w{6})`/.exec(chat.status(n))![1]!;
@@ -55,6 +56,57 @@ describe("/delete", { concurrency: 4 }, () => {
     await chat.choose(1, "Delete for good");
     assert.match(await result(chat), /Deleted 0 threads\.\n`\w{6}` is in use again, so I kept it/);
     assert.deepEqual(chat.deleted, []);
+  });
+
+  it("keeps a thread that you write in while its deletion waits its turn", async (t) => {
+    const { chat } = await setUp(t);
+    await task(chat, "SAY one", 1);
+    await task(chat, "SAY two", 2);
+    await chat.command("archive", { task: "all" });
+    await chat.command("delete");
+    // Discord is slow with something that was said earlier.
+    const { promise, resolve } = Promise.withResolvers<void>();
+    const send = chat.send.bind(chat);
+    let held = false;
+    chat.send = async (...args) => {
+      held = true;
+      await promise;
+      return send(...args);
+    };
+    await chat.command("task", { project: "demo", prompt: "SAY three", model: "haiku" });
+    await until(() => held, "the slow message");
+    await chat.choose(1, "Delete for good");
+    await chat.reply("thread-1", "SAY more");
+    resolve();
+    assert.match(await result(chat), /Deleted 1 thread\.\n`\w{6}` is in use again, so I kept it/);
+    assert.deepEqual(chat.deleted, ["thread-2 status-2"]);
+    await until(() => chat.said().includes("✅ more"), "the reply");
+  });
+
+  it("starts nothing in a thread that is already being deleted", async (t) => {
+    const { chat, dir } = await setUp(t);
+    await task(chat, "SAY one", 1);
+    const id = idOf(chat);
+    await chat.command("archive", { task: "all" });
+    await chat.command("delete");
+    const { promise, resolve } = Promise.withResolvers<void>();
+    const remove = chat.deleteThread.bind(chat);
+    let begun = false;
+    chat.deleteThread = async (...args) => {
+      begun = true;
+      await promise;
+      return remove(...args);
+    };
+    await chat.choose(1, "Delete for good");
+    await until(() => begun, "the deletion");
+    await chat.reply("thread-1", "WRITE late.txt");
+    assert.match(chat.posts.at(-1)!, new RegExp(`already deleting the thread of \`${id}\``));
+    resolve();
+    assert.equal(await result(chat), "🗑️ Deleted 1 thread.");
+    const worker = new WorkerStore(join(dir, "worker.db"));
+    t.after(async () => worker.close());
+    assert.equal(worker.get(id)!.state, "done");
+    assert.equal(worker.get(id)!.pending, null);
   });
 
   it("says which permission is missing, and forgets nothing", async (t) => {
