@@ -37,6 +37,9 @@ describe("cortana doctor", () => {
       return findings.filter(({ level }) => level === "bad").map(({ text }) => text).join("; ");
     };
     assert.equal(await check(), "");
+    const notes = async (permissions: bigint) => (await checkDiscord("token", PLACE, discord({ "/guilds/1/roles": [{ id: "1", permissions: String(permissions) }] }))).filter(({ level }) => level === "note");
+    assert.match((await notes(ALL))[0]!.text, /give it Manage Threads/);
+    assert.deepEqual(await notes(ALL | P.ManageThreads), []);
     assert.match(await check({ "/users/@me": Object.assign(new Error("no"), { status: 401 }) }), /refuses the bot token/);
     assert.match(await check({ "/users/@me": new Error("offline") }), /Can't reach Discord/);
     assert.match(await check({ "/applications/@me": { flags: 0 } }), /Message Content Intent is off/);

@@ -5,6 +5,9 @@ export interface TextFile {
   text: string;
 }
 
+/** The bot lacks the permission for this. */
+export class NotAllowed extends Error {}
+
 /** What the hub needs from Discord. Tests put a fake in its place. */
 export interface Chat {
   onCommand(handler: (command: Command) => Promise<string>): void;
@@ -28,6 +31,8 @@ export interface Chat {
   closeCard(messageId: string, text: string, threadId?: string): Promise<void>;
   /** Closes a thread. Writing in it opens it again. False if the thread is gone. */
   archive(threadId: string): Promise<boolean>;
+  /** Deletes a thread and the post it hangs from, for good. False if the thread was already gone. */
+  deleteThread(threadId: string, messageId: string): Promise<boolean>;
   onButton(handler: (press: ButtonPress) => Promise<string>): void;
 }
 
