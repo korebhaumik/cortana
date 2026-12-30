@@ -187,7 +187,9 @@ async function twoMacs(t: TestContext) {
   const bothWork = async () => {
     for (const deadline = Date.now() + 8000; ; await wait(20)) {
       const [first] = await discord.command("status");
-      if (first?.answer.includes("air") && first.answer.includes("mini")) return;
+      // Only this line counts, since a task's line names its Mac too.
+      const connected = /^\*\*Connected:\*\*.*$/m.exec(first?.answer ?? "")?.[0] ?? "";
+      if (connected.includes("air") && connected.includes("mini")) return;
       if (Date.now() > deadline) throw new Error(`workers missing: ${first?.answer}`);
     }
   };
