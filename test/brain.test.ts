@@ -95,6 +95,24 @@ describe("Cortana", { concurrency: 4 }, () => {
     assert.match(await ask(chat, `Use Open Code for this\n${unnamed}`), /Started/);
   });
 
+  it("starts reviews that can't edit", async (t) => {
+    const { chat } = await withBrain(t);
+    await ask(chat, start({ kind: "light" }));
+    await until(() => chat.said().includes("Branch"), "the task");
+    const id = /`(\w{6})`/.exec(chat.status())![1]!;
+    const review = (more: object) => start({ kind: "review", title: "Review it", prompt: "Look at it", model: "opus", reasoning: "high", ...more });
+    assert.match(await ask(chat, review({ review_of: id, model: "helium" })), /can't be kept from editing/);
+    assert.match(await ask(chat, review({ review_of: "ffffff" })), /no task with that ID/);
+    assert.match(await ask(chat, review({ review_of: id })), /Started `\w+` on air in <#thread-1>/);
+    await until(() => chat.said().includes("claude saw: feat: add a.txt"), "the review of the task");
+
+    await ask(chat, review({ branch: "nope" }));
+    await until(() => chat.said(2).includes('no branch called "nope"'), "the refusal");
+    await ask(chat, review({}));
+    await until(() => chat.said(3).includes("claude saw: chore: start"), "the review of the project");
+    assert.doesNotMatch(chat.said(3), /Branch/);
+  });
+
   it("remembers across restarts, model changes and hand edits", async (t) => {
     const { chat, dir, sessions, restart } = await withBrain(t);
     assert.equal(await ask(chat, 'TOOL remember {"fact":"The board means tackle"}'), "Saved: The board means tackle");

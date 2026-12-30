@@ -9,6 +9,8 @@ export interface OpenSession {
   settings: Settings;
   resumeId?: string | undefined;
   onUpdate(update: acp.SessionUpdate): void;
+  /** Lets it read files and run commands that change nothing. */
+  readOnly?: boolean;
   /** Turns a coding agent into one that can only use the tools of one server. */
   only?: { instructions: string; server: acp.McpServerStdio };
 }
@@ -40,7 +42,7 @@ export class AgentSession {
     this.canSteer = canSteer;
   }
 
-  static async open({ agent, cwd, settings, resumeId, onUpdate, only }: OpenSession): Promise<AgentSession> {
+  static async open({ agent, cwd, settings, resumeId, onUpdate, only, readOnly }: OpenSession): Promise<AgentSession> {
     const child = startAgentProcess(agent, cwd);
     const calls = new Map<string, acp.ToolCall>();
     const refusals = { count: 0 };
@@ -49,8 +51,10 @@ export class AgentSession {
       .client({ name: "cortana" })
       .onRequest(acp.methods.client.session.requestPermission, ({ params }) => {
         // Tasks run with full autonomy. Agents still ask, so this is where a project could require approval.
-        // A session limited to its own tools is refused everything else.
-        const refused = only && !isOwnTool(params, calls.get(params.toolCall.toolCallId), only.server.name);
+        // A session with limits is refused everything beyond them.
+        const refused = only
+          ? !isOwnTool(params, calls.get(params.toolCall.toolCallId), only.server.name)
+          : readOnly && !isReading(params);
         if (refused) refusals.count++;
         const option = (refused ? ["reject_once"] : ["allow_once", "allow_always"])
           .map((kind) => params.options.find((o) => o.kind === kind))
@@ -67,6 +71,10 @@ export class AgentSession {
       .connect(child.stream);
 
     let preface = "";
+    // Claude Code can drop its own tools, and ignore your personal settings, which might allow edits.
+    const tools = only ? [] : ["Read", "Grep", "Glob", "Bash"];
+    const _meta = { claudeCode: { options: { tools, settingSources: [], strictMcpConfig: true } } };
+    const limits = only || readOnly ? { _meta } : {};
     const setUp = async () => {
       const init = await ctx.request(acp.methods.agent.initialize, {
         protocolVersion: acp.PROTOCOL_VERSION,
@@ -76,7 +84,12 @@ export class AgentSession {
       let id = resumeId;
       let options: acp.SessionConfigOption[];
       if (id) {
-        const resumed = await ctx.request(acp.methods.agent.session.resume, { sessionId: id, cwd, mcpServers: [] });
+        const resumed = await ctx.request(acp.methods.agent.session.resume, {
+          sessionId: id,
+          cwd,
+          mcpServers: [],
+          ...limits,
+        });
         options = resumed.configOptions ?? [];
       } else {
         const takesPrompt = !!init.agentCapabilities?.sessionCapabilities?.systemPrompt?.mode?.override;
@@ -86,8 +99,7 @@ export class AgentSession {
           ...(only && takesPrompt
             ? { systemPrompt: { mode: "override", content: [{ type: "text", text: only.instructions }] } }
             : {}),
-          // Claude Code can drop its own tools altogether, and ignore your personal settings.
-          ...(only ? { _meta: { claudeCode: { options: { tools: [], settingSources: [], strictMcpConfig: true } } } } : {}),
+          ...limits,
         });
         if (only && !takesPrompt) preface = `<instructions>\n${only.instructions}\n</instructions>\n\n`;
         id = created.sessionId;
@@ -109,7 +121,7 @@ export class AgentSession {
     }
   }
 
-  /** How many requests were refused because the session is limited to its own tools. */
+  /** How many requests were refused because of the session's limits. */
   get refusals(): number {
     return this.#refusals.count;
   }
@@ -147,6 +159,12 @@ export class AgentSession {
   close(): Promise<void> {
     return this.#process.stop();
   }
+}
+
+/** Claude Code asks before reading outside its folder, which is harmless. Everything else could change something. */
+function isReading({ toolCall }: acp.RequestPermissionRequest): boolean {
+  const { toolName } = (toolCall._meta?.claudeCode ?? {}) as { toolName?: string };
+  return toolName === "Read" || toolName === "Grep" || toolName === "Glob";
 }
 
 /**

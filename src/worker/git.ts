@@ -39,6 +39,21 @@ export async function createWorktree(repo: string, path: string, wanted: string,
   return { path, branch, base };
 }
 
+/** A copy to look at, on no branch, so that nothing the author does meanwhile changes it. */
+export async function createReviewTree(repo: string, path: string, branch?: string, baseRef?: string): Promise<{ path: string; base: string }> {
+  const base = await baseCommit(repo, baseRef);
+  let head = base;
+  if (branch) {
+    const refs = [`refs/heads/${branch}`, `refs/remotes/origin/${branch}`];
+    const found = (await Promise.all(refs.map((ref) => succeeds(git(repo, "show-ref", "--verify", "--quiet", ref))))).indexOf(true);
+    if (found < 0) throw new Error(`There is no branch called "${branch}" on this Mac.`);
+    head = refs[found]!;
+  }
+  await mkdir(dirname(path), { recursive: true });
+  await git(repo, "worktree", "add", "--detach", path, head);
+  return { path, base: await git(repo, "merge-base", base, head) };
+}
+
 export interface WorkSummary {
   commits: number;
   files: string[];

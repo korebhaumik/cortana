@@ -1,12 +1,12 @@
 import { randomBytes } from "node:crypto";
-import { MODEL_NAMES, profileFor } from "../agents/profiles.ts";
+import { MODEL_NAMES, profileFor, REVIEW_MODELS } from "../agents/profiles.ts";
 import { branchName } from "../branch-name.ts";
-import { PROTOCOL, type FinalState, type Hello, type JoinReply, type JoinRequest, type TaskEvent } from "../protocol.ts";
-import { HubStore, type HubTask } from "../store/hub-store.ts";
+import { PROTOCOL, type FinalState, type Hello, type JoinReply, type JoinRequest, type TaskEvent, type TaskStart } from "../protocol.ts";
+import { HubStore, threadOf, type HubTask, type TaskKind } from "../store/hub-store.ts";
 import { BrainStore } from "../store/brain-store.ts";
 import { Brain, BRAIN_MODELS, type BrainOptions } from "./brain.ts";
 import { Cards } from "./cards.ts";
-import type { Chat, Command, Message } from "./chat.ts";
+import type { ButtonPress, Chat, Command, Message } from "./chat.ts";
 import { chooseHost, findHost, type HostView } from "./choose-host.ts";
 import { Enrolment } from "./enrolment.ts";
 import { MAX_FACTS, Memory } from "./memory.ts";
@@ -79,7 +79,7 @@ export class Hub {
     await hub.#link.start();
     options.chat.onCommand((command) => hub.#command(command));
     options.chat.onButton(async (press) =>
-      hub.#isOwner(press) ? hub.#cards.press(press) : "This Cortana belongs to someone else.",
+      hub.#isOwner(press) ? hub.#press(press) : "This Cortana belongs to someone else.",
     );
     options.chat.onMessage((message) => hub.#message(message));
     for (const { name } of hub.#store.hosts()) hub.#lost(name); // Until each one connects.
@@ -114,7 +114,8 @@ export class Hub {
     }
     switch (command.name) {
       case "task":
-        return this.#start(command.options);
+        // Opus is what heavy work runs on, so a task on it gets a Review button.
+        return this.#start(command.options, { kind: (command.options.model ?? "opus") === "opus" ? "heavy" : "light" });
       case "status":
         return this.#status();
       case "agents":
@@ -136,29 +137,110 @@ export class Hub {
     }
   }
 
-  /** A title names the thread and the branch. Without one, the prompt does. Notes go to the agent only. */
-  async #start({ project = "", prompt = "", model = "opus", reasoning = "medium", host: named }: Command["options"], title = prompt, note = ""): Promise<string> {
+  async #start({ project = "", prompt = "", model = "opus", reasoning = "medium", host: named }: Command["options"], more: Details): Promise<string> {
+    const { kind, title = prompt, note = "", review } = more;
     if (!this.#link.workers().length) return "No worker is connected. Start one with `cortana worker`.";
     const name = MODEL_NAMES.find((known) => known === model);
     if (!name) return `I don't know the model "${plain(model)}". Choose one of: ${MODEL_NAMES.join(", ")}.`;
     if (!prompt.trim()) return "Tell me what to do in `prompt`.";
+    if (review && !REVIEW_MODELS.some((known) => known === name)) {
+      return `${name} can't be kept from editing, so it can't review. Use one of: ${REVIEW_MODELS.join(", ")}.`;
+    }
     const { agent } = profileFor(name, "");
     const usual = this.#store.usualHost(project);
     const choice = chooseHost(this.#hostViews(), { project, agent, host: named, usual });
     if ("problem" in choice) return choice.problem;
     const host = choice.host.name;
     const full = this.#store.active(host).length >= this.#link.hello(host)!.maxTasks;
-    const task = { id: randomBytes(3).toString("hex"), project, host, prompt, model, reasoning };
-    const { threadId, messageId } = await this.#options.chat.openThread(
-      clip(redactor(this.#options.secrets)(title).replace(/\s+/g, " "), 90),
-      this.#relay.status({ ...task, state: "queued", branch: null }),
-    );
+    const author = review?.task ? this.#store.get(review.task) : undefined;
+    const task = { id: randomBytes(3).toString("hex"), project, host, prompt, model, reasoning, kind, review_of: author?.id ?? null };
+    // A review of a task speaks in that task's thread.
+    const { threadId, messageId } = author
+      ? { threadId: `${threadOf(author)}#${task.id}`, messageId: "" }
+      : await this.#options.chat.openThread(
+          clip(redactor(this.#options.secrets)(title).replace(/\s+/g, " "), 90),
+          this.#relay.status({ ...task, state: "queued", branch: null }),
+        );
     this.#store.add({ ...task, thread_id: threadId, status_id: messageId });
     const { id: taskId } = task;
-    if (!this.#link.send(host, { type: "start", taskId, project, prompt: prompt + note, branch: branchName(title), model: name, reasoning })) {
+    if (!this.#link.send(host, { type: "start", taskId, project, prompt: prompt + note, branch: branchName(title), model: name, reasoning, ...(review ? { review } : {}) })) {
       this.#fail(this.#store.get(taskId)!, "The worker disconnected before the task could start.");
+    } else if (author) this.#relay.say(this.#store.get(taskId)!, `🔍 ${name} is reviewing this, at ${reasoning} reasoning. It can't change anything.`);
+    return `${full ? "Queued" : "Started"} \`${taskId}\` on ${plain(host)} in <#${author ? threadOf(author) : threadId}>.`;
+  }
+
+  /** Reviews a task's branch, on the Mac that has it. */
+  #review(id: string, options: { prompt?: string; model?: string; reasoning?: string } = {}): string | Promise<string> {
+    const author = this.#store.get(id.trim());
+    if (!author) return "There's no task with that ID.";
+    if (author.kind === "review") return "That task is a review itself.";
+    if (!author.branch) return "That task has no branch to review yet.";
+    if (author.state === "running" || author.state === "queued") return `\`${author.id}\` is still ${author.state}. Review it once it's done.`;
+    if (this.#store.reviewsOf(author.id).length) return "A review of that task is already under way.";
+    // A second opinion should come from a different model than the author.
+    const model = options.model ?? (/\bsol\b/.test(author.model) ? "opus" : "sol");
+    const prompt = `${options.prompt?.trim() || "Review the work on this branch."}\n\nThe author was asked to do this:\n${author.prompt}`;
+    return this.#start(
+      { project: author.project, host: author.host, prompt, model, reasoning: options.reasoning ?? "high" },
+      { kind: "review", review: { task: author.id } },
+    );
+  }
+
+  /** A button that was saved, or else one of the short-lived questions. */
+  async #press(press: ButtonPress): Promise<string> {
+    const action = this.#store.action(press.id, press.messageId);
+    if (!action) return this.#cards.press(press);
+    const task = this.#store.get(action.task_id);
+    if (!task || !this.#store.closeActions(press.messageId)) return "That question is already closed.";
+    this.#relay.closeOffer(task, press.messageId, `${action.text}\n**${action.label}**`);
+    switch (action.kind) {
+      case "review": {
+        const answer = await this.#review(task.id);
+        if (!/^(Started|Queued)/.test(answer)) this.#offerReview(task); // Its Mac may be back later.
+        return answer;
+      }
+      case "revise": {
+        const text = `Another model reviewed your work and reported the points below. Check each one. Fix those that are right, and say why for any you leave.\n\n${action.data}`;
+        if (!this.#link.send(task.host, { type: "message", taskId: task.id, text })) {
+          this.#offerRevision(task, action.data);
+          return `${plain(task.host)} isn't connected. Try again when it's back.`;
+        }
+        this.#relay.say(task, "📨 Sent the review to the author.");
+        return "Sent.";
+      }
+      default:
+        return "Closed.";
     }
-    return `${full ? "Queued" : "Started"} \`${taskId}\` on ${plain(host)} in <#${threadId}>.`;
+  }
+
+  #offer(task: HubTask, text: string, buttons: { label: string; kind: string; data?: string }[]): void {
+    const full = buttons.map((button) => ({ data: "", ...button, task_id: task.id }));
+    this.#relay.offer(task, text, full, (messageId, shown, actions) => this.#store.addActions(messageId, shown, actions));
+  }
+
+  /** A review that broke off can be started again, unless you stopped it yourself. */
+  #retryReview(review: HubTask, state: FinalState): void {
+    const author = review.review_of ? this.#store.get(review.review_of) : undefined;
+    if (author && state !== "stopped") this.#offerReview(author);
+  }
+
+  #offerReview(task: HubTask): void {
+    this.#offer(task, "Want a second pair of eyes on this?", [{ label: "Review", kind: "review" }]);
+  }
+
+  #offerRevision(author: HubTask, findings: string): void {
+    this.#offer(author, `Should ${author.id} work through this review?`, [
+      { label: "Send to author", kind: "revise", data: findings },
+      { label: "Not now", kind: "close" },
+    ]);
+  }
+
+  /** Buttons about earlier work no longer fit once a task goes on. */
+  #retireOffers(task: HubTask): void {
+    for (const { message_id, text } of this.#store.openMessages(task.id)) {
+      this.#store.closeActions(message_id);
+      this.#relay.closeOffer(task, message_id, `${text}\n*The task has moved on.*`);
+    }
   }
 
   #hostViews(): HostView[] {
@@ -172,7 +254,7 @@ export class Hub {
 
   #status(): string {
     const workers = this.#link.workers().map(plain).join(", ");
-    const tasks = this.#store.recent(8).map((t) => `\`${t.id}\` ${t.state} · ${plain(t.project)} · <#${t.thread_id}>`);
+    const tasks = this.#store.recent(8).map((t) => `\`${t.id}\` ${t.state} · ${plain(t.project)} · <#${threadOf(t)}>`);
     return [`**Connected:** ${workers || "no hosts"}`, ...(tasks.length ? tasks : ["No tasks yet."])].join("\n");
   }
 
@@ -297,7 +379,10 @@ export class Hub {
   #stop({ options, channelId }: Command): string {
     const running = this.#store.active();
     const id = options.task?.trim();
-    const task = id ? this.#store.get(id) : (this.#store.byThread(channelId) ?? (running.length === 1 ? running[0] : undefined));
+    const here = this.#store.byThread(channelId);
+    // In a thread whose task is finished, a review may still be running.
+    const reviewing = here && here.state !== "running" && here.state !== "queued" ? this.#store.reviewsOf(here.id)[0] : undefined;
+    const task = id ? this.#store.get(id) : (reviewing ?? here ?? (running.length === 1 ? running[0] : undefined));
     return task ? this.#stopTask(task) : id ? "There's no task with that ID. See `/status`." : "Say which task, or use this in its thread. See `/status`.";
   }
 
@@ -366,12 +451,15 @@ export class Hub {
       return task ? use(task) : "There's no task with that ID. Use task_status to see them.";
     };
     return {
-      start_task: ({ title, kind, ...task }: ToolInput<"start_task">) => this.#start(task, title, kind === "light" ? KEEP_SMALL : ""),
+      start_task: ({ title, kind, review_of, branch, ...task }: ToolInput<"start_task">) => {
+        if (kind !== "review") return this.#start(task, { kind, title, note: kind === "light" ? KEEP_SMALL : "" });
+        return review_of ? this.#review(review_of, task) : this.#start(task, { kind, title, review: branch ? { branch } : {} });
+      },
       message_task: ({ task: id, text }) =>
         withTask(id, (task) => {
           if (!this.#link.send(task.host, { type: "message", taskId: task.id, text })) return `${task.host} isn't connected, so it wasn't delivered.`;
           this.#relay.say(task, `💬 Cortana passed this on: ${text}`);
-          return `Delivered. Its answer will appear in <#${task.thread_id}>.`;
+          return `Delivered. Its answer will appear in <#${threadOf(task)}>.`;
         }),
       task_status: () => this.#store.recent(12).map(describe).join("\n") || "No tasks yet.",
       stop_task: ({ task: id }) => withTask(id, (task) => this.#stopTask(task)),
@@ -463,13 +551,24 @@ export class Hub {
     if (this.#closing) return;
     if (this.#store.get(taskId)?.host !== host || !this.#store.isNew(taskId, seq)) return;
     if (event.kind === "queued") this.#store.setState(taskId, "queued");
-    if (event.kind === "running") this.#store.setState(taskId, "running", event.branch);
+    if (event.kind === "running") {
+      this.#store.setState(taskId, "running", event.branch);
+      this.#retireOffers(this.#store.get(taskId)!);
+    }
     if (event.kind === "settings") this.#store.setSettings(taskId, event.model, event.reasoning);
     if (event.kind === "finished") {
       this.#store.setState(taskId, event.state, event.branch);
       this.#store.setStopping(taskId, false);
     }
-    this.#relay.show(this.#store.get(taskId)!, event);
+    const task = this.#store.get(taskId)!;
+    this.#relay.show(task, event);
+    if (event.kind !== "finished") return;
+    if (event.state !== "done") return this.#retryReview(task, event.state);
+    if (task.kind === "heavy" && event.commits) {
+      this.#offerReview(task);
+    }
+    const author = task.review_of ? this.#store.get(task.review_of) : undefined;
+    if (author) this.#offerRevision(author, event.text);
   }
 
   /** Closes tasks the worker has no record of, because the link dropped before it received them. */
@@ -487,7 +586,17 @@ export class Hub {
   #end(task: HubTask, state: FinalState, text: string): void {
     this.#store.setState(task.id, state);
     this.#relay.show({ ...task, state }, { kind: "finished", state, text, commits: 0, files: [], uncommitted: 0 });
+    this.#retryReview(task, state);
   }
+}
+
+interface Details {
+  kind: TaskKind;
+  /** Names the thread and the branch. Without one, the prompt does. */
+  title?: string;
+  /** Goes to the agent only. */
+  note?: string;
+  review?: NonNullable<TaskStart["review"]>;
 }
 
 const KEEP_SMALL =
@@ -502,7 +611,8 @@ const describe = (task: HubTask) =>
     `${task.project} on ${task.host}`,
     `${task.model}, ${task.reasoning}`,
     ...(task.branch ? [`branch ${task.branch}`] : []),
-    `<#${task.thread_id}>`,
+    `<#${threadOf(task)}>`,
+    ...(task.review_of ? [`review of ${task.review_of}`] : []),
     JSON.stringify(clip(task.prompt.replace(/\s+/g, " "), 160)),
   ].join(" · ");
 

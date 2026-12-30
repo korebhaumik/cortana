@@ -9,6 +9,7 @@ import {
   MessageFlags,
   SlashCommandBuilder,
   ThreadAutoArchiveDuration,
+  type AnyThreadChannel,
   type ButtonInteraction,
   type ChatInputCommandInteraction,
   type SlashCommandStringOption,
@@ -151,9 +152,7 @@ export class DiscordChat implements Chat {
   }
 
   async send(threadId: string, text: string): Promise<void> {
-    const thread = await this.#client.channels.fetch(threadId);
-    if (!thread?.isThread()) throw new Error("the task's thread is gone");
-    await thread.send(text);
+    await (await this.#thread(threadId)).send(text);
   }
 
   async post(text: string): Promise<void> {
@@ -164,17 +163,21 @@ export class DiscordChat implements Chat {
     await (await this.#channel()).sendTyping();
   }
 
-  async sendCard(text: string, buttons: { id: string; label: string }[]): Promise<string> {
-    const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
-      buttons.map(({ id, label }, n) =>
-        new ButtonBuilder().setCustomId(id).setLabel(label).setStyle(n ? ButtonStyle.Secondary : ButtonStyle.Primary),
-      ),
+  async sendCard(text: string, buttons: { id: string; label: string }[], threadId?: string): Promise<string> {
+    const all = buttons.map(({ id, label }, n) =>
+      new ButtonBuilder().setCustomId(id).setLabel(clip(label, 80)).setStyle(n ? ButtonStyle.Secondary : ButtonStyle.Primary),
     );
-    return (await (await this.#channel()).send({ content: clip(text, DISCORD_LIMIT), components: [row] })).id;
+    // Discord takes 5 rows of 5.
+    const components = Array.from({ length: Math.min(5, Math.ceil(all.length / 5)) }, (_, row) =>
+      new ActionRowBuilder<ButtonBuilder>().addComponents(all.slice(row * 5, row * 5 + 5)),
+    );
+    const place = threadId ? await this.#thread(threadId) : await this.#channel();
+    return (await place.send({ content: clip(text, DISCORD_LIMIT), components })).id;
   }
 
-  async closeCard(messageId: string, text: string): Promise<void> {
-    await (await this.#channel()).messages.edit(messageId, { content: clip(text, DISCORD_LIMIT), components: [] });
+  async closeCard(messageId: string, text: string, threadId?: string): Promise<void> {
+    const place = threadId ? await this.#thread(threadId) : await this.#channel();
+    await place.messages.edit(messageId, { content: clip(text, DISCORD_LIMIT), components: [] });
   }
 
   async #answer(
@@ -190,6 +193,12 @@ export class DiscordChat implements Chat {
       this.#log(`could not answer ${interaction.isButton() ? "a button" : `/${interaction.commandName}`}: ${nameOf(error)}`);
       await interaction.editReply("Something went wrong. Check the hub's log.").catch(() => {});
     }
+  }
+
+  async #thread(id: string): Promise<AnyThreadChannel> {
+    const thread = await this.#client.channels.fetch(id);
+    if (!thread?.isThread()) throw new Error("the task's thread is gone");
+    return thread;
   }
 
   async #channel(): Promise<TextChannel> {
