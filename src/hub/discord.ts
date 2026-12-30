@@ -36,7 +36,8 @@ export const COMMANDS = [
     .addStringOption((o) => o.setName("prompt").setDescription("What to do").setRequired(true))
     .addStringOption((o) => o.setName("model").setDescription("Default: opus").addChoices(...choices([...MODEL_NAMES])))
     .addStringOption((o) => o.setName("reasoning").setDescription("Default: medium").addChoices(...choices(REASONING)))
-    .addStringOption((o) => o.setName("host").setDescription("Which Mac. Default: the best one available")),
+    .addStringOption((o) => o.setName("host").setDescription("Which Mac. Default: the best one available"))
+    .addBooleanOption((o) => o.setName("plan").setDescription("Make a plan first, and build nothing until you say so")),
   new SlashCommandBuilder().setName("status").setDescription("Show the worker and recent tasks"),
   new SlashCommandBuilder().setName("agents").setDescription("Show which coding agents are ready"),
   new SlashCommandBuilder().setName("usage").setDescription("Show how much of your Claude, Codex and Antigravity plans is used"),

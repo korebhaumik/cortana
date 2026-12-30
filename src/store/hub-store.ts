@@ -36,6 +36,8 @@ export interface HubTask {
   nudged: number;
   /** When it last ended by itself, in milliseconds. */
   ended: number | null;
+  /** It only makes a plan for now, and changes nothing until you give the go-ahead. */
+  planning: number;
 }
 
 export type TaskKind = "light" | "heavy" | "review";
@@ -90,6 +92,7 @@ const ADDED: [string, string, string][] = [
   ["tasks", "waits", "INTEGER"],
   ["tasks", "nudged", "INTEGER NOT NULL DEFAULT 0"],
   ["tasks", "ended", "INTEGER"],
+  ["tasks", "planning", "INTEGER NOT NULL DEFAULT 0"],
   ["hosts", "standby", "INTEGER NOT NULL DEFAULT 0"],
   ["hosts", "address", "TEXT"],
 ];
@@ -100,13 +103,13 @@ export class HubStore {
     this.#db = openDatabase(path, SCHEMA, ADDED);
   }
 
-  add(task: Omit<HubTask, "state" | "branch" | "last_seq" | "created_at" | "stopping" | "question" | "pr" | "archived" | "scheduled" | "resumes" | "waits" | "nudged" | "ended"> & { scheduled?: string | undefined }): void {
+  add(task: Omit<HubTask, "state" | "branch" | "last_seq" | "created_at" | "stopping" | "question" | "pr" | "archived" | "scheduled" | "resumes" | "waits" | "nudged" | "ended" | "planning"> & { scheduled?: string | undefined; planning?: boolean | undefined }): void {
     this.#db
       .prepare(
-        `INSERT INTO tasks (id, project, host, prompt, model, reasoning, state, thread_id, status_id, created_at, kind, review_of, scheduled)
-         VALUES (?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO tasks (id, project, host, prompt, model, reasoning, state, thread_id, status_id, created_at, kind, review_of, scheduled, planning)
+         VALUES (?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(task.id, task.project, task.host, task.prompt, task.model, task.reasoning, task.thread_id, task.status_id, Date.now(), task.kind, task.review_of, task.scheduled ?? null);
+      .run(task.id, task.project, task.host, task.prompt, task.model, task.reasoning, task.thread_id, task.status_id, Date.now(), task.kind, task.review_of, task.scheduled ?? null, Number(!!task.planning));
   }
 
   get(id: string): HubTask | undefined {
@@ -119,6 +122,10 @@ export class HubStore {
 
   setPullRequest(id: string, url: string): void {
     this.#db.prepare("UPDATE tasks SET pr = ? WHERE id = ?").run(url, id);
+  }
+
+  setPlanning(id: string, planning: boolean): void {
+    this.#db.prepare("UPDATE tasks SET planning = ? WHERE id = ?").run(Number(planning), id);
   }
 
   setReported(id: string): void {

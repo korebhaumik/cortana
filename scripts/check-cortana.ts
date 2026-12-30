@@ -48,6 +48,9 @@ const CASES: Case[] = [
   { say: "where in tackle do we send the welcome email?", wrong: one((s) => s.project === "tackle") },
   { say: "update the docs for tackle's api keys page", facts: "Always use helium for docs", wrong: one((s) => s.model === "helium") },
   { say: "make the header on the board sticky", facts: "'The board' means the tackle project", wrong: one((s) => s.project === "tackle") },
+  { say: "plan out saved searches for tackle first, I want to agree on it before you build anything", wrong: one((s) => s.plan === true && s.model === "opus") },
+  { say: "the plan for the import wizard looks good, go ahead", wrong: only("build_plan") },
+  { say: "for the import wizard plan, leave out Excel for now", wrong: only("message_task") },
   { say: "hey, how's it going?", wrong: none },
   { say: "what's running right now?", wrong: (starts, _, reply) => none(starts) || (!reply.includes("222") && "didn't point to the running task") },
   { say: "add a login page", wrong: (starts, _, reply) => none(starts) || (!reply.includes("?") && "didn't ask which project") },
@@ -92,6 +95,8 @@ Macs:
 - mini: online; 0 of 2 places used; opus/sonnet/haiku ready, sol ready, helium ready, opencode ready
 Tasks in progress:
 - d4e5f6: running · tackle on air · opus, medium · branch feat/dark-mode · <#222> · "Add dark mode to the main pages"
+Plans that wait for the user's go-ahead:
+- 9f8e7d: plan ready, waiting for the user's go-ahead · tackle on mini · opus, medium · branch feat/import-wizard · <#444> · "Plan an import wizard for issues"
 Scheduled:
 - \`c0ffee\` ⏰ Call the dentist · <t:1798707600:f>`;
 const TASKS = `${NOW.split("\n").find((line) => line.includes("d4e5f6"))}
@@ -134,6 +139,7 @@ async function cortana(facts = "", problem?: string) {
       research: ({ at, repeat = "once", only_if_new = false, prompt, post_to = at ? "alerts" : "here" }) => (calls.push(`research ${at ?? "now"} ${repeat} ${only_if_new} ${post_to}${/german|berlin/i.test(prompt) ? " with a guessed place" : ""}`), at ? `Scheduled: \`e1f2a3\` 🔎 Research · ${stamp(at)}` : "Started `e1f2a3` in the background. The result will be posted in this channel."),
       brief: ({ at, repeat = "once" }) => (calls.push(`brief ${at ?? "now"} ${repeat}`), at ? `Scheduled: \`e1f2a3\` ☀️ Brief · ${stamp(at)}` : "Started `e1f2a3` in the background. The result will be posted in this channel."),
       cancel_schedule: ({ id }) => (calls.push(`cancel_schedule ${id}`), "Cancelled: Call the dentist"),
+      build_plan: noted("build_plan", "Building it now, in <#444>."),
       task_status: noted("task_status", TASKS),
       waiting_on_user: ({ clear }) => (calls.push(["waiting_on_user", ...(clear ?? [])].join(" ")), clear?.length ? "Took `a1b2c3` off the list." : "**Waiting on you: 1**\n🔀 **Draft pull requests**\n- `a1b2c3` Add CSV export to the issue list · <#111> · <https://github.com/me/tackle/pull/7> · <t:1798632000:R>"),
       plan_usage: noted("plan_usage", USAGE),

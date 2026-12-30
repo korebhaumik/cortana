@@ -27,13 +27,13 @@ export class Relay {
     this.#everyMs = everyMs;
   }
 
-  status(task: Pick<HubTask, "id" | "project" | "host" | "prompt" | "model" | "reasoning" | "state" | "branch"> & Partial<Pick<HubTask, "stopping" | "question" | "pr" | "resumes">>): string {
+  status(task: Pick<HubTask, "id" | "project" | "host" | "prompt" | "model" | "reasoning" | "state" | "branch"> & Partial<Pick<HubTask, "stopping" | "question" | "pr" | "resumes" | "planning">>): string {
     const active = isActive(task.state);
     const offline = active && this.#offline.has(task.host);
     const activity = task.state === "running" && !offline && !task.question ? this.#activity.get(task.id) : undefined;
     return [
-      `${ICONS[task.state]} **${plain(clip(this.#redact(task.prompt), 200))}**`,
-      `\`${task.id}\` · ${plain(task.project)} on ${plain(task.host)} · ${plain(task.model)}, ${plain(task.reasoning)} · ${task.state}`,
+      `${planReady(task) ? "📝" : ICONS[task.state]} **${plain(clip(this.#redact(task.prompt), 200))}**`,
+      `\`${task.id}\` · ${plain(task.project)} on ${plain(task.host)} · ${plain(task.model)}, ${plain(task.reasoning)} · ${planReady(task) ? "plan ready, waiting for your go-ahead" : task.planning && active ? `${task.state}, only planning` : task.state}`,
       ...(task.branch ? [`Branch \`${task.branch}\``] : []),
       ...(task.pr ? [`Draft pull request: <${task.pr}>`] : []),
       ...(activity ? [`Now: ${activity}`] : []),
@@ -88,7 +88,7 @@ export class Relay {
   }
 
   #finished(task: HubTask, event: Extract<TaskEvent, { kind: "finished" }>): void {
-    const answer = this.#redact(withoutLocalLinks(`${ICONS[event.state]} ${event.text}`));
+    const answer = this.#redact(withoutLocalLinks(`${event.planned && event.state === "done" ? "📝" : ICONS[event.state]} ${event.text}`));
     const files: TextFile[] = [];
     let shown = answer;
     if (answer.length > LONG) {
@@ -181,13 +181,16 @@ export class Relay {
   }
 }
 
+/** A plan that you can approve or change. */
+export const planReady = (task: Partial<Pick<HubTask, "planning" | "state">>) => !!task.planning && task.state === "done";
+
 /** Discord shows it in your own time zone. */
 export const moment = (ms: number) => `<t:${Math.round(ms / 1000)}:f>`;
 
 const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
 
-function result({ branch, commits, files, uncommitted, pr }: Extract<TaskEvent, { kind: "finished" }>): string {
-  if (!branch) return "";
+function result({ branch, commits, files, uncommitted, pr, planned }: Extract<TaskEvent, { kind: "finished" }>): string {
+  if (!branch || planned) return "";
   return [
     `Branch \`${branch}\`: ${count(commits, "commit")}, ${count(files.length, "file")} changed.`,
     ...(uncommitted ? [`⚠️ ${count(uncommitted, "uncommitted change")} left in the worktree.`] : []),

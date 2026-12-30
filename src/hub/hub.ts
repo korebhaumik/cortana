@@ -14,7 +14,7 @@ import { NotAllowed, type ButtonPress, type Chat, type Command, type Message } f
 import { chooseHost, findHost, type HostView } from "./choose-host.ts";
 import { Enrolment } from "./enrolment.ts";
 import { MAX_FACTS, Memory } from "./memory.ts";
-import { moment, Relay } from "./relay.ts";
+import { moment, planReady, Relay } from "./relay.ts";
 import { researcher } from "./research.ts";
 import { Scheduler } from "./scheduler.ts";
 import { Standbys } from "./standbys.ts";
@@ -333,7 +333,7 @@ export class Hub {
     switch (command.name) {
       case "task":
         // Opus is what heavy work runs on, so a task on it gets a Review button.
-        return this.#start(command.options, { kind: (command.options.model ?? "opus") === "opus" ? "heavy" : "light" });
+        return this.#start(command.options, { kind: (command.options.model ?? "opus") === "opus" ? "heavy" : "light", plan: command.options.plan === "true" });
       case "status":
         return this.#status();
       case "agents":
@@ -381,13 +381,16 @@ export class Hub {
   }
 
   async #start({ project = "", prompt = "", model = "opus", reasoning = "medium", host: named }: Command["options"], more: Details): Promise<string> {
-    const { kind, title = prompt, note = "", review, files = [], scheduled } = more;
+    const { kind, title = prompt, note = "", review, files = [], scheduled, plan = false } = more;
     if (!this.#link.workers().length) return "No worker is connected. Start one with `cortana worker`.";
     const name = MODEL_NAMES.find((known) => known === model);
     if (!name) return `I don't know the model "${plain(model)}". Choose one of: ${MODEL_NAMES.join(", ")}.`;
     if (!prompt.trim()) return "Tell me what to do in `prompt`.";
     if (review && !REVIEW_MODELS.some((known) => known === name)) {
       return `${name} can't be kept from editing, so it can't review. Use one of: ${REVIEW_MODELS.join(", ")}.`;
+    }
+    if (plan && !REVIEW_MODELS.some((known) => known === name)) {
+      return `${name} can't be kept from building right away, so it can't plan first. Use one of: ${REVIEW_MODELS.join(", ")}.`;
     }
     if (review && project === PERSONAL) return "The personal space has no branches, so there is nothing to review.";
     const { agent } = profileFor(name, "");
@@ -403,11 +406,11 @@ export class Hub {
       ? { threadId: `${threadOf(author)}#${task.id}`, messageId: "" }
       : await this.#options.chat.openThread(
           clip(redactor(this.#options.secrets)(title).replace(/\s+/g, " "), 90),
-          this.#relay.status({ ...task, state: "queued", branch: null }),
+          this.#relay.status({ ...task, state: "queued", branch: null, planning: Number(plan) }),
         );
-    this.#store.add({ ...task, scheduled, thread_id: threadId, status_id: messageId });
+    this.#store.add({ ...task, scheduled, planning: plan, thread_id: threadId, status_id: messageId });
     const { id: taskId } = task;
-    if (!this.#link.send(host, { type: "start", taskId, project, prompt: prompt + note, branch: branchName(title), model: name, reasoning, files, ...(review ? { review } : {}) })) {
+    if (!this.#link.send(host, { type: "start", taskId, project, prompt: prompt + note + (kind === "heavy" && !plan ? HEADS_UP : ""), branch: branchName(title), model: name, reasoning, files, plan, ...(review ? { review } : {}) })) {
       this.#fail(this.#store.get(taskId)!, "The worker disconnected before the task could start.");
     } else if (author) this.#relay.say(this.#store.get(taskId)!, `🔍 ${name} is reviewing this, at ${reasoning} reasoning. It can't change anything.`);
     return `${full ? "Queued" : "Started"} \`${taskId}\` on ${plain(host)} in <#${author ? threadOf(author) : threadId}>.`;
@@ -421,6 +424,7 @@ export class Hub {
     if (this.#deleting.has(author.id)) return BEING_DELETED;
     if (author.project === PERSONAL) return "That task ran in the personal space, which has no branches, so there is nothing to review.";
     if (!author.branch) return "That task has no branch to review yet.";
+    if (author.planning) return "That task is only a plan so far, so there is nothing to review yet.";
     if (isActive(author.state)) return `\`${author.id}\` is still ${author.state}. Review it once it's done.`;
     if (this.#store.reviewsOf(author.id).length) return "A review of that task is already under way.";
     // A second opinion should come from a different model than the author.
@@ -464,6 +468,10 @@ export class Hub {
         this.#relay.say(task, "📨 Sent the review to the author.");
         return "Sent.";
       }
+      case "build":
+        if (this.#build(task)) return "Building it.";
+        this.#offerBuild(task);
+        return `${plain(task.host)} isn't connected. Try again when it's back.`;
       case "resume":
         if (!this.#link.send(task.host, { type: "message", taskId: task.id, text: RESUME })) {
           this.#offerResume(task);
@@ -528,6 +536,22 @@ export class Hub {
     const task = this.#store.get(answer.taskId)!;
     this.#store.addAnswer(answer);
     return this.#link.send(task.host, answer) ? "Got it." : `${plain(task.host)} isn't connected. It gets your answer when it's back.`;
+  }
+
+  /** Passes on your go-ahead for a plan. False if its Mac isn't connected. */
+  #build(task: HubTask, text = ""): boolean {
+    if (!this.#link.send(task.host, { type: "build", taskId: task.id, text })) return false;
+    this.#store.setArchived(task.id, false);
+    return true;
+  }
+
+  #offerBuild(task: HubTask): void {
+    this.#offer(
+      task,
+      "Nothing is changed yet. Write here to change the plan or ask about it, as often as you like. When it's right, press **Build it** or write \"go ahead\".",
+      [{ label: "Build it", kind: "build" }],
+      true,
+    );
   }
 
   #offerResume(task: HubTask): void {
@@ -604,7 +628,7 @@ export class Hub {
 
   #status(): string {
     const workers = this.#link.workers().map(plain).join(", ");
-    const tasks = this.#store.recent(8).map((t) => `\`${t.id}\` ${t.state} · ${plain(t.project)} · <#${threadOf(t)}>`);
+    const tasks = this.#store.recent(8).map((t) => `\`${t.id}\` ${planReady(t) ? "plan ready" : t.state} · ${plain(t.project)} · <#${threadOf(t)}>`);
     return [`**Connected:** ${workers || "no hosts"}`, ...(tasks.length ? tasks : ["No tasks yet."])].join("\n");
   }
 
@@ -999,8 +1023,8 @@ export class Hub {
     for (const [n, part] of parts.entries()) await this.#options.chat.alert(part, notify && !n);
   }
 
-  #startNow({ title, kind, review_of, branch, ...task }: TaskRequest, files: FileLink[], scheduled?: string): string | Promise<string> {
-    if (kind !== "review") return this.#start(task, { kind, title, files, scheduled, note: kind === "light" && task.project !== PERSONAL ? KEEP_SMALL : "" });
+  #startNow({ title, kind, review_of, branch, plan, ...task }: TaskRequest, files: FileLink[], scheduled?: string): string | Promise<string> {
+    if (kind !== "review") return this.#start(task, { kind, title, files, scheduled, plan, note: kind === "light" && task.project !== PERSONAL ? KEEP_SMALL : "" });
     return review_of ? this.#review(review_of, task) : this.#start(task, { kind, title, files, scheduled, review: branch ? { branch } : {} });
   }
 
@@ -1010,7 +1034,7 @@ export class Hub {
     this.#store.setReported(task.id);
     const summary = clip(redactor(this.#options.secrets)(withoutLocalLinks(text)), 600);
     const icon = state === "done" ? "✅" : "⚠️";
-    this.#alert(`${icon} **${plain(task.scheduled)}** is ${state}, in <#${threadOf(task)}>${task.pr ? `, with a draft pull request: <${task.pr}>` : "."}\n${summary}`).catch(() =>
+    this.#alert(`${icon} **${plain(task.scheduled)}** ${planReady({ ...task, state }) ? "has a plan for you" : `is ${state}`}, in <#${threadOf(task)}>${task.pr ? `, with a draft pull request: <${task.pr}>` : "."}\n${summary}`).catch(() =>
       this.#options.log?.("could not say how a scheduled task ended"),
     );
   }
@@ -1048,6 +1072,14 @@ export class Hub {
         this.#scheduler.add(title, { kind: "research", prompt, model, onlyIfNew, postTo }, at, repeat),
       brief: ({ at, repeat }) => this.#scheduler.add("Brief", { kind: "brief", postTo: at ? "alerts" : "here" }, at, repeat),
       cancel_schedule: ({ id }) => this.#scheduler.cancel(id),
+      build_plan: ({ task: id, text }) =>
+        withTask(id, (task) => {
+          if (this.#deleting.has(task.id)) return BEING_DELETED;
+          if (!planReady(task)) return "That task has no plan that waits for a go-ahead.";
+          if (!this.#build(task, text)) return `${task.host} isn't connected, so it can't start yet.`;
+          this.#relay.say(task, `💬 Cortana passed on your go-ahead${text ? `: ${text}` : "."}`);
+          return `Building it now, in <#${threadOf(task)}>.`;
+        }),
       task_status: () => this.#store.recent(12).map(describe).join("\n") || "No tasks yet.",
       waiting_on_user: ({ clear }) => (clear?.length ? this.#waitingOnYou.clear(clear) : this.#waitingOnYou.list()),
       plan_usage: () => this.#usage(),
@@ -1072,6 +1104,7 @@ export class Hub {
     const personal = projects.get(PERSONAL);
     projects.delete(PERSONAL);
     const active = this.#store.active();
+    const plans = this.#store.withOpenThread().filter(planReady);
     const scheduled = this.#scheduler.list();
     return [
       `You run on: ${this.#options.local.name}`,
@@ -1092,6 +1125,7 @@ export class Hub {
       }),
       "Tasks in progress:",
       ...(active.length ? active.map(describe) : ["none"]),
+      ...(plans.length ? ["Plans that wait for the user's go-ahead:", ...plans.map(describe)] : []),
       "Scheduled:",
       ...(scheduled.length ? scheduled : ["nothing"]),
     ].join("\n");
@@ -1162,6 +1196,10 @@ export class Hub {
     const { files, transcripts = [] } = heard;
     const text = [heard.text, ...transcripts.map(({ file, text }) => `[Transcript of ${file.name}]\n${text}\n[End of transcript]`)].filter(Boolean).join("\n\n");
     if (!text.trim() && !files.length) return;
+    if (planReady(task) && !files.length && GO_AHEAD.test(text)) {
+      if (!this.#build(task)) this.#relay.say(task, `${task.host} isn't connected, so it can't start yet. Say it again later.`);
+      return;
+    }
     if (!this.#link.send(task.host, { type: "message", taskId: task.id, text, files })) {
       this.#relay.say(task, `${task.host} isn't connected, so that message wasn't delivered. Send it again later.`);
     }
@@ -1212,6 +1250,7 @@ export class Hub {
     if (event.kind === "waiting") this.#store.setWaiting(taskId, event.until);
     if (event.kind === "running") {
       this.#store.setState(taskId, "running", event.branch);
+      this.#store.setPlanning(taskId, event.planning);
       this.#retireOffers(this.#store.get(taskId)!);
       this.#store.setArchived(this.#store.get(taskId)!.review_of ?? taskId, false); // Its first message opens the thread again.
     }
@@ -1240,6 +1279,7 @@ export class Hub {
     if (event.limited && !task.review_of) this.#offerRetry(task);
     if (event.state === "interrupted" && !task.review_of) this.#offerResume(task);
     if (event.state !== "done") return this.#retryReview(task, event.state);
+    if (event.planned) return this.#offerBuild(task);
     if (task.kind === "heavy" && event.commits) {
       this.#offerReview(task);
     }
@@ -1282,7 +1322,7 @@ export class Hub {
 
   #end(task: HubTask, state: FinalState, text: string): void {
     this.#store.setState(task.id, state);
-    this.#relay.show({ ...task, state }, { kind: "finished", state, text, commits: 0, files: [], uncommitted: 0, limited: false });
+    this.#relay.show({ ...task, state }, { kind: "finished", state, text, commits: 0, files: [], uncommitted: 0, limited: false, planned: false });
     this.#report(task, state, text);
     this.#retryReview(task, state);
   }
@@ -1296,6 +1336,8 @@ interface Details {
   note?: string;
   review?: NonNullable<TaskStart["review"]>;
   files?: FileLink[];
+  /** It shows you a plan first. */
+  plan?: boolean | undefined;
   /** What it was scheduled as, if it was. */
   scheduled?: string | undefined;
 }
@@ -1329,6 +1371,14 @@ const RESUME =
 const KEEP_SMALL =
   "\n\nThis is meant to be a small change. If it turns out to need much more than that, stop before making it and explain what it would take.";
 
+/** You weren't asked, but you can still step in early. The worker looks for these words. */
+const HEADS_UP =
+  "\n\nOnce you know how you will do this, and before you change any file, write the user a short message that starts with the line \"What I'll do:\", followed by 2 to 5 short points: what you will change, and any choice you made for them. Then go on at once, without waiting for an answer.";
+
+/** A go-ahead for a plan, and nothing more. With anything else in it, the message goes to the agent. */
+const GO_AHEAD =
+  /^(?:(?:ok|okay|yes|yep|yeah|sure|great|perfect|lgtm|looks good|sounds good)[\s,.!]+)*(?:please\s+)?(?:go ahead|go for it|build it|implement it|do it|proceed|approved|lgtm)(?:\s+(?:and|with)\s+(?:it|that|this|the plan|build it|implement it))?(?:[\s,.!]+(?:please|now|thanks|thank you))*[\s.!]*$/i;
+
 const AGENT_NAMES: Record<string, string> = { claude: "Claude", codex: "Codex", antigravity: "Antigravity" };
 
 /** The names Cortana knows each agent's models by. */
@@ -1336,7 +1386,7 @@ const MODELS_OF: Record<string, string> = { claude: "opus/sonnet/haiku", codex: 
 
 const describe = (task: HubTask) =>
   [
-    `- ${task.id}: ${task.state}${task.state === "waiting" ? ` for its plan's limit to reset${task.resumes ? ` ${moment(task.resumes)}` : ""}` : ""}${task.stopping ? ", stop pending" : ""}${task.question ? ", waiting for the user to answer its question in the thread" : ""}`,
+    `- ${task.id}: ${planReady(task) ? "plan ready, waiting for the user's go-ahead" : task.planning ? `${task.state}, only planning` : task.state}${task.state === "waiting" ? ` for its plan's limit to reset${task.resumes ? ` ${moment(task.resumes)}` : ""}` : ""}${task.stopping ? ", stop pending" : ""}${task.question ? ", waiting for the user to answer its question in the thread" : ""}`,
     `${task.project} on ${task.host}`,
     `${task.model}, ${task.reasoning}`,
     ...(task.branch ? [`branch ${task.branch}`] : []),

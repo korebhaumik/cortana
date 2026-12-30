@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { MODEL_NAMES } from "./agents/profiles.ts";
 
-export const PROTOCOL = 11;
+export const PROTOCOL = 12;
 
 /** Every Mac has this space for work that belongs to no project. It is a plain folder, so there are no branches. */
 export const PERSONAL = "personal";
@@ -16,7 +16,7 @@ export const isActive = (state: TaskState): boolean => activeStates.some((active
 export const taskEvent = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("queued"), ahead: z.number() }),
   /** A review has no branch of its own. */
-  z.object({ kind: z.literal("running"), branch: z.string().optional() }),
+  z.object({ kind: z.literal("running"), branch: z.string().optional(), planning: z.boolean().default(false) }),
   /** What the agent reports it is using, which can differ from what was asked for. */
   z.object({ kind: z.literal("settings"), model: z.string(), reasoning: z.string() }),
   z.object({ kind: z.literal("activity"), text: z.string() }),
@@ -45,6 +45,8 @@ export const taskEvent = z.discriminatedUnion("kind", [
     diff: z.string().optional(),
     /** It failed because the agent's plan is used up, and can be tried again. */
     limited: z.boolean().default(false),
+    /** The text is a plan, and nothing was changed yet. */
+    planned: z.boolean().default(false),
     /** Its draft pull request, or why there is none. */
     pr: z.object({ url: z.string().startsWith("https://github.com/").optional(), note: z.string().optional() }).optional(),
   }),
@@ -69,6 +71,8 @@ export const taskStart = z.object({
   reasoning: z.string(),
   /** Look but don't touch. Without a task or branch, it looks at the project as it is. */
   review: z.object({ task: z.string().optional(), branch: z.string().optional() }).optional(),
+  /** Makes a plan, and changes nothing until you give the go-ahead. */
+  plan: z.boolean().default(false),
   files,
 });
 export type TaskStart = z.input<typeof taskStart>;
@@ -97,6 +101,8 @@ export const toWorker = z.discriminatedUnion("type", [
   taskStart,
   z.object({ type: z.literal("message"), taskId: z.string(), text: z.string(), files }),
   z.object({ type: z.literal("stop"), taskId: z.string() }),
+  /** Your go-ahead for a plan, with anything you added to it. */
+  z.object({ type: z.literal("build"), taskId: z.string(), text: z.string().default("") }),
   answer,
   /** Goes on with a task that its plan's limit stopped, without waiting for the reset. */
   z.object({ type: z.literal("retry"), taskId: z.string() }),

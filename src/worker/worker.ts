@@ -226,6 +226,9 @@ export class Worker {
       case "handover":
         this.#runner.handOver(message.taskId, message.model);
         break;
+      case "build":
+        this.#runner.build(message.taskId, message.text ?? "");
+        break;
       case "stop":
         this.#runner.stop(message.taskId);
         break;

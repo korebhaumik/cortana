@@ -83,7 +83,7 @@ Sonnet and OpenCode run only when you name them.
 
 | Command | What it does |
 |---|---|
-| `/task project prompt [model] [reasoning] [host]` | Starts a task and opens a thread. Defaults to Opus at medium reasoning. Part of a host's name is enough, such as `mini`. |
+| `/task project prompt [model] [reasoning] [host] [plan]` | Starts a task and opens a thread. Defaults to Opus at medium reasoning. Part of a host's name is enough, such as `mini`. |
 | `/brain [model] [reasoning]` | Shows or changes the model Cortana itself runs on. `reset` goes back to Opus, medium. |
 | `/schedules [cancel]` | Shows planned reminders, research and tasks, or cancels one by its ID |
 | `/waiting [clear]` | Shows what needs you, or takes tasks off that list by their IDs, or `all` |
@@ -123,7 +123,7 @@ Things can repeat hourly, daily, on weekdays, weekly or monthly, in the local ti
 - **If the hub was off or asleep,** a missed reminder, check or brief happens once when it's back, and says when it was due. A task that is over an hour late doesn't start, and you're told.
 - **Write to Cortana in its own channel.** It doesn't read the alerts channel, and it doesn't see what research found, even in its own channel. Paste what you want to talk about, or ask it to research your follow-up question.
 
-**What needs you.** Ask "is anything waiting on me?" or use `/waiting`. It lists agents' questions, tasks that failed or were interrupted, open draft pull requests and other finished work, with links to their threads.
+**What needs you.** Ask "is anything waiting on me?" or use `/waiting`. It lists agents' questions, plans that need your go-ahead, tasks that failed or were interrupted, open draft pull requests and other finished work, with links to their threads.
 
 - **Something leaves the list** when you go on with it in its thread, merge or close its pull request, archive it, or use `/waiting clear`. Discord doesn't tell Cortana what you have read. Questions stay until you answer or dismiss them.
 - **You are reminded once** in the alerts channel: with a ping after 2 hours for a question, and without one after 2 days for the rest. If you get a regular brief, that already shows the rest, so only questions are repeated.
@@ -151,6 +151,10 @@ bun run cortana project scratch ~/dev/projects/scratch --setup "bun install"
 ```
 
 It runs once per task, not for reviews, and counts towards the task's time limit. If it fails or takes over 10 minutes, the agent starts anyway, and the thread shows the end of its output. `--setup ""` removes it.
+
+**Plans.** For heavy work, the agent first says in the thread what it is going to do, and then goes ahead without waiting. Write in the thread if you want something else.
+
+To agree on a plan before anything changes, say so, such as "plan the new search first, don't build it yet", or set `plan` in `/task`. The agent then reads the code and replies with a plan. Ask questions and change it in the thread as often as you like. It starts building when you press **Build it**, write "go ahead", or tell Cortana to go ahead. Until then it can't change files, for the same reason as a reviewer below, so Helium and OpenCode can't plan first. The project's setup command also waits until then.
 
 **Reviews.** Finished heavy work gets a **Review** button, and you can ask Cortana for a review at any time. Sol does it at high reasoning, or Opus if Sol wrote the code. The reviewer works in a separate copy and can't change files: Claude models get only reading tools and commands that change nothing, and Codex runs in its read-only mode. Helium and OpenCode can't be limited like that, so they don't review. **Send to author** passes the findings to the agent that wrote the code. Reviewing the same task again continues the same reviewer's session, so it only reads what changed. For fresh eyes, ask Cortana for a review by another model, such as Opus.
 

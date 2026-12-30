@@ -23,6 +23,7 @@ export const TOOLS = {
       reasoning: z.enum(["low", "medium", "high"]),
       review_of: z.string().optional().describe("For a review of a task's work: that task's ID"),
       branch: z.string().optional().describe("For a review of a branch that isn't from a task here"),
+      plan: z.boolean().optional().describe("True only if the user asks to see or agree on a plan before anything is built. The agent then changes nothing until build_plan"),
       host: z.string().optional().describe("Only if the user named a Mac, or the work depends on a branch that is on one"),
       files,
       at: at.optional().describe("Only to start it later, in the user's local time, like 2026-12-31T02:00. For a repeated one, the first time"),
@@ -59,6 +60,10 @@ export const TOOLS = {
   message_task: {
     description: "Sends a message to a task's agent. Works while it is running and after it has finished, when it continues on the same branch.",
     input: z.object({ task: taskId, text: z.string(), files }),
+  },
+  build_plan: {
+    description: "Gives the user's go-ahead for a task's plan, so its agent starts building. Only when the user clearly says so. Changes and questions about the plan go through message_task.",
+    input: z.object({ task: taskId, text: z.string().optional().describe("Anything the user added to the plan along with the go-ahead") }),
   },
   task_status: {
     description: "Lists recent tasks, finished ones included, with their state, branch, Mac and thread.",
