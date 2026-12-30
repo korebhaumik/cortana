@@ -1,10 +1,11 @@
 import { execFileSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { AgentCommand, AgentId } from "../src/agents/commands.ts";
-import type { Chat, Command, Message } from "../src/hub/chat.ts";
+import type { ButtonPress, Chat, Command, Message } from "../src/hub/chat.ts";
 import { Hub } from "../src/hub/hub.ts";
 import { Worker, type WorkerOptions } from "../src/worker/worker.ts";
 
@@ -25,6 +26,8 @@ const FAKE_AGENTS = {
 export class FakeChat implements Chat {
   threads = new Map<string, string[]>();
   statuses = new Map<string, string>();
+  cards: { text: string; buttons: { id: string; label: string }[] }[] = [];
+  #button!: (press: ButtonPress) => Promise<string>;
   #command!: (command: Command) => Promise<string>;
   #message!: (message: Message) => Promise<void>;
 
@@ -33,6 +36,19 @@ export class FakeChat implements Chat {
   }
   onMessage(handler: (message: Message) => Promise<void>) {
     this.#message = handler;
+  }
+  onButton(handler: (press: ButtonPress) => Promise<string>) {
+    this.#button = handler;
+  }
+  async sendCard(text: string, buttons: { id: string; label: string }[]) {
+    return `card-${this.cards.push({ text, buttons })}`;
+  }
+  async closeCard(messageId: string, text: string) {
+    this.cards[Number(messageId.slice(5)) - 1] = { text, buttons: [] };
+  }
+  /** Presses a button on the nth card, as it looked when it was posted. */
+  press(n: number, id: string, from: Partial<ButtonPress> = {}) {
+    return this.#button({ id, messageId: `card-${n}`, userId: "owner", guildId: "guild", ...from });
   }
   async start() {}
   async stop() {}
@@ -86,8 +102,32 @@ export async function setUp(
 
   const chat = new FakeChat();
   const startHub = (port = 0) =>
-    Hub.start({ chat, owner: OWNER, port, key: KEY, secrets: [KEY], database: join(dir, "hub.db"), statusEveryMs: 10 });
-  const env = { chat, dir, repo, git, hub: await startHub(), startHub, worker: undefined as unknown as Worker, startWorker };
+    Hub.start({ chat, owner: OWNER, port, local: { name: "air", key: KEY }, address: () => "127.0.0.1", secrets: [KEY], database: join(dir, "hub.db"), statusEveryMs: 10 });
+  const env = { chat, dir, repo, git, hub: await startHub(), startHub, worker: undefined as unknown as Worker, startWorker, secondMac };
+  const others: Worker[] = [];
+  /** A second Mac: its own folder, repository copy and key. It has not joined yet. */
+  function secondMac(name = "mini") {
+    const home = join(dir, name);
+    const copy = join(home, "repo");
+    execFileSync("git", ["clone", "-q", repo, copy]);
+    for (const [key, value] of [["user.name", name], ["user.email", "test@example.invalid"], ["commit.gpgsign", "false"]]) {
+      execFileSync("git", ["config", key!, value!], { cwd: copy });
+    }
+    const key = randomBytes(32).toString("hex");
+    const request = { hubUrl: `ws://127.0.0.1:${env.hub.port}`, key, name, projects: ["demo"], agents: [] };
+    const start = (more: Partial<WorkerOptions> = {}, config: Partial<WorkerOptions["config"]> = {}) => {
+      const worker = startWorker({
+        key,
+        config: { name, maxTasks: 1, taskMinutes: 1, opencodeModel: "free/model", projects: { demo: { path: copy } }, ...config },
+        database: join(home, "worker.db"),
+        worktrees: join(home, "worktrees"),
+        ...more,
+      });
+      others.push(worker);
+      return worker;
+    };
+    return { copy, key, request, start };
+  }
   function startWorker(more: Partial<WorkerOptions> = {}) {
     return new Worker({
       config: { name: "air", maxTasks: 1, taskMinutes: 1, opencodeModel: "free/model", projects: { demo: { path: repo } }, ...worker },
@@ -102,7 +142,7 @@ export async function setUp(
   }
   env.worker = startWorker();
   t.after(async () => {
-    await env.worker.close();
+    await Promise.all([env.worker, ...others].map((each) => each.close()));
     await env.hub.close();
     rmSync(dir, { recursive: true, force: true });
   });
@@ -111,11 +151,11 @@ export async function setUp(
 }
 
 export const connected = (chat: FakeChat) => workerLine(chat, "air");
-export const disconnected = (chat: FakeChat) => workerLine(chat, "none connected");
+export const disconnected = (chat: FakeChat) => workerLine(chat, "no hosts");
 
 async function workerLine(chat: FakeChat, expected: string): Promise<void> {
   const deadline = Date.now() + 5000;
-  while (!(await chat.command("status")).startsWith(`**Worker:** ${expected}`)) {
+  while (!(await chat.command("status")).startsWith(`**Connected:** ${expected}`)) {
     if (Date.now() > deadline) throw new Error(`the status never showed: ${expected}`);
     await new Promise((resolve) => setTimeout(resolve, 20));
   }

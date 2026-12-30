@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { MODEL_NAMES } from "./agents/profiles.ts";
 
-export const PROTOCOL = 3;
+export const PROTOCOL = 4;
 
 const finalStates = ["done", "failed", "stopped", "interrupted"] as const;
 export type FinalState = (typeof finalStates)[number];
@@ -49,7 +49,6 @@ export type ToWorker = z.infer<typeof toWorker>;
 export const hello = z.object({
   type: z.literal("hello"),
   protocol: z.number(),
-  host: z.string(),
   projects: z.array(z.string()),
   maxTasks: z.number(),
   /** Every task this worker has a record of, so the hub can spot one that never arrived. */
@@ -57,11 +56,28 @@ export const hello = z.object({
 });
 export type Hello = z.infer<typeof hello>;
 
-const agentReport = z.object({
-  type: z.literal("agents"),
-  agents: z.array(z.object({ id: z.string(), ready: z.boolean(), detail: z.string() })),
+const agentList = z.array(z.object({ id: z.string(), ready: z.boolean(), detail: z.string() }));
+export type AgentReport = z.infer<typeof agentList>;
+const agentReport = z.object({ type: z.literal("agents"), agents: agentList });
+
+export const hostName = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/, "use letters, digits, dots and hyphens");
+
+export const joinRequest = z.object({
+  type: z.literal("join"),
+  protocol: z.number(),
+  code: z.string(),
+  key: z.string().regex(/^[0-9a-f]{64}$/),
+  name: hostName,
+  projects: z.array(z.string()),
+  agents: agentList,
 });
-export type AgentReport = z.infer<typeof agentReport>["agents"];
+export type JoinRequest = z.infer<typeof joinRequest>;
+
+export const joinReply = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("joined"), name: z.string() }),
+  z.object({ type: z.literal("refused"), reason: z.string() }),
+]);
+export type JoinReply = z.infer<typeof joinReply>;
 
 export const toHub = z.discriminatedUnion("type", [
   hello,

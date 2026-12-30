@@ -9,6 +9,18 @@ export interface Chat {
   /** Edits the main channel post a thread hangs from. */
   editStatus(messageId: string, text: string): Promise<void>;
   send(threadId: string, text: string): Promise<void>;
+  /** Posts a question with buttons in the main channel, and returns the message's ID. */
+  sendCard(text: string, buttons: { id: string; label: string }[]): Promise<string>;
+  /** Replaces a question's text and removes its buttons. */
+  closeCard(messageId: string, text: string): Promise<void>;
+  onButton(handler: (press: ButtonPress) => Promise<string>): void;
+}
+
+export interface ButtonPress {
+  id: string;
+  messageId: string;
+  userId: string;
+  guildId: string | null;
 }
 
 export interface Command {

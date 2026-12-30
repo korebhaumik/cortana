@@ -97,7 +97,7 @@ describe("tasks", { concurrency: 4 }, () => {
 
   it("reports a crash, and refuses work it can't do", async (t) => {
     const { chat } = await setUp(t);
-    assert.match(await chat.command("task", { project: "nope", prompt: "x" }), /no project called "nope".*`demo`/);
+    assert.match(await chat.command("task", { project: "nope", prompt: "x" }), /a project called "nope"\. Known: `demo`/);
     await chat.command("task", { project: "demo", prompt: "CRASH" });
     await until(() => finished.test(chat.said()), "the failure");
     assert.match(chat.said(), /❌ claude exited \(3\)/);
@@ -229,7 +229,7 @@ describe("tasks", { concurrency: 4 }, () => {
     await env.worker.close();
     const lines: string[] = [];
     env.worker = env.startWorker({ key: "x".repeat(64), log: (line) => lines.push(line) });
-    await until(() => lines.some((line) => line.includes("401")), "the refusal");
+    await until(() => lines.some((line) => line.includes("doesn't accept this Mac")), "the refusal");
     assert.match(await env.chat.command("task", { project: "demo", prompt: "SAY hi" }), /No worker is connected/);
   });
 

@@ -17,7 +17,13 @@ export interface HubTask {
   created_at: number;
 }
 
+export interface Host {
+  name: string;
+  key_hash: string;
+}
+
 const SCHEMA = `
+  CREATE TABLE IF NOT EXISTS hosts (name TEXT PRIMARY KEY COLLATE NOCASE, key_hash TEXT NOT NULL UNIQUE);
   CREATE TABLE IF NOT EXISTS tasks (
     id TEXT PRIMARY KEY, project TEXT NOT NULL, host TEXT NOT NULL, prompt TEXT NOT NULL, model TEXT NOT NULL,
     reasoning TEXT NOT NULL, state TEXT NOT NULL, branch TEXT, thread_id TEXT NOT NULL UNIQUE, status_id TEXT NOT NULL,
@@ -61,6 +67,31 @@ export class HubStore {
 
   setState(id: string, state: TaskState, branch?: string): void {
     this.#db.prepare("UPDATE tasks SET state = ?, branch = coalesce(?, branch) WHERE id = ?").run(state, branch ?? null, id);
+  }
+
+  hosts(): Host[] {
+    return this.#db.prepare("SELECT * FROM hosts ORDER BY rowid").all() as unknown as Host[];
+  }
+
+  /** Ignores case. */
+  host(name: string): Host | undefined {
+    return this.#db.prepare("SELECT * FROM hosts WHERE name = ?").get(name) as unknown as Host | undefined;
+  }
+
+  /** The host's name. Only a hash is kept, so a copy of this database can't be used to connect. */
+  hostFor(keyHash: string): string | undefined {
+    const row = this.#db.prepare("SELECT name FROM hosts WHERE key_hash = ?").get(keyHash);
+    return row && String(row.name);
+  }
+
+  /** Adds a host. One that joins again under a new name replaces its old entry. */
+  addHost(name: string, keyHash: string): void {
+    this.#db.prepare("DELETE FROM hosts WHERE key_hash = ?").run(keyHash);
+    this.#db.prepare("INSERT INTO hosts (name, key_hash) VALUES (?, ?)").run(name, keyHash);
+  }
+
+  removeHost(name: string): void {
+    this.#db.prepare("DELETE FROM hosts WHERE name = ?").run(name);
   }
 
   setSettings(id: string, model: string, reasoning: string): void {

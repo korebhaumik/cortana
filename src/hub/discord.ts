@@ -1,4 +1,7 @@
 import {
+  ActionRowBuilder,
+  ButtonBuilder,
+  ButtonStyle,
   ChannelType,
   Client,
   Events,
@@ -6,11 +9,12 @@ import {
   MessageFlags,
   SlashCommandBuilder,
   ThreadAutoArchiveDuration,
+  type ButtonInteraction,
   type ChatInputCommandInteraction,
   type TextChannel,
 } from "discord.js";
 import { MODEL_NAMES } from "../agents/profiles.ts";
-import type { Chat, Command, Message } from "./chat.ts";
+import type { ButtonPress, Chat, Command, Message } from "./chat.ts";
 import { DISCORD_LIMIT, clip } from "./text.ts";
 
 const REASONING = ["low", "medium", "high"];
@@ -26,6 +30,17 @@ export const COMMANDS = [
     .addStringOption((o) => o.setName("reasoning").setDescription("Default: medium").addChoices(...choices(REASONING))),
   new SlashCommandBuilder().setName("status").setDescription("Show the worker and recent tasks"),
   new SlashCommandBuilder().setName("agents").setDescription("Show which coding agents are ready"),
+  new SlashCommandBuilder()
+    .setName("hosts")
+    .setDescription("Manage the Macs that run tasks")
+    .addSubcommand((s) => s.setName("list").setDescription("Show every host"))
+    .addSubcommand((s) => s.setName("add").setDescription("Get a one-time code for another Mac"))
+    .addSubcommand((s) =>
+      s
+        .setName("remove")
+        .setDescription("Revoke a host's access at once")
+        .addStringOption((o) => o.setName("host").setDescription("Host name").setRequired(true)),
+    ),
   new SlashCommandBuilder()
     .setName("stop")
     .setDescription("Stop a task")
@@ -52,7 +67,21 @@ export class DiscordChat implements Chat {
 
   onCommand(handler: (command: Command) => Promise<string>): void {
     this.#client.on(Events.InteractionCreate, (interaction) => {
-      if (interaction.isChatInputCommand()) void this.#answer(interaction, handler);
+      if (!interaction.isChatInputCommand()) return;
+      const { commandName: name, guildId, channelId, user } = interaction;
+      const action = interaction.options.getSubcommand(false);
+      const given = action ? (interaction.options.data[0]?.options ?? []) : interaction.options.data;
+      const options = Object.fromEntries(given.map((o) => [o.name, String(o.value)]));
+      if (action) options.action = action;
+      void this.#answer(interaction, () => handler({ name, options, userId: user.id, guildId, channelId }));
+    });
+  }
+
+  onButton(handler: (press: ButtonPress) => Promise<string>): void {
+    this.#client.on(Events.InteractionCreate, (interaction) => {
+      if (!interaction.isButton()) return;
+      const { customId: id, message, user, guildId } = interaction;
+      void this.#answer(interaction, () => handler({ id, messageId: message.id, userId: user.id, guildId }));
     });
   }
 
@@ -101,15 +130,28 @@ export class DiscordChat implements Chat {
     await thread.send(text);
   }
 
-  async #answer(interaction: ChatInputCommandInteraction, handler: (command: Command) => Promise<string>): Promise<void> {
+  async sendCard(text: string, buttons: { id: string; label: string }[]): Promise<string> {
+    const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
+      buttons.map(({ id, label }, n) =>
+        new ButtonBuilder().setCustomId(id).setLabel(label).setStyle(n ? ButtonStyle.Secondary : ButtonStyle.Primary),
+      ),
+    );
+    return (await (await this.#channel()).send({ content: clip(text, DISCORD_LIMIT), components: [row] })).id;
+  }
+
+  async closeCard(messageId: string, text: string): Promise<void> {
+    await (await this.#channel()).messages.edit(messageId, { content: clip(text, DISCORD_LIMIT), components: [] });
+  }
+
+  async #answer(
+    interaction: ChatInputCommandInteraction | ButtonInteraction,
+    handler: () => Promise<string>,
+  ): Promise<void> {
     try {
       await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-      const options = Object.fromEntries(interaction.options.data.map((o) => [o.name, String(o.value)]));
-      const { commandName: name, guildId, channelId, user } = interaction;
-      const reply = await handler({ name, options, userId: user.id, guildId, channelId });
-      await interaction.editReply(clip(reply, DISCORD_LIMIT));
+      await interaction.editReply(clip(await handler(), DISCORD_LIMIT));
     } catch (error) {
-      this.#log(`could not answer /${interaction.commandName}: ${nameOf(error)}`);
+      this.#log(`could not answer ${interaction.isButton() ? "a button" : `/${interaction.commandName}`}: ${nameOf(error)}`);
       await interaction.editReply("Something went wrong. Check the hub's log.").catch(() => {});
     }
   }

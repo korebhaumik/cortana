@@ -3,6 +3,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSy
 import { homedir, hostname } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
+import { hostName } from "./protocol.ts";
 
 const discordId = z.string().regex(/^\d{17,20}$/, "must be a Discord ID (17 to 20 digits)");
 
@@ -16,7 +17,9 @@ export const configSchema = z.object({
     })
     .prefault({}),
   worker: z.object({
-    name: z.string().min(1),
+    name: hostName,
+    /** The hub's address, once this Mac has joined one. Without it, the hub is on this Mac. */
+    hub: z.string().optional(),
     maxTasks: z.number().int().positive().default(1),
     taskMinutes: z.number().positive().default(60),
     opencodeModel: z.string().default("opencode/deepseek-v4.1-flash-free"),
