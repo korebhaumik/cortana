@@ -63,6 +63,10 @@ export class HubStore {
     this.#db.prepare("UPDATE tasks SET state = ?, branch = coalesce(?, branch) WHERE id = ?").run(state, branch ?? null, id);
   }
 
+  setSettings(id: string, model: string, reasoning: string): void {
+    this.#db.prepare("UPDATE tasks SET model = ?, reasoning = ? WHERE id = ?").run(model, reasoning, id);
+  }
+
   /** False when this event was already handled, which happens when a worker resends after a dropped link. */
   isNew(id: string, seq: number): boolean {
     return this.#db.prepare("UPDATE tasks SET last_seq = ? WHERE id = ? AND last_seq < ?").run(seq, id, seq).changes > 0;

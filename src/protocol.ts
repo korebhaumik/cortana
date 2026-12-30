@@ -1,6 +1,7 @@
 import { z } from "zod";
+import { MODEL_NAMES } from "./agents/profiles.ts";
 
-export const PROTOCOL = 1;
+export const PROTOCOL = 2;
 
 const finalStates = ["done", "failed", "stopped", "interrupted"] as const;
 export type FinalState = (typeof finalStates)[number];
@@ -8,6 +9,8 @@ export type TaskState = "queued" | "running" | FinalState;
 
 export const taskEvent = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("running"), branch: z.string() }),
+  /** What the agent reports it is using, which can differ from what was asked for. */
+  z.object({ kind: z.literal("settings"), model: z.string(), reasoning: z.string() }),
   z.object({ kind: z.literal("activity"), text: z.string() }),
   z.object({ kind: z.literal("notice"), text: z.string() }),
   z.object({
@@ -28,7 +31,7 @@ export const taskStart = z.object({
   project: z.string(),
   prompt: z.string(),
   branch: z.string().regex(/^[a-z]+\/[a-z0-9-]+$/),
-  model: z.string(),
+  model: z.enum(MODEL_NAMES),
   reasoning: z.string(),
 });
 export type TaskStart = z.infer<typeof taskStart>;
@@ -53,8 +56,15 @@ export const hello = z.object({
 });
 export type Hello = z.infer<typeof hello>;
 
+const agentReport = z.object({
+  type: z.literal("agents"),
+  agents: z.array(z.object({ id: z.string(), ready: z.boolean(), detail: z.string() })),
+});
+export type AgentReport = z.infer<typeof agentReport>["agents"];
+
 export const toHub = z.discriminatedUnion("type", [
   hello,
+  agentReport,
   z.object({ type: z.literal("event"), taskId: z.string(), seq: z.number(), event: taskEvent }),
 ]);
 export type ToHub = z.infer<typeof toHub>;

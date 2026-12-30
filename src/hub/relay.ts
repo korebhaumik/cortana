@@ -38,6 +38,9 @@ export class Relay {
         this.#activity.delete(task.id);
         this.#refresh(task, true);
         break;
+      case "settings":
+        this.#refresh(task, false);
+        break;
       case "activity":
         this.#activity.set(task.id, plain(clip(this.#redact(event.text), 150)));
         this.#refresh(task, false);

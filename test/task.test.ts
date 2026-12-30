@@ -105,6 +105,50 @@ describe("tasks", { concurrency: 4 }, () => {
     assert.match(await chat.command("task", { project: "demo", prompt: "SAY hi" }), /at its limit of 1/);
   });
 
+  it("runs each model on its own agent, at the newest version", async (t) => {
+    const { chat } = await setUp(t);
+    await chat.command("task", { project: "demo", prompt: "SAY hi", model: "sol", reasoning: "high" });
+    await until(() => chat.status().includes("· done"), "codex");
+    assert.match(chat.status(), /gpt-6\.10-sol, high/);
+    // This agent has no "high", which has to be said rather than hidden.
+    await chat.command("task", { project: "demo", prompt: "SAY hi", model: "opencode", reasoning: "high" });
+    await until(() => chat.status(2).includes("· done"), "opencode");
+    assert.match(chat.status(2), /free\/model, default/);
+    assert.match(chat.said(2), /free\/model has no high reasoning, so it is using default/);
+    await chat.command("task", { project: "demo", prompt: "SAY hi", model: "helium" });
+    await until(() => finished.test(chat.said(3)), "antigravity");
+    assert.match(chat.said(3), /❌ The agent doesn't offer the model/);
+    assert.match(await chat.command("task", { project: "demo", prompt: "x", model: "gpt-2" }), /I don't know the model/);
+  });
+
+  it("holds a reply for an agent that can't take one mid-task", async (t) => {
+    const { chat } = await setUp(t);
+    await chat.command("task", { project: "demo", prompt: "SLEEP 1.5", model: "opencode" });
+    await until(() => chat.status().includes("Now: sleep"), "the agent to work");
+    await chat.reply("thread-1", "SAY got it");
+    await until(() => finished.test(chat.said()), "the result");
+    assert.match(chat.said(), /can't take messages while it works[\s\S]*✅ got it/);
+  });
+
+  it("says how to sign in when an agent isn't", async (t) => {
+    const env = await setUp(t);
+    await env.worker.close();
+    await disconnected(env.chat);
+    env.worker = env.startWorker({
+      check: async (id) => ({ id, ready: id !== "claude", detail: id === "claude" ? "not signed in. Run: x" : "signed in" }),
+    });
+    const { chat } = env;
+    await connected(chat);
+    let shown = "";
+    const ask = setInterval(async () => (shown = await chat.command("agents")), 20);
+    t.after(() => clearInterval(ask));
+    await until(() => /❌ claude: not signed in\. Run: x\n✅ codex: signed in/.test(shown), "the agent list");
+    clearInterval(ask);
+    await chat.command("task", { project: "demo", prompt: "CRASH" });
+    await until(() => finished.test(chat.said()), "the failure");
+    assert.match(chat.said(), /❌ claude is not signed in\. Run: x/);
+  });
+
   it("ends a task at its time limit", async (t) => {
     const { chat } = await setUp(t, { taskMinutes: 0.02 });
     await chat.command("task", { project: "demo", prompt: "SLEEP 97533" });

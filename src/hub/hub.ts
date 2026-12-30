@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { MODEL_NAMES } from "../agents/profiles.ts";
 import { branchName } from "../branch-name.ts";
 import type { Hello, TaskEvent } from "../protocol.ts";
 import { HubStore, type HubTask } from "../store/hub-store.ts";
@@ -72,6 +73,8 @@ export class Hub {
         return this.#start(command.options);
       case "status":
         return this.#status();
+      case "agents":
+        return this.#agents();
       case "stop":
         return this.#stop(command);
       default:
@@ -82,6 +85,8 @@ export class Hub {
   async #start({ project = "", prompt = "", model = "opus", reasoning = "medium" }: Command["options"]): Promise<string> {
     const worker = this.#link.workers()[0];
     if (!worker) return "No worker is connected. Start one with `cortana worker`.";
+    const name = MODEL_NAMES.find((known) => known === model);
+    if (!name) return `I don't know the model "${plain(model)}". Choose one of: ${MODEL_NAMES.join(", ")}.`;
     if (!prompt.trim()) return "Tell me what to do in `prompt`.";
     if (!worker.projects.includes(project)) {
       const known = worker.projects.map((name) => `\`${name}\``).join(", ") || "none yet";
@@ -97,7 +102,7 @@ export class Hub {
     );
     this.#store.add({ ...task, thread_id: threadId, status_id: messageId });
     const { id: taskId } = task;
-    if (!this.#link.send(worker.host, { type: "start", taskId, project, prompt, branch: branchName(prompt), model, reasoning })) {
+    if (!this.#link.send(worker.host, { type: "start", taskId, project, prompt, branch: branchName(prompt), model: name, reasoning })) {
       this.#fail(this.#store.get(taskId)!, "The worker disconnected before the task could start.");
     }
     return `Started \`${taskId}\` in <#${threadId}>.`;
@@ -107,6 +112,17 @@ export class Hub {
     const workers = this.#link.workers().map((w) => plain(w.host)).join(", ");
     const tasks = this.#store.recent(8).map((t) => `\`${t.id}\` ${t.state} · ${plain(t.project)} · <#${t.thread_id}>`);
     return [`**Worker:** ${workers || "none connected"}`, ...(tasks.length ? tasks : ["No tasks yet."])].join("\n");
+  }
+
+  #agents(): string {
+    const workers = this.#link.workers();
+    if (!workers.length) return "No worker is connected.";
+    return workers
+      .map(({ host }) => {
+        const agents = this.#link.agents(host)?.map((a) => `${a.ready ? "✅" : "❌"} ${a.id}: ${plain(a.detail)}`);
+        return [`**${plain(host)}**`, ...(agents ?? ["Still checking. Try again in a few seconds."])].join("\n");
+      })
+      .join("\n");
   }
 
   #stop({ options, channelId }: Command): string {
@@ -136,6 +152,7 @@ export class Hub {
     if (this.#closing) return;
     if (this.#store.get(taskId)?.host !== host || !this.#store.isNew(taskId, seq)) return;
     if (event.kind === "running") this.#store.setState(taskId, "running", event.branch);
+    if (event.kind === "settings") this.#store.setSettings(taskId, event.model, event.reasoning);
     if (event.kind === "finished") this.#store.setState(taskId, event.state, event.branch);
     this.#relay.show(this.#store.get(taskId)!, event);
   }

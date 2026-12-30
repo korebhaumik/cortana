@@ -2,7 +2,7 @@ import { timingSafeEqual } from "node:crypto";
 import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import { WebSocketServer, type WebSocket } from "ws";
-import { PROTOCOL, toHub, type Hello, type TaskEvent, type ToWorker } from "../protocol.ts";
+import { PROTOCOL, toHub, type AgentReport, type Hello, type TaskEvent, type ToWorker } from "../protocol.ts";
 
 export interface WorkerLinkOptions {
   port: number;
@@ -15,7 +15,7 @@ export interface WorkerLinkOptions {
 /** The hub's end of the worker connection. Listens on this Mac only until several hosts are supported. */
 export class WorkerLink {
   readonly #server: WebSocketServer;
-  readonly #workers = new Map<string, { socket: WebSocket; hello: Hello }>();
+  readonly #workers = new Map<string, { socket: WebSocket; hello: Hello; agents?: AgentReport }>();
 
   private constructor(server: WebSocketServer) {
     this.#server = server;
@@ -54,6 +54,9 @@ export class WorkerLink {
           log?.(`worker ${host} connected`);
           onHello(message);
           link.send(host, { type: "welcome" });
+        } else if (message.type === "agents") {
+          const worker = host && link.#workers.get(host);
+          if (worker && worker.socket === socket) worker.agents = message.agents;
         } else if (host) {
           onEvent(host, message.taskId, message.seq, message.event);
           link.send(host, { type: "ack", taskId: message.taskId, seq: message.seq });
@@ -76,6 +79,11 @@ export class WorkerLink {
 
   workers(): Hello[] {
     return [...this.#workers.values()].map((worker) => worker.hello);
+  }
+
+  /** Undefined until the host has finished checking. */
+  agents(host: string): AgentReport | undefined {
+    return this.#workers.get(host)?.agents;
   }
 
   /** False when the host is not connected. */

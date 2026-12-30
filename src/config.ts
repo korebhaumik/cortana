@@ -19,6 +19,7 @@ export const configSchema = z.object({
     name: z.string().min(1),
     maxTasks: z.number().int().positive().default(1),
     taskMinutes: z.number().positive().default(60),
+    opencodeModel: z.string().default("opencode/deepseek-v4.1-flash-free"),
     projects: z.record(
       z.string().regex(/^[a-z0-9][a-z0-9_-]*$/),
       z.object({ path: z.string(), base: z.string().optional() }),

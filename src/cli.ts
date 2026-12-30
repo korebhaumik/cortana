@@ -3,7 +3,6 @@ import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { z } from "zod";
-import { AGENTS } from "./agents/commands.ts";
 import { configSchema, Home } from "./config.ts";
 import { DiscordChat } from "./hub/discord.ts";
 import { Hub } from "./hub/hub.ts";
@@ -83,7 +82,6 @@ async function main([command, ...args]: string[]): Promise<void> {
         config: worker,
         hubUrl: `ws://127.0.0.1:${hub.port}`,
         key: home.secrets().workerKey,
-        agent: AGENTS.claude,
         database: home.path("worker.db"),
         worktrees: home.path("worktrees"),
         log,

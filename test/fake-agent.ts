@@ -11,6 +11,28 @@ import * as acp from "@agentclientprotocol/sdk";
  *   HIDE <seconds>  the same in its own process group, never cleaned up
  *   PAUSE           wait for a steering message    CRASH        exit
  */
+const select = (id: string, category: string, values: string[]) => ({
+  type: "select" as const,
+  id,
+  category,
+  name: id,
+  currentValue: values[0]!,
+  options: values.map((value) => ({ value, name: value })),
+});
+const levels = ["medium", "low", "high"];
+/** The same shapes the real agents use, with an older version listed first. */
+const OPTIONS: Record<string, acp.SessionConfigOption[]> = {
+  claude: [select("m", "model", ["opus", "haiku"]), select("e", "thought_level", levels), select("p", "mode", ["default"])],
+  codex: [
+    select("m", "model", ["gpt-6.9-sol", "gpt-7.1-astra", "gpt-6.10-sol", "gpt-6-sol"]),
+    select("e", "thought_level", levels),
+    select("p", "mode", ["read-only", "agent"]),
+  ],
+  antigravity: [select("m", "model", ["gemini-4-hydrogen"]), select("p", "mode", ["default"])],
+  opencode: [select("m", "model", ["other/model", "free/model"]), select("e", "thought_level", ["default", "none"]), select("p", "mode", ["build"])],
+};
+const kind = process.argv[2] ?? "claude";
+const configOptions = OPTIONS[kind]!;
 let cwd = "";
 let cancelled = () => {};
 let steered = (_text: string) => {};
@@ -21,16 +43,21 @@ acp
   .onRequest(acp.methods.agent.initialize, () => ({
     protocolVersion: acp.PROTOCOL_VERSION,
     agentCapabilities: { sessionCapabilities: { resume: {} } },
-    _meta: { steering: { supported: true } },
+    _meta: { steering: { supported: kind === "claude" || kind === "codex" } },
   }))
   .onRequest(acp.methods.agent.session.new, ({ params }) => {
     cwd = params.cwd;
-    return { sessionId: "fake-session" };
+    return { sessionId: "fake-session", configOptions };
   })
   .onRequest(acp.methods.agent.session.resume, ({ params }) => {
     cwd = params.cwd;
     appendFileSync(`${cwd}.resumed`, `${params.sessionId}\n`);
-    return {};
+    return { configOptions };
+  })
+  .onRequest(acp.methods.agent.session.setConfigOption, ({ params }) => {
+    const option = configOptions.find((o) => o.id === params.configId);
+    if (option?.type === "select") option.currentValue = String(params.value);
+    return { configOptions };
   })
   .onNotification(acp.methods.agent.session.cancel, () => cancelled())
   .onRequest("_session/steering", (value) => value as acp.PromptRequest, ({ params }) => {
