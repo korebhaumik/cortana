@@ -1,9 +1,13 @@
 import { z } from "zod";
 import { MODEL_NAMES } from "../agents/profiles.ts";
 import { MAX_FACT_LENGTH } from "./memory.ts";
+import { REPEATS } from "./times.ts";
 
 const taskId = z.string().describe("The task's 6-character ID");
 const files = z.array(z.string()).optional().describe("IDs of files from earlier messages to pass along. Files with the current message go along by themselves.");
+
+const at = z.string().describe("When, in the user's local time, like 2026-12-31T09:00. For a repeated one, the first time");
+const repeat = z.enum(REPEATS).optional().describe("Only if it should happen again and again. weekly and monthly keep the day of the first time");
 
 /** Everything Cortana can do. Its session has no other tools. */
 export const TOOLS = {
@@ -21,6 +25,14 @@ export const TOOLS = {
       host: z.string().optional().describe("Only if the user named a Mac, or the work depends on a branch that is on one"),
       files,
     }),
+  },
+  remind: {
+    description: "Reminds the user of something later, with a ping in the alerts channel.",
+    input: z.object({ text: z.string().min(1).max(1500).describe("What the reminder says, addressed to the user"), at, repeat }),
+  },
+  cancel_schedule: {
+    description: "Cancels a reminder, repeats included. To change one, cancel it and make a new one.",
+    input: z.object({ id: z.string().describe("Its ID, from the list in <now>") }),
   },
   message_task: {
     description: "Sends a message to a task's agent. Works while it is running and after it has finished, when it continues on the same branch.",

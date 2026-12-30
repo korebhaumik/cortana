@@ -77,7 +77,7 @@ Cortana picks the model and the Mac, opens a thread, and gives its reason in one
 
 Sonnet and OpenCode run only when you name them.
 
-**Cortana's own session** runs in Claude Code on the hub's Mac, on Opus at medium reasoning, and uses your Claude plan. It can only start, message, stop and list tasks, look up your plan usage, and save facts. It starts a clean session after 40 messages or 6 idle hours and carries a short summary over. If it stops working, it tells you why and offers another model, and the commands below still work.
+**Cortana's own session** runs in Claude Code on the hub's Mac, on Opus at medium reasoning, and uses your Claude plan. It can only start, message, stop and list tasks, set reminders, look up your plan usage, and save facts. It starts a clean session after 40 messages or 6 idle hours and carries a short summary over. If it stops working, it tells you why and offers another model, and the commands below still work.
 
 **Its memory** is `~/.cortana/memory.md`: up to 60 short facts, which you can also edit by hand. It also keeps the last 20 messages. Removing a fact doesn't remove messages that mention it, so those fade out as you keep talking.
 
@@ -85,6 +85,7 @@ Sonnet and OpenCode run only when you name them.
 |---|---|
 | `/task project prompt [model] [reasoning] [host]` | Starts a task and opens a thread. Defaults to Opus at medium reasoning. Part of a host's name is enough, such as `mini`. |
 | `/brain [model] [reasoning]` | Shows or changes the model Cortana itself runs on. `reset` goes back to Opus, medium. |
+| `/schedules [cancel]` | Shows planned reminders, or cancels one by its ID |
 | `/memory` | Shows what Cortana remembers |
 | `/forget fact` | Removes a fact, by its number or some of its words |
 | `/status` | Shows connected hosts and recent tasks |
@@ -100,6 +101,16 @@ Sonnet and OpenCode run only when you name them.
 | `/stop [task]` | Stops a task, or removes it from the queue. Inside its thread, no ID is needed. |
 
 **Plan usage.** `/usage` asks each connected Mac, because each can be signed in to other accounts. The numbers come from the agents' own programs and cover everything you use those plans for, not just Cortana. Looking them up uses none of your plan, and takes a few seconds. OpenCode has no common plan, so it isn't shown.
+
+**Reminders.** Ask in plain words, and it comes to the alerts channel:
+
+- "remind me tomorrow at 9 to call the bank" pings you there.
+
+Things can repeat hourly, daily, on weekdays, weekly or monthly, in the local time of the Mac that runs the hub.
+
+- **To set up the channel,** add `ALERTS_CHANNEL_ID=...` to `.env`, or use `cortana discord --alerts ID`, on each Mac that may run the hub. The bot must be able to see it and write there. Then restart the hub. Without it, or if it can't be reached, alerts go to Cortana's channel. Warnings about sign-ins and new versions go there too.
+- **If the hub was off or asleep,** a missed reminder comes once when it's back, and says when it was due.
+- **Write to Cortana in its own channel.** It doesn't read the alerts channel.
 
 **Voice messages.** Send one in Cortana's channel or in a task's thread, and it counts as if you had typed it. The reply starts with what was heard, so you can correct it. Speech is turned into text on the Mac that runs the hub, by macOS itself, so the recording isn't sent to any other service.
 

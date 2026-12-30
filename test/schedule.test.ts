@@ -1,0 +1,168 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, it } from "node:test";
+import type { HubOptions } from "../src/hub/hub.ts";
+import { Scheduler, type SchedulerOptions } from "../src/hub/scheduler.ts";
+import { nextTime, parseTime, writeTime, type Repeat } from "../src/hub/times.ts";
+import { ScheduleStore } from "../src/store/schedule-store.ts";
+import { FAKE_AGENTS, setUp, until } from "./helpers.ts";
+
+type Test = Parameters<typeof setUp>[0];
+const MINUTE = 60_000;
+const at = (text: string) => parseTime(text)!.getTime();
+
+describe("times", () => {
+  it("reads only real local times", () => {
+    assert.equal(writeTime(parseTime("2026-12-31T09:05")!), "2026-12-31T09:05");
+    for (const wrong of ["2026-02-30T09:00", "2026-12-31T24:00", "2026-12-31T09:60", "tomorrow", "2026-12-31"]) assert.equal(parseTime(wrong), undefined, wrong);
+  });
+
+  it("finds the next repeat, counted from the first time", () => {
+    const next = (first: string, repeat: Repeat, after: string) => writeTime(new Date(nextTime(parseTime(first)!, repeat, at(after))));
+    assert.equal(next("2026-12-30T09:00", "daily", "2026-12-30T08:00"), "2026-12-30T09:00");
+    assert.equal(next("2026-12-30T09:00", "daily", "2026-12-30T09:00"), "2026-12-31T09:00");
+    assert.equal(next("2026-12-30T09:00", "daily", "2027-01-05T12:00"), "2027-01-06T09:00");
+    assert.equal(next("2026-12-30T09:15", "hourly", "2026-12-30T11:20"), "2026-12-30T12:15");
+    assert.equal(next("2027-01-01T09:00", "weekdays", "2027-01-01T09:00"), "2027-01-04T09:00"); // After a Friday.
+    assert.equal(next("2026-12-30T09:00", "weekly", "2026-12-31T00:00"), "2027-01-06T09:00");
+    assert.equal(next("2027-01-31T09:00", "monthly", "2027-02-01T00:00"), "2027-02-28T09:00");
+    assert.equal(next("2027-01-31T09:00", "monthly", "2027-03-01T00:00"), "2027-03-31T09:00"); // February doesn't shorten it for good.
+    // The clock time stays the same in both halves of the year.
+    assert.equal(next("2027-01-10T02:00", "daily", "2027-07-10T12:00"), "2027-07-11T02:00");
+  });
+});
+
+/** A scheduler with a clock you can move. */
+function scheduler(t: Test, more: Partial<SchedulerOptions> = {}) {
+  const dir = mkdtempSync(join(tmpdir(), "cortana-schedule-"));
+  const store = new ScheduleStore(join(dir, "hub.db"));
+  const clock = { now: at("2026-12-30T14:00") };
+  const alerts: string[] = [];
+  const make = () =>
+    new Scheduler({
+      store,
+      alert: async (text, notify) => void alerts.push(`${notify ? "🔔 " : ""}${text}`),
+      redact: (text) => text,
+      mayAct: () => true,
+      act: (work) => work(),
+      log: () => {},
+      now: () => clock.now,
+      ...more,
+    });
+  const made = make();
+  t.after(async () => {
+    await made.close();
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  /** Moves the clock and lets everything due happen. */
+  const to = async (time: string, which = made) => {
+    clock.now = at(time);
+    which.check();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  };
+  return { made, make, store, alerts, to };
+}
+const remind = (text: string) => ({ kind: "reminder" as const, text });
+
+describe("the scheduler", () => {
+  it("reminds once, or again and again", async (t) => {
+    const { made, alerts, to } = scheduler(t);
+    assert.match(made.add("Call", remind("Call the bank"), "2026-12-30T15:00"), /Scheduled: `\w{6}` ⏰ Call · <t:\d+:f>/);
+    assert.match(made.add("Water", remind("Water"), "2026-12-30T09:00", "daily"), /daily, next/); // Its first time is tomorrow.
+    await to("2026-12-30T14:59");
+    assert.deepEqual(alerts, []);
+    await to("2026-12-30T15:00");
+    await to("2026-12-30T15:01");
+    assert.deepEqual(alerts, ["🔔 ⏰ Call the bank"]);
+    await to("2026-12-31T09:00");
+    await to("2027-01-01T09:00");
+    assert.deepEqual(alerts.slice(1), ["🔔 ⏰ Water", "🔔 ⏰ Water"]);
+    assert.equal(made.list().length, 1);
+  });
+
+  it("refuses times it can't use", (t) => {
+    const { made } = scheduler(t);
+    assert.match(made.add("x", remind("x"), "2026-12-30T13:00"), /That time has passed. It is 2026-12-30T14:00 now/);
+    assert.match(made.add("x", remind("x"), "soon"), /isn't a time/);
+    assert.match(made.add("x", remind("x"), undefined, "daily"), /Give the first time/);
+    assert.match(made.cancel("nope"), /no schedule/);
+    assert.deepEqual(made.list(), []);
+  });
+
+  it("gives a missed reminder once, and says when it was due", async (t) => {
+    const { made, alerts, to } = scheduler(t);
+    made.add("Water", remind("Water"), "2026-12-30T15:00", "daily");
+    await to("2027-01-02T10:00");
+    assert.equal(alerts.length, 1);
+    assert.match(alerts[0]!, /Water \(It was due <t:\d+:f>\.\)/);
+    assert.equal(made.list().length, 1);
+  });
+
+  it("keeps a reminder until Discord takes it", async (t) => {
+    let down = true;
+    const sent: string[] = [];
+    const { made, to } = scheduler(t, { alert: async (text) => { if (down) throw new Error("down"); sent.push(text); } });
+    made.add("Call", remind("Call"), "2026-12-30T15:00");
+    await to("2026-12-30T15:00");
+    down = false;
+    await to("2026-12-30T15:01");
+    await to("2026-12-30T15:02");
+    assert.deepEqual(sent, ["⏰ Call"]);
+  });
+
+  it("does nothing once another hub may be active", async (t) => {
+    let active = false;
+    const { made, alerts, to } = scheduler(t, { mayAct: () => active });
+    made.add("Call", remind("Call"), "2026-12-30T15:00");
+    await to("2026-12-30T15:00");
+    assert.deepEqual(alerts, []);
+    active = true;
+    await to("2026-12-30T15:01");
+    assert.equal(alerts.length, 1);
+  });
+});
+
+/** A real hub whose session is run by the fake agent. */
+async function withBrain(t: Test) {
+  const options: Partial<HubOptions> = { scheduleEveryMs: 30 };
+  const env = await setUp(t, {}, undefined, options);
+  const { port } = env.hub;
+  await env.hub.close();
+  options.brain = { dir: join(env.dir, "brain"), socket: join(env.dir, "c.sock"), agents: FAKE_AGENTS };
+  env.hub = await env.startHub(port);
+  for (const end = Date.now() + 5000; !(await env.chat.command("status")).startsWith("**Connected:** air"); ) {
+    if (Date.now() > end) throw new Error("the worker never came back");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  const ask = async (tool: string, input: object) => {
+    const before = env.chat.posts.length;
+    await env.chat.reply("main", `TOOL ${tool} ${JSON.stringify(input)}`);
+    await until(() => env.chat.posts.length > before, `an answer about ${tool}`);
+    return env.chat.posts.slice(before).join("\n");
+  };
+  return { ...env, ask };
+}
+const now = () => writeTime(new Date());
+const later = () => writeTime(new Date(Date.now() + 3 * 24 * 60 * MINUTE));
+
+describe("schedules in the hub", { concurrency: 4 }, () => {
+  it("reminds you in the alerts channel, lists what is planned and cancels it", async (t) => {
+    const { chat, ask } = await withBrain(t);
+    await ask("remind", { text: "Stretch. The key is sk-abcdefghijklmnopqrstuvwx", at: now() });
+    await until(() => chat.alerts.length === 1, "the reminder");
+    assert.equal(chat.alerts[0], "🔔 ⏰ Stretch. The key is [hidden]");
+    const id = /`(\w{6})`/.exec(await ask("remind", { text: "Renew the passport", at: later(), repeat: "monthly" }))![1]!;
+    assert.match(await chat.command("schedules"), new RegExp(`\`${id}\` ⏰ Renew the passport · monthly, next`));
+    // A key at the cut must not stay half visible.
+    await ask("remind", { text: `${"x ".repeat(42)}sk-abcdefghijklmnopqrstuvwx`, at: later() });
+    const listed = await chat.command("schedules");
+    assert.ok(listed.includes("hidden") && !listed.includes("sk-a"), listed);
+    await chat.command("schedules", { cancel: /`(\w{6})` ⏰ x/.exec(listed)![1]! });
+    assert.match(await ask("cancel_schedule", { id }), /Cancelled: Renew the passport/);
+    assert.equal(await chat.command("schedules"), "Nothing is scheduled.");
+    assert.match(await ask("remind", { text: "x", at: "later" }), /isn't a time/);
+  });
+});

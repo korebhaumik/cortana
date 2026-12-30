@@ -18,6 +18,8 @@ export interface Chat {
   send(threadId: string, text: string, files?: TextFile[]): Promise<void>;
   /** Posts in the main channel. */
   post(text: string): Promise<void>;
+  /** Posts in the alerts channel, or the main one if there is none. It can notify you. */
+  alert(text: string, notify?: boolean): Promise<void>;
   /** Shows that Cortana is writing in the main channel, for about 10 seconds. */
   typing(): Promise<void>;
   /** Posts a message with buttons, in a thread or else the main channel, and returns its ID. It can notify you. */

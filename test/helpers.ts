@@ -102,6 +102,13 @@ export class FakeChat implements Chat {
   async post(text: string) {
     this.posts.push(text);
   }
+  /** What went to the alerts channel, with a ping marked by a bell. */
+  alerts: string[] = [];
+  refusesAlerts = false;
+  async alert(text: string, notify = false) {
+    if (this.refusesAlerts) throw new Error("Discord is down");
+    this.alerts.push(`${notify ? "🔔 " : ""}${text}`);
+  }
   async typing() {}
   files: TextFile[] = [];
   async send(threadId: string, text: string, files: TextFile[] = []) {

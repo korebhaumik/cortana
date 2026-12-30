@@ -32,8 +32,8 @@ function discord(changes: Record<string, unknown> = {}) {
 
 describe("cortana doctor", () => {
   it("finds what is wrong with the bot", async () => {
-    const check = async (changes?: Record<string, unknown>) => {
-      const findings = await checkDiscord("token", PLACE, discord(changes));
+    const check = async (changes?: Record<string, unknown>, place: Parameters<typeof checkDiscord>[1] = PLACE) => {
+      const findings = await checkDiscord("token", place, discord(changes));
       return findings.filter(({ level }) => level === "bad").map(({ text }) => text).join("; ");
     };
     assert.equal(await check(), "");
@@ -41,9 +41,12 @@ describe("cortana doctor", () => {
     assert.match(await check({ "/users/@me": new Error("offline") }), /Can't reach Discord/);
     assert.match(await check({ "/applications/@me": { flags: 0 } }), /Message Content Intent is off/);
     assert.match(await check({ "/channels/2": { type: 2, guild_id: "1" } }), /not a normal text channel/);
-    assert.match(await check({ "/channels/2": Object.assign(new Error("no"), { status: 403 }) }), /can't see the server or the channel/);
+    assert.match(await check({ "/channels/2": Object.assign(new Error("no"), { status: 403 }) }), /can't see Cortana's channel/);
     const hidden = { type: 0, guild_id: "1", permission_overwrites: [{ id: "1", allow: "0", deny: String(P.AttachFiles | P.SendMessagesInThreads) }] };
     assert.match(await check({ "/channels/2": hidden }), /lacks: Send Messages In Threads, Attach Files$/);
+    const alerts = { ...PLACE, alertsChannelId: "4" };
+    assert.equal(await check({ "/channels/4": { type: 0, guild_id: "1" } }, alerts), "");
+    assert.match(await check({ "/channels/4": Object.assign(new Error("no"), { status: 403 }) }, alerts), /can't see the alerts channel/);
   });
 
   it("works out permissions in Discord's order", () => {
@@ -78,12 +81,12 @@ describe("cortana doctor", () => {
 it("warns about a login that is about to end, once a day", async (t) => {
   const expires = new Date(Date.now() + 3.5 * 86_400_000).toISOString();
   const env = await setUp(t, {}, undefined, {}, { check: async (id) => ({ id, ready: true, detail: "signed in", ...(id === "claude" ? { expires } : {}) }) });
-  await until(() => env.chat.posts.length === 1, "the warning");
-  assert.match(env.chat.posts[0]!, /On \*\*air\*\*, the claude login is listed as expiring in 3 days\. To renew it, run `claude auth login`/);
+  await until(() => env.chat.alerts.length === 1, "the warning");
+  assert.match(env.chat.alerts[0]!, /On \*\*air\*\*, the claude login is listed as expiring in 3 days\. To renew it, run `claude auth login`/);
   await env.worker.close();
   env.worker = env.startWorker();
   await new Promise((resolve) => setTimeout(resolve, 800));
-  assert.equal(env.chat.posts.length, 1);
+  assert.equal(env.chat.alerts.length, 1);
 });
 
 describe("new versions of Claude's adapter", () => {
@@ -127,26 +130,26 @@ describe("new versions of Claude's adapter", () => {
     active = false;
     latest = "0.10.0";
     await more();
-    assert.deepEqual(chat.posts, []);
+    assert.deepEqual(chat.alerts, []);
     active = true;
-    await until(() => chat.posts.length === 1, "the notice");
-    assert.match(chat.posts[0]!, /Version 0\.10\.0 of Claude's adapter is out, and Cortana has 0\.9\.1.*`bun update --latest @agentclientprotocol\/claude-agent-acp`.*`bun run cortana restart`/);
+    await until(() => chat.alerts.length === 1, "the notice");
+    assert.match(chat.alerts[0]!, /Version 0\.10\.0 of Claude's adapter is out, and Cortana has 0\.9\.1.*`bun update --latest @agentclientprotocol\/claude-agent-acp`.*`bun run cortana restart`/);
     await more();
-    assert.equal(chat.posts.length, 1);
+    assert.equal(chat.alerts.length, 1);
     latest = "0.11.0";
     await more();
-    assert.equal(chat.posts.length, 1);
+    assert.equal(chat.alerts.length, 1);
     const database = new DatabaseSync(join(dir, "hub.db"));
     const daysAgo = (days: number) => database.prepare("UPDATE warnings SET at = ? WHERE name = 'claude adapter'").run(Date.now() - days * 86_400_000);
     daysAgo(6);
     await more();
-    assert.equal(chat.posts.length, 1);
+    assert.equal(chat.alerts.length, 1);
     daysAgo(8);
     database.close();
-    await until(() => chat.posts.length === 2, "the notice a week later");
-    assert.match(chat.posts[1]!, /Version 0\.11\.0/);
+    await until(() => chat.alerts.length === 2, "the notice a week later");
+    assert.match(chat.alerts[1]!, /Version 0\.11\.0/);
     latest = "offline";
     await until(() => lines.some((line) => /could not check for a new Claude adapter: offline/.test(line)), "the reason in the log");
-    assert.equal(chat.posts.length, 2);
+    assert.equal(chat.alerts.length, 2);
   });
 });
