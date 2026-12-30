@@ -36,7 +36,7 @@ Discord ── hub ──────── WebSocket ──┬── worker (th
 | `src/worker/worker.ts` | The connection to the hub |
 | `src/worker/runner.ts` | The task queue and each task's run |
 | `src/worker/git.ts`, `pull-request.ts`, `files.ts` | Worktrees and diffs, publishing, attachments |
-| `src/agents/` | Starting agents, sessions, models, questions and sign-in checks |
+| `src/agents/` | Starting agents, sessions, models, questions, and checks of sign-ins and of the adapter's version |
 | `src/store/` | SQLite storage for the hub, the worker and Cortana's session |
 | `src/service.ts`, `doctor.ts` | Background programs at login, and setup checks |
 

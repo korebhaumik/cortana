@@ -7,6 +7,7 @@ import { promisify } from "node:util";
 import { WebSocket } from "ws";
 import { agentEnv, type AgentId } from "./agents/commands.ts";
 import { checkAgent, daysLeft } from "./agents/readiness.ts";
+import { adapterVersions, updateCommand } from "./agents/updates.ts";
 import { runsCompiled } from "./compiled.ts";
 import { discordFrom, type Home } from "./config.ts";
 import { checkDiscord } from "./hub/discord-check.ts";
@@ -42,10 +43,11 @@ export async function examine(home: Home, services: Services): Promise<[string, 
   }
   const { discordToken, workerKey } = secrets;
   const { hub, port } = { hub: config.worker.hub, port: config.hub.port };
-  const [discord, connection, agents, projects, background, tools] = await Promise.all([
+  const [discord, connection, agents, adapter, projects, background, tools] = await Promise.all([
     discordToken && place ? checkDiscord(discordToken, place) : hub ? [] : [bad("Discord isn't set up. Run: cortana discord")],
     checkHubs([hub ?? "127.0.0.1", ...otherHubs(home.path("worker.db"))].map((place) => hubUrl(place, port)), workerKey, hub),
     checkAgents(),
+    checkAdapter(),
     Promise.all(Object.entries(config.worker.projects).map(([name, project]) => checkProject(name, project))),
     checkBackground(services, !!discordToken),
     checkGitHub(),
@@ -53,7 +55,7 @@ export async function examine(home: Home, services: Services): Promise<[string, 
   return [
     ["This Mac", [checkBun(), ...background, tailscaleAddress() ? ok("Tailscale is on") : note("Tailscale is off, so other Macs can't connect"), connection]],
     ...(discord.length ? ([["Discord", discord]] as [string, Finding[]][]) : []),
-    ["Agents", agents],
+    ["Agents", [...agents, adapter]],
     ["Projects", [...(projects.length ? projects.flat() : [note("There are none yet. Add one with: cortana project NAME FOLDER")]), tools]],
   ];
 }
@@ -106,6 +108,16 @@ async function checkAgents(): Promise<Finding[]> {
     const until = expires ? `, until ${new Date(expires).toLocaleDateString("en-GB", { dateStyle: "long" })} unless it renews itself` : "";
     return ready && !(expires && daysLeft(expires) < 7) ? ok(`${id}: ${detail}${until}`) : note(`${id}: ${detail}`);
   });
+}
+
+export async function checkAdapter(versions = adapterVersions): Promise<Finding> {
+  try {
+    const { installed, latest, outdated } = await versions();
+    if (!outdated) return ok(`Claude's adapter ${installed} is the newest`);
+    return note(`Claude's adapter ${latest} is out, and this Mac has ${installed}. In Cortana's folder, run: ${updateCommand}`);
+  } catch (error) {
+    return note(`Can't check for a new version of Claude's adapter: ${message(error)}`);
+  }
 }
 
 export async function checkProject(name: string, { path, base }: { path: string; base?: string | undefined }): Promise<Finding[]> {

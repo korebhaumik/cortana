@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { PermissionFlagsBits as P, type REST } from "discord.js";
-import { checkBun, checkHub, checkProject, guarded } from "../src/doctor.ts";
+import { adapterVersions, isNewer } from "../src/agents/updates.ts";
+import { checkAdapter, checkBun, checkHub, checkProject, guarded } from "../src/doctor.ts";
 import { checkDiscord, permissionsIn } from "../src/hub/discord-check.ts";
 import { KEY, setUp, until } from "./helpers.ts";
 
@@ -82,4 +83,59 @@ it("warns about a login that is about to end, once a day", async (t) => {
   env.worker = env.startWorker();
   await new Promise((resolve) => setTimeout(resolve, 800));
   assert.equal(env.chat.posts.length, 1);
+});
+
+describe("new versions of Claude's adapter", () => {
+  const npm = (body: unknown, status = 200) => async () => new Response(JSON.stringify(body), { status });
+
+  it("compares what is installed with npm", async (t) => {
+    const dir = mkdtempSync(join(tmpdir(), "cortana-adapter-"));
+    t.after(() => rmSync(dir, { recursive: true }));
+    const file = join(dir, "package.json");
+    writeFileSync(file, '{ "version": "0.9.1" }');
+    assert.deepEqual(await adapterVersions(npm({ version: "0.10.0" }), file), { installed: "0.9.1", latest: "0.10.0", outdated: true });
+    writeFileSync(file, '{ "version": "0.10.0" }'); // Updated while Cortana runs.
+    assert.equal((await adapterVersions(npm({ version: "0.10.0" }), file)).outdated, false);
+    assert.deepEqual([["1.0.0", "0.99.9"], ["0.10.0", "0.9.9"], ["0.9.9", "0.10.0"], ["0.1.2", "0.1.2-preview.3"]].map(([a, b]) => isNewer(a!, b!)), [true, true, false, false]);
+    await assert.rejects(adapterVersions(npm({}, 503), file), /npm answered 503/);
+    await assert.rejects(adapterVersions(npm({ version: "1.0.0`; rm -r x" }), file));
+    assert.match((await adapterVersions(npm({ version: "0.0.1" }))).installed, /^\d+\.\d+\.\d+/); // The real package.
+  });
+
+  it("shows in doctor", async () => {
+    const versions = { installed: "0.9.1", latest: "0.10.0" };
+    assert.deepEqual(await checkAdapter(async () => ({ ...versions, installed: "0.10.0", outdated: false })), { level: "ok", text: "Claude's adapter 0.10.0 is the newest" });
+    const old = await checkAdapter(async () => ({ ...versions, outdated: true }));
+    assert.deepEqual([old.level, /0\.10\.0 is out, and this Mac has 0\.9\.1.*bun update --latest/.test(old.text)], ["note", true]);
+    assert.match((await checkAdapter(async () => { throw new Error("offline"); })).text, /Can't check.*offline/);
+  });
+
+  it("are announced once each, and only by the hub that is active", async (t) => {
+    let latest = "0.9.1";
+    let active = true;
+    let checks = 0;
+    const lines: string[] = [];
+    const adapter = async () => {
+      checks++;
+      if (latest === "offline") throw new Error("offline");
+      return { installed: "0.9.1", latest, outdated: latest !== "0.9.1" };
+    };
+    const more = async () => { const seen = checks; await until(() => checks > seen + 2, "more checks"); };
+    const { chat } = await setUp(t, {}, undefined, { adapter, checkAdapterMs: 20, mayAct: () => active, log: (line) => lines.push(line) });
+    await more();
+    active = false;
+    latest = "0.10.0";
+    await more();
+    assert.deepEqual(chat.posts, []);
+    active = true;
+    await until(() => chat.posts.length === 1, "the notice");
+    assert.match(chat.posts[0]!, /Version 0\.10\.0 of Claude's adapter is out, and Cortana has 0\.9\.1.*`bun update --latest @agentclientprotocol\/claude-agent-acp`.*`bun run cortana restart`/);
+    await more();
+    assert.equal(chat.posts.length, 1);
+    latest = "0.11.0";
+    await until(() => chat.posts.length === 2, "the next version");
+    latest = "offline";
+    await until(() => lines.some((line) => /could not check for a new Claude adapter: offline/.test(line)), "the reason in the log");
+    assert.equal(chat.posts.length, 2);
+  });
 });

@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { z } from "zod";
 import { checkAgent } from "./agents/readiness.ts";
+import { adapterVersions } from "./agents/updates.ts";
 import { examine, ICON } from "./doctor.ts";
 import { Awake } from "./awake.ts";
 import { Build } from "./compiled.ts";
@@ -108,6 +109,7 @@ async function main([command, ...args]: string[]): Promise<void> {
             owner: discord,
             port: hub.port,
             local: { name: worker.name, key: workerKey },
+            adapter: () => adapterVersions(),
             address: tailscaleAddress,
             secrets: [discordToken, workerKey],
             database,
