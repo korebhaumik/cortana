@@ -175,6 +175,7 @@ export async function setUp(
         config: { name, maxTasks: 1, workOnBattery: false, taskMinutes: 1, opencodeModel: "free/model", projects: { demo: { path: copy } }, ...config },
         database: join(home, "worker.db"),
         worktrees: join(home, "worktrees"),
+        personal: join(home, "personal"),
         attachments: join(home, "attachments"),
         ...more,
       });
@@ -204,6 +205,7 @@ export async function setUp(
       key: KEY,
       database: join(dir, "worker.db"),
       worktrees: join(dir, "worktrees"),
+      personal: join(dir, "personal"),
       attachments: join(dir, "attachments"),
       retryMs: 50,
       ...options,

@@ -3,7 +3,7 @@ import { MODEL_NAMES, profileFor, REVIEW_MODELS } from "../agents/profiles.ts";
 import { daysLeft, signInCommand } from "../agents/readiness.ts";
 import { updateCommand, type AdapterVersions } from "../agents/updates.ts";
 import { branchName } from "../branch-name.ts";
-import { PROTOCOL, type AnswerMessage, type Condition, type FileLink, type FinalState, type Hello, type JoinReply, type JoinRequest, type TaskEvent, type TaskStart } from "../protocol.ts";
+import { PERSONAL, PROTOCOL, type AnswerMessage, type Condition, type FileLink, type FinalState, type Hello, type JoinReply, type JoinRequest, type TaskEvent, type TaskStart } from "../protocol.ts";
 import { HubStore, threadOf, type HubTask, type TaskKind } from "../store/hub-store.ts";
 import { BrainStore } from "../store/brain-store.ts";
 import { ScheduleStore } from "../store/schedule-store.ts";
@@ -358,6 +358,7 @@ export class Hub {
     if (review && !REVIEW_MODELS.some((known) => known === name)) {
       return `${name} can't be kept from editing, so it can't review. Use one of: ${REVIEW_MODELS.join(", ")}.`;
     }
+    if (review && project === PERSONAL) return "The personal space has no branches, so there is nothing to review.";
     const { agent } = profileFor(name, "");
     const usual = this.#store.usualHost(project);
     const choice = chooseHost(this.#hostViews(), { project, agent, host: named, usual });
@@ -386,6 +387,7 @@ export class Hub {
     const author = this.#store.get(id.trim());
     if (!author) return "There's no task with that ID.";
     if (author.kind === "review") return "That task is a review itself.";
+    if (author.project === PERSONAL) return "That task ran in the personal space, which has no branches, so there is nothing to review.";
     if (!author.branch) return "That task has no branch to review yet.";
     if (author.state === "running" || author.state === "queued") return `\`${author.id}\` is still ${author.state}. Review it once it's done.`;
     if (this.#store.reviewsOf(author.id).length) return "A review of that task is already under way.";
@@ -794,7 +796,7 @@ export class Hub {
   }
 
   #startNow({ title, kind, review_of, branch, ...task }: TaskRequest, files: FileLink[], scheduled?: string): string | Promise<string> {
-    if (kind !== "review") return this.#start(task, { kind, title, files, scheduled, note: kind === "light" ? KEEP_SMALL : "" });
+    if (kind !== "review") return this.#start(task, { kind, title, files, scheduled, note: kind === "light" && task.project !== PERSONAL ? KEEP_SMALL : "" });
     return review_of ? this.#review(review_of, task) : this.#start(task, { kind, title, files, scheduled, review: branch ? { branch } : {} });
   }
 
@@ -858,12 +860,15 @@ export class Hub {
     const hosts = this.#hostViews();
     const projects = new Map<string, string[]>();
     for (const host of hosts) for (const name of host.projects) projects.set(name, [...(projects.get(name) ?? []), host.name]);
+    const personal = projects.get(PERSONAL);
+    projects.delete(PERSONAL);
     const active = this.#store.active();
     const scheduled = this.#scheduler.list();
     return [
       `You run on: ${this.#options.local.name}`,
       `Time: ${new Date().toLocaleString("en-GB", { dateStyle: "full", timeStyle: "short" })} (${writeTime(new Date())})`,
       `Projects: ${[...projects].map(([name, on]) => `${name} (on ${on.join(", ")})`).join("; ") || "none available"}`,
+      `Personal space: ${personal ? `on ${personal.join(", ")}` : "not available"}`,
       "Macs:",
       ...hosts.map((host) => {
         if (!host.online) return `- ${host.name}: offline`;
@@ -1083,7 +1088,7 @@ const reasonOf = (error: unknown) => (error instanceof Error ? error.message : "
 const MOVING = "I'm just moving to another Mac. Try again in a minute.";
 
 const RESUME =
-  "You were interrupted because this Mac or its worker restarted. Check what is already done in your worktree, then carry on from there and finish the task.";
+  "You were interrupted because this Mac or its worker restarted. Check what is already done, then carry on from there and finish the task.";
 
 const KEEP_SMALL =
   "\n\nThis is meant to be a small change. If it turns out to need much more than that, stop before making it and explain what it would take.";

@@ -3,6 +3,9 @@ import { MODEL_NAMES } from "./agents/profiles.ts";
 
 export const PROTOCOL = 8;
 
+/** Every Mac has this space for work that belongs to no project. It is a plain folder, so there are no branches. */
+export const PERSONAL = "personal";
+
 const finalStates = ["done", "failed", "stopped", "interrupted"] as const;
 export type FinalState = (typeof finalStates)[number];
 export type TaskState = "queued" | "running" | FinalState;

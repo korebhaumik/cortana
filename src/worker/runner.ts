@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import type { Hold } from "../awake.ts";
+import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { AgentCommand, AgentId } from "../agents/commands.ts";
 import { profileFor, reviewProfileFor } from "../agents/profiles.ts";
@@ -7,7 +8,7 @@ import type { Readiness } from "../agents/readiness.ts";
 import type { Answer, Question } from "../agents/questions.ts";
 import { AgentSession, nextText } from "../agents/session.ts";
 import type { WorkerConfig } from "../config.ts";
-import type { AnswerMessage, FileLink, FinalState, TaskEvent, TaskStart } from "../protocol.ts";
+import { PERSONAL, type AnswerMessage, type FileLink, type FinalState, type TaskEvent, type TaskStart } from "../protocol.ts";
 import type { WorkerStore, WorkerTask } from "../store/worker-store.ts";
 import { DESCRIBE, openPullRequest, type PullRequest } from "./pull-request.ts";
 import { saveFiles, type Fetch } from "./files.ts";
@@ -26,6 +27,11 @@ const brief = (branch: string, request: string, asks: keyof typeof HOW_TO_ASK) =
 
 ---
 You are working unattended in your own git worktree, on the branch ${branch}. Do the work, run the relevant checks, and commit it on this branch with a brief Conventional Commits message. Don't push, switch branches or open a pull request: Cortana does that, and keeps the pull request's description up to date. ${HOW_TO_ASK[asks]} Finish with a short summary of what changed and how you checked it.`;
+
+const personalBrief = (request: string, asks: keyof typeof HOW_TO_ASK) => `${request}
+
+---
+You are working unattended in the user's personal space, a plain folder for work that belongs to no project. Don't use git here. Give the answer itself in your final message, which is all the user sees. Only create files if the request needs them. Put them in a folder of their own with a clear name, and say where they are. Other tasks share this space, so leave files that aren't yours alone unless the request is about them. ${HOW_TO_ASK[asks]}`;
 
 const reviewBrief = (request: string, base: string, branch?: string | null) => `${request}
 
@@ -65,6 +71,7 @@ export interface RunnerOptions {
   agents: Record<AgentId, AgentCommand>;
   check(id: AgentId): Promise<Readiness>;
   worktrees: string;
+  personal: string;
   attachments: string;
   fetch?: Fetch;
   gh?: string;
@@ -95,10 +102,10 @@ export class Runner {
   }
 
   start(request: TaskStart): void {
-    const { store, config } = this.#options;
+    const { store } = this.#options;
     if (store.get(request.taskId)) return; // Already have it: never do the same work twice.
     store.add({ ...request, id: request.taskId, wanted: request.branch }, request.review);
-    if (!Object.hasOwn(config.projects, request.project)) {
+    if (!this.#has(request.project)) {
       return this.#finish(request.taskId, "failed", `This host has no project called "${request.project}".`);
     }
     if (!request.files?.length) return this.#queued(request.taskId);
@@ -109,6 +116,10 @@ export class Runner {
       if (text) store.addPending(request.taskId, text);
       this.#queued(request.taskId);
     });
+  }
+
+  #has(project: string): boolean {
+    return project === PERSONAL || Object.hasOwn(this.#options.config.projects, project);
   }
 
   /** Saves attachments, and adds where they are to the message. */
@@ -122,7 +133,7 @@ export class Runner {
   }
 
   async message(taskId: string, words: string, files: FileLink[] = []): Promise<void> {
-    const { store, config, emit } = this.#options;
+    const { store, emit } = this.#options;
     if (!store.get(taskId)) return;
     let text = words;
     const earlier = this.#arriving.get(taskId);
@@ -153,7 +164,7 @@ export class Runner {
       store.addPending(taskId, text);
       return emit(taskId, { kind: "notice", text: "Added. The agent gets it when this task starts." });
     }
-    if (!task.path && !Object.hasOwn(config.projects, task.project)) {
+    if (!task.path && !this.#has(task.project)) {
       return emit(taskId, { kind: "notice", text: `This host has no project called "${task.project}".` });
     }
     store.enqueue(taskId, text);
@@ -251,16 +262,20 @@ export class Runner {
     this.#options.awake?.hold(runs.some((run) => !run.question) ? "always" : runs.length ? "plugged in" : undefined);
   }
 
-  /** Makes the worktree if this is the first run, and returns what to tell the agent. */
+  /** Makes the worktree, or the personal space, if this is the first run, and returns what to tell the agent. */
   async #prepare(task: WorkerTask, asks: keyof typeof HOW_TO_ASK): Promise<string> {
-    const { store, config, worktrees } = this.#options;
+    const { store, config, worktrees, personal } = this.#options;
     const review = reviewOf(task);
     let { branch, base } = task;
     const again = !!task.path && !!task.session_id;
     // The branch being reviewed: another task's, or one that was named.
     const reviewed = review && (review.task ? store.get(review.task)?.branch : review.branch);
     if (review?.task && !reviewed) throw new Error("This Mac doesn't have the work to review.");
-    if (!task.path) {
+    if (task.project === PERSONAL) {
+      if (review) throw new Error("The personal space has no branches to review.");
+      await mkdir(personal, { recursive: true, mode: 0o700 });
+      store.setWorktree(task.id, { path: personal, branch: null, base: null });
+    } else if (!task.path) {
       const project = Object.hasOwn(config.projects, task.project) && config.projects[task.project];
       if (!project) throw new Error(`This host has no project called "${task.project}".`);
       // One at a time, so two tasks can't pick the same branch name.
@@ -280,7 +295,8 @@ export class Runner {
     if (again && reviewed) return reviewAgain(pending ?? "Continue.", base!, await moveReviewTree(task.path!, reviewed));
     if (task.session_id) return pending ?? "Continue.";
     const request = pending ? `${task.prompt}\n\n${pending}` : task.prompt;
-    return review ? reviewBrief(request, base!, reviewed) : brief(branch!, request, asks);
+    if (review) return reviewBrief(request, base!, reviewed);
+    return branch ? brief(branch, request, asks) : personalBrief(request, asks);
   }
 
   async #execute(taskId: string, run: Run): Promise<void> {
@@ -346,12 +362,12 @@ export class Runner {
         }
         if (reason !== "end_turn" && !run.ending) failure = `The agent stopped early (${reason}).`;
         next = run.waiting.shift();
-        if (next === undefined && !failure && !reminded && !readOnly && (await summarize(worktreeOf(task))).uncommitted > 0) {
+        if (next === undefined && !failure && !reminded && task.branch && (await summarize(worktreeOf(task))).uncommitted > 0) {
           reminded = true;
           next = run.waiting.shift() ?? COMMIT_REMINDER;
         }
       }
-      if (!failure && !run.ending && !readOnly) {
+      if (!failure && !run.ending && task.branch) {
         run.finishing = true;
         summary = text.trim();
         pr = await this.#pullRequest(store.get(taskId)!, run, async () => {

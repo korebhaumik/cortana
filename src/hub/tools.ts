@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { MODEL_NAMES } from "../agents/profiles.ts";
+import { PERSONAL } from "../protocol.ts";
 import { MAX_FACT_LENGTH } from "./memory.ts";
 import { REPEATS } from "./times.ts";
 
@@ -12,9 +13,9 @@ const repeat = z.enum(REPEATS).optional().describe("Only if it should happen aga
 /** Everything Cortana can do. Its session has no other tools. */
 export const TOOLS = {
   start_task: {
-    description: "Starts a coding agent on its own branch, in a new thread. Returns the task's ID, Mac and thread, or why it can't start.",
+    description: "Starts an agent in a new thread, on its own branch of a project or in the personal space. Returns the task's ID, Mac and thread, or why it can't start.",
     input: z.object({
-      project: z.string(),
+      project: z.string().describe(`The project's name, or "${PERSONAL}" for work that belongs to none`),
       title: z.string().max(80).describe('What the task does, in 3 to 7 words, like "Fix login redirect". Names the thread and branch.'),
       prompt: z.string().describe("Everything the agent needs. It sees nothing else of this conversation."),
       kind: z.enum(["light", "heavy", "review"]),

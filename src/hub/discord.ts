@@ -31,8 +31,8 @@ const hostOption = (o: SlashCommandStringOption) => o.setName("host").setDescrip
 export const COMMANDS = [
   new SlashCommandBuilder()
     .setName("task")
-    .setDescription("Give a coding agent a task on its own branch")
-    .addStringOption((o) => o.setName("project").setDescription("Project name").setRequired(true))
+    .setDescription("Give an agent a task")
+    .addStringOption((o) => o.setName("project").setDescription("Project name, or personal for work outside projects").setRequired(true))
     .addStringOption((o) => o.setName("prompt").setDescription("What to do").setRequired(true))
     .addStringOption((o) => o.setName("model").setDescription("Default: opus").addChoices(...choices([...MODEL_NAMES])))
     .addStringOption((o) => o.setName("reasoning").setDescription("Default: medium").addChoices(...choices(REASONING)))

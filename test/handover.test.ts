@@ -153,7 +153,7 @@ async function twoMacs(t: TestContext) {
     workers.push(
       new Worker({
         config: { name, maxTasks: 2, workOnBattery: false, taskMinutes: 1, opencodeModel: "free/model", projects: { [name]: { path: repo } } },
-        hubUrl: `ws://127.0.0.1:${airPort}`, key, agents: FAKE_AGENTS, retryMs: 30, database: join(dir, "worker.db"), worktrees: join(dir, "trees"), attachments: join(dir, "files"),
+        hubUrl: `ws://127.0.0.1:${airPort}`, key, agents: FAKE_AGENTS, retryMs: 30, database: join(dir, "worker.db"), worktrees: join(dir, "trees"), personal: join(dir, "personal"), attachments: join(dir, "files"),
         power: async () => ({ portable: false, onBattery: false }), check: async (id) => ({ id, ready: true, detail: "signed in" }),
       }),
     );

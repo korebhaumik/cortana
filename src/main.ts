@@ -16,6 +16,7 @@ import { transcriber } from "./hub/voice.ts";
 import { isLocked, lock } from "./lock.ts";
 import { ROLES, Services, trimLog, type Role } from "./service.ts";
 import { hubUrl, tailscaleAddress } from "./network.ts";
+import { PERSONAL } from "./protocol.ts";
 import { join } from "./worker/join.ts";
 import { readPower } from "./worker/power.ts";
 import { Worker } from "./worker/worker.ts";
@@ -80,6 +81,7 @@ async function main([command, ...args]: string[]): Promise<void> {
     case "project": {
       const [name, folder] = args;
       if (!name || !folder) throw new Error(USAGE);
+      if (name === PERSONAL) throw new Error(`"${PERSONAL}" is the name of Cortana's own space for work outside projects. Choose another name.`);
       const path = await git(resolve(folder), "rev-parse", "--show-toplevel").catch(() => {
         throw new Error(`${resolve(folder)} is not a git repository.`);
       });
@@ -144,6 +146,7 @@ async function main([command, ...args]: string[]): Promise<void> {
         key: home.secrets().workerKey,
         database: home.path("worker.db"),
         worktrees: home.path("worktrees"),
+        personal: home.path("personal"),
         attachments: home.path("attachments"),
         awake: new Awake(),
         agents: build.agents(),

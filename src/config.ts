@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseEnv } from "node:util";
 import { z } from "zod";
-import { hostName } from "./protocol.ts";
+import { hostName, PERSONAL } from "./protocol.ts";
 import { homeDir } from "./runtime.ts";
 
 const discordId = z.string().regex(/^\d{17,20}$/, "must be a Discord ID (17 to 20 digits)");
@@ -51,7 +51,7 @@ export const configSchema = z.object({
     taskMinutes: z.number().positive().default(60),
     opencodeModel: z.string().default("opencode/deepseek-v4.1-flash-free"),
     projects: z.record(
-      z.string().regex(/^[a-z0-9][a-z0-9_-]*$/),
+      z.string().regex(/^[a-z0-9][a-z0-9_-]*$/).refine((name) => name !== PERSONAL, `"${PERSONAL}" is the name of Cortana's own space, so give this project another one`),
       z.object({
         path: z.string(),
         base: z.string().optional(),
