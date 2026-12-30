@@ -444,6 +444,14 @@ export class Hub {
           return `${plain(task.host)} isn't connected. Try again when it's back.`;
         }
         return "Trying again.";
+      case "handover": {
+        const model = MODEL_NAMES.find((known) => known === action.data);
+        if (!model || !this.#link.send(task.host, { type: "handover", taskId: task.id, model })) {
+          this.#offerRetry(task);
+          return `${plain(task.host)} isn't connected. Try again when it's back.`;
+        }
+        return "Handing it over.";
+      }
       case "stop":
         return this.#stopTask(task);
       default:
@@ -492,11 +500,22 @@ export class Hub {
 
   /** For a task that a plan's limit stopped. */
   #offerRetry(task: HubTask): void {
-    if (task.state !== "waiting") return this.#offer(task, "It can go on where it left off.", [{ label: "Resume", kind: "retry" }]);
+    const other = this.#otherModel(task);
+    const handover = other ? [{ label: `Use ${other === "sol" ? "Sol" : "Opus"} instead`, kind: "handover", data: other }] : [];
+    if (task.state !== "waiting") return this.#offer(task, "It can go on where it left off.", [{ label: "Resume", kind: "retry" }, ...handover]);
     this.#offer(task, `It goes on by itself${task.resumes ? ` ${moment(task.resumes)}` : " once the limit resets"}.`, [
       { label: "Try now", kind: "retry" },
+      ...handover,
       { label: "Stop", kind: "stop" },
     ]);
+  }
+
+  /** A model on another plan that can take over a task on the same Mac. A review is better started again. */
+  #otherModel(task: HubTask): "opus" | "sol" | undefined {
+    if (task.review_of || task.kind === "review") return undefined;
+    const [model, agent] = /\bsol\b/.test(task.model) ? (["opus", "claude"] as const) : /\b(opus|sonnet|haiku)\b/.test(task.model) ? (["sol", "codex"] as const) : [];
+    const ready = this.#link.condition(task.host)?.agents?.some(({ id, ready }) => id === agent && ready);
+    return ready ? model : undefined;
   }
 
   /** A plan is used up, which you may not notice until much later. */

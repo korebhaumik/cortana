@@ -213,6 +213,9 @@ export class Worker {
       case "retry":
         this.#runner.retry(message.taskId);
         break;
+      case "handover":
+        this.#runner.handOver(message.taskId, message.model);
+        break;
       case "stop":
         this.#runner.stop(message.taskId);
         break;

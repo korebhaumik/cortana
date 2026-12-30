@@ -102,6 +102,50 @@ describe("plan limits", { concurrency: 4 }, () => {
     assert.equal(chat.said().match(/usage limit cut you off/g)!.length, 1);
   });
 
+  it("hands the work over to another model, and back", async (t) => {
+    const { chat, git } = await start(t);
+    await chat.command("task", { project: "demo", prompt: "SAY one\nLIMIT 3600 2" });
+    await until(() => chat.cards.length === 1, "the buttons");
+    await chat.reply("thread-1", "SAY also this");
+    assert.equal(await chat.choose(1, "Use Sol instead"), "Handing it over.");
+    // Sol runs into its own limit, and Opus can take the work back.
+    await until(() => chat.cards.length === 2, "the second buttons");
+    assert.match(chat.said(), /🔁 sol takes over from opus, with the work so far\.[^]*⏸️ Codex's plan limit/);
+    assert.match(chat.status(), /gpt-6\.10-sol/);
+    await chat.choose(2, "Use Opus instead");
+    await until(() => chat.said().includes("✅"), "the end");
+    const told = /Told: [^\n]*/.exec(chat.said())![0];
+    assert.match(told, /^Told: Another agent \(sol\) began this work.*git log -p \w{40}\.\.HEAD.*asked for: \/ {2}\/ SAY one.*also this.*on the branch feat\//);
+    assert.equal(told.match(/Another agent/g)!.length, 1);
+    assert.equal(told.match(/working unattended/g)!.length, 1);
+    assert.equal(told.match(/SAY one/g)!.length, 1);
+    assert.equal(git("branch", "--list", "feat/*").split("\n").length, 1);
+    assert.match(chat.status(), /· opus, medium · done/);
+  });
+
+  it("only offers a model that is ready, and includes the first request after a later message", async (t) => {
+    const ready = { codex: false };
+    const env = await start(t, {}, { check: async (id) => ({ id, ready: id !== "codex" || ready.codex, detail: "x" }) });
+    const { chat } = env;
+    await chat.command("task", { project: "demo", prompt: "WRITE one.txt" });
+    await until(() => chat.said().includes("✅"), "the first result");
+    await chat.reply("thread-1", `LIMIT ${13 * 3600}`);
+    const offered = () => chat.cards.flatMap(({ buttons }) => buttons.map(({ label }) => label)).filter((label) => label !== "Review");
+    await until(() => offered().length > 0, "the button");
+    assert.deepEqual(offered(), ["Resume"]);
+    ready.codex = true;
+    await env.worker.close();
+    await disconnected(chat);
+    env.worker = env.startWorker();
+    await connected(chat);
+    let agents = "";
+    await until(() => (void chat.command("agents").then((text) => (agents = text)), agents.includes("✅ codex")), "codex");
+    await chat.reply("thread-1", `LIMIT ${13 * 3600} 2`);
+    await until(() => offered().includes("Use Sol instead"), () => JSON.stringify(chat.cards));
+    await chat.choose(chat.cards.findIndex(({ buttons }) => buttons.some(({ label }) => label === "Use Sol instead")) + 1, "Use Sol instead");
+    await until(() => /Told: Another agent \(opus\)[^\n]*WRITE one\.txt[^\n]*latest message was:[^\n]*LIMIT/.test(chat.said()), () => chat.said());
+  });
+
   it("goes on with a review that was cut off", async (t) => {
     const { chat } = await start(t);
     await chat.command("task", { project: "demo", prompt: "WRITE a.txt\nLIMIT 0.2" });
