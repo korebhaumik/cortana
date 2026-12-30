@@ -1,13 +1,14 @@
 import { z } from "zod";
 import { MODEL_NAMES } from "./agents/profiles.ts";
 
-export const PROTOCOL = 2;
+export const PROTOCOL = 3;
 
 const finalStates = ["done", "failed", "stopped", "interrupted"] as const;
 export type FinalState = (typeof finalStates)[number];
 export type TaskState = "queued" | "running" | FinalState;
 
 export const taskEvent = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("queued"), ahead: z.number() }),
   z.object({ kind: z.literal("running"), branch: z.string() }),
   /** What the agent reports it is using, which can differ from what was asked for. */
   z.object({ kind: z.literal("settings"), model: z.string(), reasoning: z.string() }),

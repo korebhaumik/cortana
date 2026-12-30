@@ -44,7 +44,7 @@ npm run cortana -- worker
 | `/task project prompt [model] [reasoning]` | Starts a task and opens a thread. Defaults to Opus at medium reasoning. |
 | `/status` | Shows the worker and recent tasks |
 | `/agents` | Shows which agents are installed and signed in |
-| `/stop [task]` | Stops a task. Inside its thread, no ID is needed. |
+| `/stop [task]` | Stops a task, or removes it from the queue. Inside its thread, no ID is needed. |
 
 Reply in a task's thread to talk to its agent. If it has finished, it continues on the same branch. If it is still working, Claude Code and Codex get the message right away, and the other two get it when their turn ends.
 
@@ -63,7 +63,7 @@ Agents work **without asking permission**. A worktree keeps changes apart, but i
 
 - Only your Discord user, in your server, is accepted.
 - Only projects you added can be used.
-- Tasks stop after 60 minutes, and one runs at a time. Change `taskMinutes` and `maxTasks` in `~/.cortana/config.json`.
+- Tasks stop after 60 minutes, and one runs at a time while the rest queue. Change `taskMinutes` and `maxTasks` in `~/.cortana/config.json`.
 - The bot token stays in `~/.cortana/secrets.json`, readable only by your account. It is not passed to agents, but an agent running as you could open the file.
 
 ## Clean up

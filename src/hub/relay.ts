@@ -34,6 +34,10 @@ export class Relay {
 
   show(task: HubTask, event: TaskEvent): void {
     switch (event.kind) {
+      case "queued":
+        this.#refresh(task, true);
+        this.say(task, `⏳ Queued, with ${count(event.ahead, "task")} ahead.`);
+        break;
       case "running":
         this.#activity.delete(task.id);
         this.#refresh(task, true);
@@ -88,9 +92,10 @@ export class Relay {
   }
 }
 
+const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
+
 function result({ branch, commits, files, uncommitted }: Extract<TaskEvent, { kind: "finished" }>): string {
   if (!branch) return "";
-  const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
   return [
     `Branch \`${branch}\`: ${count(commits, "commit")}, ${count(files.length, "file")} changed.`,
     ...(uncommitted ? [`⚠️ ${count(uncommitted, "uncommitted change")} left in the worktree.`] : []),
