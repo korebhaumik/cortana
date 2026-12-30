@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import type { Schedule, ScheduleStore, Work } from "../store/schedule-store.ts";
+import type { PostTo, Schedule, ScheduleStore, Work } from "../store/schedule-store.ts";
 import type { Research } from "./research.ts";
 import type { TaskRequest } from "./tools.ts";
 import { clip, plain } from "./text.ts";
@@ -12,6 +12,8 @@ const MAX_FINDINGS = 8000;
 
 export interface SchedulerOptions {
   store: ScheduleStore;
+  /** Posts in Cortana's own channel. Cortana's session doesn't see it. */
+  post(text: string): Promise<void>;
   /** Posts in the alerts channel. It can notify you. */
   alert(text: string, notify?: boolean): Promise<void>;
   /** Starts a coding task now. */
@@ -75,7 +77,8 @@ export class Scheduler {
     const schedule = { id: randomBytes(3).toString("hex"), title: clip(this.#options.redact(title).replace(/\s+/g, " ").trim(), 100), work, first: writeTime(first), repeat: repeat ?? null, due };
     store.add(schedule);
     this.check();
-    return at === undefined ? `Started \`${schedule.id}\` in the background. The result goes to the alerts channel.` : `Scheduled: ${line(schedule)}`;
+    const place = work.kind === "research" ? ` ${PLACES[work.postTo ?? "alerts"]}` : "";
+    return at === undefined ? `Started \`${schedule.id}\` in the background.${place}` : `Scheduled: ${line(schedule)}${place && `.${place}`}`;
   }
 
   cancel(id: string): string {
@@ -134,7 +137,9 @@ export class Scheduler {
   }
 
   async #research(schedule: Schedule, work: Extract<Work, { kind: "research" }>, signal: AbortSignal): Promise<void> {
-    const { store, alert, research, mayAct, mayComplain } = this.#options;
+    const { store, alert, post, research, mayAct, mayComplain } = this.#options;
+    const { postTo = "alerts" } = work;
+    const tell = (text: string) => (postTo === "here" ? post(text) : alert(text, postTo === "ping"));
     const gone = () => signal.aborted || this.#closing || !mayAct() || !store.get(schedule.id);
     if (gone()) return;
     let { result } = schedule;
@@ -147,11 +152,11 @@ export class Scheduler {
         store.setResult(schedule.id, result); // If Discord can't be reached, only the post is tried again.
       } catch (error) {
         if (gone()) return;
-        if (mayComplain(schedule.id)) await alert(`⚠️ **${plain(schedule.title)}** didn't work: ${plain(reasonOf(error))}`);
+        if (mayComplain(schedule.id)) await tell(`⚠️ **${plain(schedule.title)}** didn't work: ${plain(reasonOf(error))}`);
         return this.#finish(schedule);
       }
     }
-    await alert(`🔎 **${plain(schedule.title)}**${this.#lateness(schedule)}\n${result}`);
+    await tell(`🔎 **${plain(schedule.title)}**${this.#lateness(schedule)}\n${result}`);
     this.#finish(schedule, result);
   }
 
@@ -170,6 +175,12 @@ export class Scheduler {
     return this.#options.now?.() ?? Date.now();
   }
 }
+
+const PLACES: Record<PostTo, string> = {
+  here: "The result will be posted in this channel.",
+  alerts: "The result goes to the alerts channel.",
+  ping: "The result goes to the alerts channel, with a ping.",
+};
 
 const ICONS = { reminder: "⏰", research: "🔎", task: "🛠️" };
 

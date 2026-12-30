@@ -34,13 +34,17 @@ export const TOOLS = {
     input: z.object({ text: z.string().min(1).max(1500).describe("What the reminder says, addressed to the user"), at, repeat }),
   },
   research: {
-    description: "Looks something up on the web in the background, now or later, and posts what it finds in the alerts channel. It can't see projects or change anything.",
+    description: "Looks something up on the web in the background, now or later, and posts what it finds. It can't see projects or change anything.",
     input: z.object({
       title: z.string().max(80).describe("What it is about, in 3 to 7 words"),
       prompt: z.string().min(1).describe("What to find out. It sees nothing else of this conversation."),
       model: z.enum(["opus", "haiku"]).describe("haiku for simple checks and anything that repeats often, otherwise opus"),
       at: at.optional().describe("Leave out to start now. Otherwise the user's local time, like 2026-12-31T09:00"),
       repeat,
+      post_to: z
+        .enum(["here", "alerts", "ping"])
+        .optional()
+        .describe("here is this channel, the default without `at`. alerts is the alerts channel, the default with `at`. ping also notifies the user there, only if they ask to be pinged, alerted or notified"),
       only_if_new: z.boolean().optional().describe("True if the user only wants to hear when something has changed or happened"),
     }),
   },

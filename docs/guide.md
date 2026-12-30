@@ -102,10 +102,10 @@ Sonnet and OpenCode run only when you name them.
 
 **Plan usage.** `/usage` asks each connected Mac, because each can be signed in to other accounts. The numbers come from the agents' own programs and cover everything you use those plans for, not just Cortana. Looking them up uses none of your plan, and takes a few seconds. OpenCode has no common plan, so it isn't shown.
 
-**Later, and while you're away.** Ask in plain words, and the result comes to the alerts channel:
+**Later, and while you're away.** Ask in plain words. What comes later goes to the alerts channel:
 
-- "remind me tomorrow at 9 to call the bank" pings you there. Only reminders ping. For the rest, set the channel's notifications as you like.
-- "research espresso machines under 500 euros and let me know" looks things up on the web in the background, now or at a time you name.
+- "remind me tomorrow at 9 to call the bank" pings you there. Research pings too if you ask for that. For the rest, set the channel's notifications as you like.
+- "research espresso machines under 500 euros and let me know" looks things up on the web in the background and answers in Cortana's channel. Add "ping me" to get it in the alerts channel with a ping. Research for a later time goes to alerts, unless you ask for it in Cortana's channel.
 - "check every morning if a new Bun version is out, only tell me if there is one" stays quiet until there's news. If it keeps failing, you hear so once a day.
 - "every weekday night, update the scratch dependencies" starts a normal task, with its own thread and draft pull request, and says in the alerts channel how it ended.
 
@@ -113,7 +113,7 @@ Things can repeat hourly, daily, on weekdays, weekly or monthly, in the local ti
 
 - **To set up the channel,** add `ALERTS_CHANNEL_ID=...` to `.env`, or use `cortana discord --alerts ID`, on each Mac that may run the hub. The bot must be able to see it and write there. Then restart the hub. Without it, or if it can't be reached, alerts go to Cortana's channel. Warnings about sign-ins and new versions go there too.
 - **If the hub was off or asleep,** a missed reminder or check happens once when it's back, and says when it was due. A task that is over an hour late doesn't start, and you're told.
-- **Write to Cortana in its own channel.** It doesn't read the alerts channel, and it doesn't see what research found, so paste what you want to talk about.
+- **Write to Cortana in its own channel.** It doesn't read the alerts channel, and it doesn't see what research found, even in its own channel. Paste what you want to talk about, or ask it to research your follow-up question.
 
 **Voice messages.** Send one in Cortana's channel or in a task's thread, and it counts as if you had typed it. The reply starts with what was heard, so you can correct it. Speech is turned into text on the Mac that runs the hub, by macOS itself, so the recording isn't sent to any other service.
 
