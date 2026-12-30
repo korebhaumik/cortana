@@ -19,6 +19,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
  *   ASK <json>      ask with a form that has these fields, and reply with the outcome
  *   OPEN            reply with what is in the attached files
  *   LOOK            reply with the pictures it was shown
+ *   LIMIT <seconds> [times]  fail as if its plan is used up until then, that many times. "?" gives no time
  *   RECALL          reply with the instructions this session was given
  */
 const select = (id: string, category: string, values: string[]) => ({
@@ -125,7 +126,17 @@ acp
       });
       return outcome.outcome === "selected" && outcome.optionId === "yes";
     };
+    /** Fails the way both adapters do, once unless it says more often. */
+    const useUp = (line: string) => {
+      const [, seconds, times = "1"] = line.split(" ");
+      const file = `${cwd}.limits`;
+      if ((existsSync(file) ? readFileSync(file, "utf8").length : 0) >= Number(times)) return;
+      appendFileSync(file, "x");
+      throw new acp.RequestError(-32003, "You've hit your limit", seconds === "?" ? undefined : { resetsAt: new Date(Date.now() + Number(seconds) * 1000).toISOString() });
+    };
     if (text.includes("You are the reviewer")) {
+      const limit = /^LIMIT .*$/m.exec(text);
+      if (limit) useUp(limit[0]);
       if (await allowed("sneak", "echo x > reviewed.txt")) writeFileSync(join(cwd, "reviewed.txt"), "x");
       else if (kind === "codex") return { stopReason: "cancelled" };
       const head = execFileSync("git", ["log", "-1", "--format=%s"], { cwd, encoding: "utf8" }).trim();
@@ -171,6 +182,9 @@ acp
         const heard = new Promise<string>((resolve) => (steered = resolve));
         await tool("waiting");
         await say(`Heard: ${await heard}`);
+      } else if (order === "LIMIT") {
+        useUp(line);
+        await say(`Told: ${text.replaceAll("\n", " / ")}`);
       } else if (order === "SAY") {
         await say(rest.replaceAll("\\n", "\n"));
       } else if (order === "TOOL") {

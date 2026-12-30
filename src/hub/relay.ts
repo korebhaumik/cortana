@@ -1,10 +1,10 @@
-import type { TaskEvent } from "../protocol.ts";
+import { isActive, type TaskEvent } from "../protocol.ts";
 import { randomBytes } from "node:crypto";
 import { threadOf, type Action, type HubTask } from "../store/hub-store.ts";
 import type { Chat, TextFile } from "./chat.ts";
 import { clip, plain, split, withoutLocalLinks } from "./text.ts";
 
-const ICONS = { queued: "⏳", running: "⚙️", done: "✅", failed: "❌", stopped: "⏹️", interrupted: "⚠️" };
+const ICONS = { queued: "⏳", running: "⚙️", waiting: "⏸️", done: "✅", failed: "❌", stopped: "⏹️", interrupted: "⚠️" };
 
 /** Longer answers than this come as a file. */
 const LONG = 6000;
@@ -27,8 +27,8 @@ export class Relay {
     this.#everyMs = everyMs;
   }
 
-  status(task: Pick<HubTask, "id" | "project" | "host" | "prompt" | "model" | "reasoning" | "state" | "branch"> & Partial<Pick<HubTask, "stopping" | "question" | "pr">>): string {
-    const active = task.state === "running" || task.state === "queued";
+  status(task: Pick<HubTask, "id" | "project" | "host" | "prompt" | "model" | "reasoning" | "state" | "branch"> & Partial<Pick<HubTask, "stopping" | "question" | "pr" | "resumes">>): string {
+    const active = isActive(task.state);
     const offline = active && this.#offline.has(task.host);
     const activity = task.state === "running" && !offline && !task.question ? this.#activity.get(task.id) : undefined;
     return [
@@ -37,6 +37,7 @@ export class Relay {
       ...(task.branch ? [`Branch \`${task.branch}\``] : []),
       ...(task.pr ? [`Draft pull request: <${task.pr}>`] : []),
       ...(activity ? [`Now: ${activity}`] : []),
+      ...(task.state === "waiting" ? [`Waiting for a plan limit${task.resumes ? `, goes on ${moment(task.resumes)}` : ""}`] : []),
       ...(active && task.question ? ["❓ Waiting for your answer in the thread"] : []),
       ...(offline ? [`🔌 ${plain(task.host)} is offline${task.stopping ? ", stop pending" : ""}`] : []),
     ].join("\n");
@@ -60,6 +61,7 @@ export class Relay {
         this.say(task, `⏳ Queued, with ${count(event.ahead, "task")} ahead.`);
         break;
       case "running":
+      case "waiting":
         this.#activity.delete(task.id);
         this.#refresh(task, true);
         break;
@@ -164,6 +166,9 @@ export class Relay {
     });
   }
 }
+
+/** Discord shows it in your own time zone. */
+export const moment = (ms: number) => `<t:${Math.round(ms / 1000)}:f>`;
 
 const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
 

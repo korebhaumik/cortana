@@ -22,6 +22,12 @@ export interface WorkerTask {
   review: string | null;
   /** The pull request it opened, as JSON. */
   pr: string | null;
+  /** The message that its plan's limit cut off, to give the agent again. */
+  cut_off: string | null;
+  /** When a waiting task goes on, in milliseconds. */
+  resume_at: number | null;
+  /** How often in a row it has waited for a limit. */
+  waits: number;
 }
 
 const SCHEMA = `
@@ -42,6 +48,9 @@ export class WorkerStore {
     this.#db = openDatabase(path, SCHEMA, [
       ["tasks", "review", "TEXT"],
       ["tasks", "pr", "TEXT"],
+      ["tasks", "cut_off", "TEXT"],
+      ["tasks", "resume_at", "INTEGER"],
+      ["tasks", "waits", "INTEGER NOT NULL DEFAULT 0"],
     ]);
   }
 
@@ -100,7 +109,7 @@ export class WorkerStore {
     this.#db.prepare("INSERT OR REPLACE INTO notes (name, value) VALUES ('hub', ?)").run(JSON.stringify(hub));
   }
 
-  inState(state: "queued" | "running"): WorkerTask[] {
+  inState(state: "queued" | "running" | "waiting"): WorkerTask[] {
     return this.#db
       .prepare("SELECT * FROM tasks WHERE state = ? ORDER BY place")
       .all(state) as unknown as WorkerTask[];
@@ -108,6 +117,18 @@ export class WorkerStore {
 
   setState(id: string, state: TaskState): void {
     this.#db.prepare("UPDATE tasks SET state = ? WHERE id = ?").run(state, id);
+  }
+
+  wait(id: string, until: number): void {
+    this.#db.prepare("UPDATE tasks SET state = 'waiting', resume_at = ?, waits = waits + 1 WHERE id = ?").run(until, id);
+  }
+
+  clearWaits(id: string): void {
+    this.#db.prepare("UPDATE tasks SET waits = 0 WHERE id = ?").run(id);
+  }
+
+  setCutOff(id: string, message: string | null): void {
+    this.#db.prepare("UPDATE tasks SET cut_off = ? WHERE id = ?").run(message, id);
   }
 
   setWorktree(id: string, tree: { branch: string | null; path: string; base: string | null }): void {

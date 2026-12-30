@@ -28,6 +28,8 @@ export interface HubTask {
   archived: number;
   /** What it was scheduled as, until you were told how it ended. */
   scheduled: string | null;
+  /** When it goes on, in milliseconds, while it waits for a plan's limit. */
+  resumes: number | null;
 }
 
 export type TaskKind = "light" | "heavy" | "review";
@@ -78,6 +80,7 @@ const ADDED: [string, string, string][] = [
   ["tasks", "pr", "TEXT"],
   ["tasks", "archived", "INTEGER NOT NULL DEFAULT 0"],
   ["tasks", "scheduled", "TEXT"],
+  ["tasks", "resumes", "INTEGER"],
   ["hosts", "standby", "INTEGER NOT NULL DEFAULT 0"],
   ["hosts", "address", "TEXT"],
 ];
@@ -88,7 +91,7 @@ export class HubStore {
     this.#db = openDatabase(path, SCHEMA, ADDED);
   }
 
-  add(task: Omit<HubTask, "state" | "branch" | "last_seq" | "created_at" | "stopping" | "question" | "pr" | "archived" | "scheduled"> & { scheduled?: string | undefined }): void {
+  add(task: Omit<HubTask, "state" | "branch" | "last_seq" | "created_at" | "stopping" | "question" | "pr" | "archived" | "scheduled" | "resumes"> & { scheduled?: string | undefined }): void {
     this.#db
       .prepare(
         `INSERT INTO tasks (id, project, host, prompt, model, reasoning, state, thread_id, status_id, created_at, kind, review_of, scheduled)
@@ -176,8 +179,13 @@ export class HubStore {
 
   active(host?: string): HubTask[] {
     return this.#db
-      .prepare("SELECT * FROM tasks WHERE state IN ('queued', 'running') AND host = coalesce(?, host) ORDER BY created_at")
+      .prepare("SELECT * FROM tasks WHERE state IN ('queued', 'running', 'waiting') AND host = coalesce(?, host) ORDER BY created_at")
       .all(host ?? null) as unknown as HubTask[];
+  }
+
+  /** How many tasks take up a place on this host. A waiting one leaves its place to others. */
+  places(host: string): number {
+    return this.active(host).filter((task) => task.state !== "waiting").length;
   }
 
   recent(limit: number): HubTask[] {
@@ -188,6 +196,11 @@ export class HubStore {
 
   setState(id: string, state: TaskState, branch?: string): void {
     this.#db.prepare("UPDATE tasks SET state = ?, branch = coalesce(?, branch) WHERE id = ?").run(state, branch ?? null, id);
+  }
+
+  /** Waits until then, in milliseconds. */
+  setWaiting(id: string, until: number): void {
+    this.#db.prepare("UPDATE tasks SET state = 'waiting', resumes = ? WHERE id = ?").run(until, id);
   }
 
   hosts(): Host[] {
@@ -273,7 +286,7 @@ export class HubStore {
   /** Catches up with a host whose events went to another hub. */
   catchUp(id: string, state: TaskState, seq: number, branch?: string): void {
     this.setState(id, state, branch);
-    this.#db.prepare("UPDATE tasks SET last_seq = ?, stopping = 0, question = NULL WHERE id = ?").run(seq, id);
+    this.#db.prepare("UPDATE tasks SET last_seq = ?, stopping = 0, question = NULL, resumes = NULL WHERE id = ?").run(seq, id);
   }
 
   /** False when this event was already handled, which happens when a worker resends after a dropped link. */

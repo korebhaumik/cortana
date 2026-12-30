@@ -3,12 +3,14 @@ import type { Hold } from "../awake.ts";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { AgentCommand, AgentId } from "../agents/commands.ts";
+import { resetOf, usedUp, type UsedUp } from "../agents/limits.ts";
 import { profileFor, reviewProfileFor } from "../agents/profiles.ts";
 import type { Readiness } from "../agents/readiness.ts";
 import type { Answer, Question } from "../agents/questions.ts";
 import { AgentSession, nextText } from "../agents/session.ts";
+import { PLAN_AGENTS, type PlanAgent } from "../agents/usage.ts";
 import type { WorkerConfig } from "../config.ts";
-import { PERSONAL, type AnswerMessage, type FileLink, type FinalState, type TaskEvent, type TaskStart } from "../protocol.ts";
+import { PERSONAL, type AgentUsage, type AnswerMessage, type FileLink, type FinalState, type TaskEvent, type TaskStart } from "../protocol.ts";
 import type { WorkerStore, WorkerTask } from "../store/worker-store.ts";
 import { DESCRIBE, openPullRequest, type PullRequest } from "./pull-request.ts";
 import { saveFiles, type Fetch } from "./files.ts";
@@ -16,6 +18,9 @@ import { createReviewTree, createWorktree, diffOf, moveReviewTree, summarize, ty
 
 const STOP_GRACE_MS = 5000;
 const MAX_TEXT = 100_000;
+/** Covers the limits of a few hours. After a longer wait, the work may no longer be what you want. */
+const MAX_WAIT_MS = 12 * 3_600_000;
+const MAX_WAITS = 3;
 
 /** Codex carries on while it asks and can miss the answer, so it asks in its last message instead. */
 const HOW_TO_ASK = {
@@ -53,6 +58,10 @@ Use what you already know, and read again only what changed or what it affects. 
 
 const REFUSED = "That was refused, because a review can't change anything. Carry on without it.";
 
+const afterLimit = (message: string) => `Your plan's usage limit cut you off, and you can go on now. Check what is already done, then carry on from there and finish. This is the message you were working on:
+
+${message}`;
+
 const COMMIT_REMINDER =
   "There are uncommitted changes. Commit the ones that belong to this task and remove anything temporary you created. Then repeat your short summary.";
 
@@ -76,6 +85,9 @@ export interface RunnerOptions {
   fetch?: Fetch;
   gh?: string;
   answerMs: number;
+  /** Looks up when a plan's limit resets, if the agent didn't say. */
+  usage(agent: PlanAgent): Promise<AgentUsage>;
+  limits?: { everyMs: number; marginMs: number };
   emit(taskId: string, event: TaskEvent): void;
   /** Keeps this Mac awake for as long as it's needed. */
   awake?: { hold(wanted: Hold | undefined): void };
@@ -91,6 +103,7 @@ export class Runner {
   /** The latest message of each task that waits for its attachments. */
   readonly #arriving = new Map<string, Promise<string>>();
   #creating: Promise<unknown> = Promise.resolve();
+  readonly #waking: NodeJS.Timeout;
   #closing = false;
 
   constructor(options: RunnerOptions) {
@@ -99,6 +112,9 @@ export class Runner {
       this.#finish(task.id, "interrupted", "The worker restarted while this was running.");
     }
     this.#startNext();
+    // It looks at the clock often, because a Mac may sleep through one long timer.
+    this.#waking = setInterval(() => this.#wake(), options.limits?.everyMs ?? 10_000);
+    this.#wake();
   }
 
   start(request: TaskStart): void {
@@ -164,11 +180,36 @@ export class Runner {
       store.addPending(taskId, text);
       return emit(taskId, { kind: "notice", text: "Added. The agent gets it when this task starts." });
     }
+    if (task.state === "waiting") {
+      store.addPending(taskId, text);
+      return emit(taskId, { kind: "notice", text: "Added. The agent gets it when this task goes on." });
+    }
     if (!task.path && !this.#has(task.project)) {
       return emit(taskId, { kind: "notice", text: `This host has no project called "${task.project}".` });
     }
     store.enqueue(taskId, text);
     this.#queued(taskId);
+  }
+
+  /** Goes on with a task that a limit stopped, because you don't want to wait or think it can work again. */
+  retry(taskId: string): void {
+    const { store } = this.#options;
+    const task = store.get(taskId);
+    if (!task || this.#runs.has(taskId) || (task.state !== "waiting" && !(task.state === "failed" && task.cut_off))) return;
+    store.clearWaits(taskId);
+    store.enqueue(taskId);
+    this.#queued(taskId);
+  }
+
+  /** Queues the tasks whose plan should have a new limit by now. */
+  #wake(): void {
+    const { store, emit } = this.#options;
+    for (const task of store.inState("waiting")) {
+      if (this.#closing || task.resume_at! > Date.now()) continue;
+      store.enqueue(task.id);
+      emit(task.id, { kind: "notice", text: "▶️ The limit should have reset, so this goes on." });
+      this.#queued(task.id);
+    }
   }
 
   answer({ taskId, questionId: id, option, text }: AnswerMessage): void {
@@ -204,14 +245,18 @@ export class Runner {
   stop(taskId: string): void {
     const ending = { state: "stopped", reason: "Stopped at your request." } as const;
     if (this.#runs.has(taskId)) return this.#end(taskId, ending);
-    if (this.#options.store.get(taskId)?.state !== "queued") return;
-    this.#options.store.clearPending(taskId);
-    this.#finish(taskId, ending.state, "Stopped before it started.");
+    const { store } = this.#options;
+    const state = store.get(taskId)?.state;
+    if (state !== "queued" && state !== "waiting") return;
+    store.clearPending(taskId);
+    store.setCutOff(taskId, null);
+    this.#finish(taskId, ending.state, state === "waiting" ? "Stopped while it waited." : "Stopped before it started.");
   }
 
   /** Ends running tasks, for a clean shutdown. Queued ones stay queued for next time. */
   async close(): Promise<void> {
     this.#closing = true;
+    clearInterval(this.#waking);
     for (const id of this.#runs.keys()) {
       this.#end(id, { state: "interrupted", reason: "The worker shut down while this was running." });
     }
@@ -292,6 +337,11 @@ export class Runner {
     }
     const { pending } = store.get(task.id)!;
     store.clearPending(task.id);
+    // A review that was cut off goes on with the same copy, rather than looking again at what changed.
+    if (task.cut_off && task.session_id) {
+      store.setCutOff(task.id, null);
+      return [afterLimit(task.cut_off), pending].filter(Boolean).join("\n\n");
+    }
     if (again && reviewed) return reviewAgain(pending ?? "Continue.", base!, await moveReviewTree(task.path!, reviewed));
     if (task.session_id) return pending ?? "Continue.";
     const request = pending ? `${task.prompt}\n\n${pending}` : task.prompt;
@@ -323,8 +373,12 @@ export class Runner {
     let failure: string | undefined;
     let summary: string | undefined;
     let pr: Awaited<ReturnType<typeof openPullRequest>> | undefined;
+    let limit: UsedUp | undefined;
+    /** What the agent is working on, in case its plan's limit cuts it off. */
+    let current: string | undefined;
     try {
       const { mode } = readOnly ? reviewProfileFor(wanted) : profile;
+      const { cut_off: cutOff, pending } = store.get(taskId)!;
       const first = await this.#prepare(store.get(taskId)!, asks);
       const task = store.get(taskId)!;
       emit(taskId, { kind: "running", ...(task.branch ? { branch: task.branch } : {}) });
@@ -353,6 +407,8 @@ export class Runner {
       let reminded = false;
       for (let next: string | undefined = first; next !== undefined && !run.ending; ) {
         text = "";
+        // Without the note about the limit, or it would grow each time.
+        current = next === first && cutOff ? [cutOff, pending].filter(Boolean).join("\n\n") : next;
         const { refusals } = run.session!;
         const reason = await run.session!.prompt(next);
         // Codex ends its turn when it is refused something. The review itself can go on.
@@ -378,7 +434,9 @@ export class Runner {
       }
     } catch (error) {
       failure = error instanceof Error ? error.message : JSON.stringify(error);
-      const state = run.ending ? undefined : await check(profile.agent);
+      limit = current === undefined || run.ending ? undefined : usedUp(error);
+      if (limit) limit.resets ??= await this.#resetOf(profile.agent);
+      const state = run.ending || limit ? undefined : await check(profile.agent);
       if (state && !state.ready) failure = `${profile.agent} is ${state.detail}`;
     } finally {
       clock.pause();
@@ -391,7 +449,11 @@ export class Runner {
     const { url, note } = pr ?? {};
     if (url) store.setPullRequest(taskId, { url, body: pr!.body });
     const outcome = { ...work, diff, ...(pr ? { pr: { ...(url ? { url } : {}), ...(note ? { note } : {}) } } : {}) };
-    if (run.ending) this.#finish(taskId, run.ending.state, run.ending.reason, outcome);
+    if (limit && !run.ending) {
+      store.setCutOff(taskId, current!);
+      for (const message of run.waiting.splice(0)) store.addPending(taskId, message);
+      this.#limited(task, profile.agent, limit, outcome);
+    } else if (run.ending) this.#finish(taskId, run.ending.state, run.ending.reason, outcome);
     else if (failure) this.#finish(taskId, "failed", failure, outcome);
     else this.#finish(taskId, "done", summary || text.trim() || "Finished without a summary.", outcome);
 
@@ -400,6 +462,24 @@ export class Runner {
     if (!run.waiting.length) return;
     if (run.ending || failure) emit(taskId, { kind: "notice", text: "Your last message wasn't delivered. Send it again to continue." });
     else await this.message(taskId, run.waiting.join("\n\n"));
+  }
+
+  async #resetOf(agent: AgentId): Promise<number | undefined> {
+    const known = PLAN_AGENTS.find((id) => id === agent);
+    return known && resetOf(await this.#options.usage(known));
+  }
+
+  /** Waits for the plan's next limit, unless that takes too long or keeps happening. */
+  #limited(task: WorkerTask, agent: AgentId, { resets }: UsedUp, outcome: Partial<Outcome>): void {
+    const { store, emit, limits } = this.#options;
+    const until = resets && Math.max(resets, Date.now()) + (limits?.marginMs ?? 60_000);
+    if (until && until - Date.now() <= MAX_WAIT_MS && task.waits < MAX_WAITS) {
+      store.wait(task.id, until);
+      return emit(task.id, { kind: "waiting", agent, until });
+    }
+    const when = resets ? `It resets <t:${Math.round(resets / 1000)}:f>.` : "I can't tell when it resets.";
+    const again = task.waits >= MAX_WAITS ? ` I already waited ${MAX_WAITS} times in a row, so I stopped trying.` : "";
+    this.#finish(task.id, "failed", `The plan limit of ${agent} is used up. ${when}${again}`, { ...outcome, limited: true });
   }
 
   /** Undefined when there is nothing to publish, or the project has this turned off. */
@@ -420,13 +500,16 @@ export class Runner {
     });
   }
 
-  #finish(taskId: string, state: FinalState, text: string, work: Partial<WorkSummary> & { diff?: string | undefined; pr?: { url?: string; note?: string } } = {}): void {
+  #finish(taskId: string, state: FinalState, text: string, work: Partial<Outcome> = {}): void {
     const { store, emit } = this.#options;
     store.setState(taskId, state);
+    store.clearWaits(taskId);
     const branch = store.get(taskId)?.branch ?? undefined;
-    emit(taskId, { kind: "finished", state, text: text.slice(0, MAX_TEXT), branch, commits: 0, files: [], uncommitted: 0, ...work });
+    emit(taskId, { kind: "finished", state, text: text.slice(0, MAX_TEXT), branch, commits: 0, files: [], uncommitted: 0, limited: false, ...work });
   }
 }
+
+type Outcome = WorkSummary & { diff: string | undefined; pr: { url?: string; note?: string }; limited: boolean };
 
 /** A time limit that can stand still. */
 class Clock {

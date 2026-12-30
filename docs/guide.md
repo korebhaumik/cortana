@@ -141,6 +141,13 @@ Reply in a task's thread to talk to its agent. If it has finished, it continues 
 
 **If a Mac restarts during a task,** the task is marked as interrupted. Press **Resume** in its thread, or reply there, to carry on with the same work.
 
+**If a plan's limit is used up,** a Claude or Codex task waits and goes on by itself about a minute after the reset, with the same work and conversation. Its thread says until when.
+
+- **While it waits,** other tasks can use its place. What you write in the thread is passed on when it goes on. **Try now** doesn't wait, for example after you bought extra usage, and **Stop** ends it.
+- **It doesn't wait** if the reset is more than 12 hours away or unknown, or after three waits in a row. The task then fails, with a **Resume** button for later. A review gets a **Review** button instead, which starts a new one.
+- **The Mac may sleep** in the meantime. The task then goes on when it wakes up.
+- Cortana's own session and web research don't wait. They tell you that they failed.
+
 **If a Mac drops off,** its tasks stay with it and are never started again elsewhere. The thread says so after a minute, and the result arrives when it reconnects. A `/stop` waits for it too.
 
 | Model | Runs in | Uses |
