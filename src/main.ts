@@ -112,7 +112,7 @@ async function main([command, ...args]: string[]): Promise<void> {
             secrets: [discordToken, workerKey],
             database,
             memory,
-            brain: { dir: home.path("brain"), socket: home.path("cortana.sock"), toolServer: () => build.start("tool-server") },
+            brain: { dir: home.path("brain"), socket: home.path("cortana.sock"), toolServer: () => build.start("tool-server"), agents: build.agents() },
             log,
             ...controls,
           });
@@ -141,6 +141,7 @@ async function main([command, ...args]: string[]): Promise<void> {
         worktrees: home.path("worktrees"),
         attachments: home.path("attachments"),
         awake: new Awake(),
+        agents: build.agents(),
         log,
       });
       log(`worker ${worker.name} started`);

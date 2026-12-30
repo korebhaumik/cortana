@@ -13,7 +13,7 @@ Discord ── hub ──────── WebSocket ──┬── worker (th
 - **Workers connect to the hub,** never the other way round. The hub listens on loopback and, if Tailscale is on, on that address. The default port is 4680.
 - **Agents are separate processes** that speak the [Agent Client Protocol](https://agentclientprotocol.com) (ACP). Claude Code and Codex use adapters from `node_modules`; Antigravity and OpenCode speak it themselves.
 - **Everything runs on Bun,** adapters included. They start in a project's worktree, so `src/runtime.ts` keeps Bun from loading that project's `.env` and `bunfig.toml`.
-- **The hub, the worker and the tool server run compiled if they can.** `install` and `restart` compile them ahead of time with `src/compiled.ts`. launchd still starts `cli.ts` with plain Bun, which then turns into the compiled program, in the same process.
+- **The hub, the worker, the tool server and Claude's adapter run compiled if they can.** `install` and `restart` compile them ahead of time with `src/compiled.ts`. launchd still starts `cli.ts` with plain Bun, which then turns into the compiled program, in the same process.
 - **A compiled program must match its source.** Bun would run an old one without a word, and refuses one made by another version of Bun. So each has a fingerprint of every file it was made from, of Bun and of this Mac. If anything differs, plain Bun runs the source instead.
 
 ## Where things are
