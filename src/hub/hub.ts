@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { MODEL_NAMES, profileFor, REVIEW_MODELS } from "../agents/profiles.ts";
 import { daysLeft, signInCommand } from "../agents/readiness.ts";
+import { updateCommand, type AdapterVersions } from "../agents/updates.ts";
 import { branchName } from "../branch-name.ts";
 import { PROTOCOL, type AnswerMessage, type Condition, type FileLink, type FinalState, type Hello, type JoinReply, type JoinRequest, type TaskEvent, type TaskStart } from "../protocol.ts";
 import { HubStore, threadOf, type HubTask, type TaskKind } from "../store/hub-store.ts";
@@ -32,6 +33,9 @@ export interface HubOptions {
   memory: string;
   /** Cortana's own session. Without it, only commands work. */
   brain?: Pick<BrainOptions, "dir" | "socket" | "toolServer" | "agents" | "turnsPerSession" | "idleMs" | "turnMs" | "fetch">;
+  /** Looks for a new version of Claude's adapter. Without it, nobody is told. */
+  adapter?(): Promise<AdapterVersions>;
+  checkAdapterMs?: number;
   log?(line: string): void;
   statusEveryMs?: number;
   heartbeatMs?: number;
@@ -59,6 +63,7 @@ export class Hub {
   #brainStore: BrainStore | undefined;
   #offering = false;
   readonly #missing = new Map<string, NodeJS.Timeout>();
+  #looking: NodeJS.Timeout | undefined;
   readonly #announced = new Set<string>();
   #closing = false;
   #ending: Promise<void> | undefined;
@@ -112,6 +117,10 @@ export class Hub {
     options.chat.onMessage((message) => hub.#message(message));
     for (const { name } of hub.#store.hosts()) hub.#lost(name); // Until each one connects.
     if (options.brain) await hub.#startBrain(options.brain);
+    if (options.adapter) {
+      void hub.#checkAdapter();
+      hub.#looking = setInterval(() => void hub.#checkAdapter(), options.checkAdapterMs ?? 6 * 3_600_000);
+    }
     return hub;
   }
 
@@ -139,6 +148,7 @@ export class Hub {
 
   async #fallSilent(): Promise<void> {
     this.#closing = true;
+    clearInterval(this.#looking);
     this.#cards.close();
     for (const timer of this.#missing.values()) clearTimeout(timer);
     this.#link.pause();
@@ -651,6 +661,19 @@ export class Hub {
       this.#post(`⚠️ On **${plain(host)}**, the ${plain(id)} login is listed as expiring ${when}. To renew it, run \`${signInCommand(id)}\` there.`).catch(() =>
         this.#options.log?.("could not post a warning about a login"),
       );
+    }
+  }
+
+  /** Says once that a new version of Claude's adapter is out, and again each week until it is installed. */
+  async #checkAdapter(): Promise<void> {
+    try {
+      const { installed, latest, outdated } = await this.#options.adapter!();
+      if (!outdated || !this.#mayAct() || !this.#store.warnNow(`claude adapter ${latest}`, 7 * 24 * 3_600_000)) return;
+      await this.#post(
+        `⬆️ Version ${latest} of Claude's adapter is out, and Cortana has ${plain(installed)}. To update, run \`${updateCommand}\` in Cortana's folder, then \`bun run test\` and \`bun run cortana restart\`. The restart interrupts running tasks.`,
+      );
+    } catch (error) {
+      if (!this.#closing) this.#options.log?.(`could not check for a new Claude adapter: ${error instanceof Error ? error.message : error}`);
     }
   }
 
