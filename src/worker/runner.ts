@@ -1,9 +1,8 @@
 import { join } from "node:path";
-import type { SessionUpdate } from "@agentclientprotocol/sdk";
 import type { AgentCommand, AgentId } from "../agents/commands.ts";
 import { profileFor } from "../agents/profiles.ts";
 import type { Readiness } from "../agents/readiness.ts";
-import { AgentSession } from "../agents/session.ts";
+import { AgentSession, nextText } from "../agents/session.ts";
 import type { WorkerConfig } from "../config.ts";
 import type { FinalState, TaskEvent, TaskStart } from "../protocol.ts";
 import type { WorkerStore, WorkerTask } from "../store/worker-store.ts";
@@ -236,10 +235,3 @@ export class Runner {
 }
 
 const worktreeOf = (task: WorkerTask): Worktree => ({ path: task.path!, branch: task.branch!, base: task.base! });
-
-/** Keeps only what the agent said after its last action, which is its answer. */
-function nextText(text: string, update: SessionUpdate): string {
-  if (update.sessionUpdate === "tool_call") return "";
-  if (update.sessionUpdate === "agent_message_chunk" && update.content.type === "text") return text + update.content.text;
-  return text;
-}

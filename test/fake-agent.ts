@@ -3,6 +3,8 @@ import { appendFileSync, existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Readable, Writable } from "node:stream";
 import * as acp from "@agentclientprotocol/sdk";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
 /**
  * An ACP agent that follows simple orders in the prompt instead of using a model:
@@ -10,6 +12,9 @@ import * as acp from "@agentclientprotocol/sdk";
  *   SLEEP <seconds> run a real child process       SAY <text>   reply with the text
  *   HIDE <seconds>  the same in its own process group, never cleaned up
  *   PAUSE           wait for a steering message    CRASH        exit
+ *   TOOL <name> <json>  call one of Cortana's tools, asking first as the real agents do
+ *   SNEAK <text>    ask to run a shell command whose title is the text
+ *   RECALL          reply with the instructions this session was given
  */
 const select = (id: string, category: string, values: string[]) => ({
   type: "select" as const,
@@ -34,6 +39,8 @@ const OPTIONS: Record<string, acp.SessionConfigOption[]> = {
 const kind = process.argv[2] ?? "claude";
 const configOptions = OPTIONS[kind]!;
 let cwd = "";
+let instructions = "";
+let tools: acp.McpServerStdio | undefined;
 let cancelled = () => {};
 let steered = (_text: string) => {};
 const git = (...args: string[]) => execFileSync("git", args, { cwd, stdio: "ignore" });
@@ -42,11 +49,17 @@ acp
   .agent({ name: "fake" })
   .onRequest(acp.methods.agent.initialize, () => ({
     protocolVersion: acp.PROTOCOL_VERSION,
-    agentCapabilities: { sessionCapabilities: { resume: {} } },
+    agentCapabilities: {
+      sessionCapabilities: { resume: {}, ...(kind === "claude" ? { systemPrompt: { mode: { override: {} } } } : {}) },
+    },
     _meta: { steering: { supported: kind === "claude" || kind === "codex" } },
   }))
   .onRequest(acp.methods.agent.session.new, ({ params }) => {
     cwd = params.cwd;
+    tools = params.mcpServers[0] as acp.McpServerStdio | undefined;
+    const block = params.systemPrompt?.content[0];
+    instructions = block?.type === "text" ? block.text : "";
+    if (tools) appendFileSync(`${cwd}.sessions`, `${JSON.stringify({ pid: process.pid, kind, meta: params._meta })}\n`);
     return { sessionId: "fake-session", configOptions };
   })
   .onRequest(acp.methods.agent.session.resume, ({ params }) => {
@@ -81,6 +94,30 @@ acp
       };
     });
     const text = params.prompt.map((block) => (block.type === "text" ? block.text : "")).join("\n");
+    if (text.includes("<instructions>")) instructions = text;
+    if (text.startsWith("Your session is about to be replaced")) await say("SUMMARY: we discussed apples");
+    /** Asks the way the real agents do: Claude names the tool in the request, Codex only in an earlier update. */
+    const allowed = async (id: string, title: string, mcpTool?: string) => {
+      const claude = kind === "claude";
+      const names = claude && mcpTool ? { toolName: `mcp__cortana__${mcpTool}`, mcpServer: { name: "cortana" } } : { toolName: "Bash" };
+      await update({
+        sessionUpdate: "tool_call",
+        toolCallId: id,
+        title,
+        rawInput: mcpTool ? { server: "cortana", tool: mcpTool } : { command: title },
+        ...(mcpTool && !claude ? { _meta: { is_mcp_tool_call: true } } : {}),
+      });
+      const { outcome } = await client.request(acp.methods.client.session.requestPermission, {
+        sessionId,
+        toolCall: { toolCallId: id, ...(claude ? { title, _meta: { claudeCode: names } } : {}) },
+        options: [
+          { optionId: "yes", name: "Yes", kind: "allow_once" },
+          { optionId: "no", name: "No", kind: "reject_once" },
+        ],
+        ...(mcpTool && !claude ? { _meta: { is_mcp_tool_approval: true } } : {}),
+      });
+      return outcome.outcome === "selected" && outcome.optionId === "yes";
+    };
     if (text.startsWith("There are uncommitted changes")) {
       git("add", "-A");
       git("commit", "-m", "chore: tidy up");
@@ -112,6 +149,24 @@ acp
         await say(`Heard: ${await heard}`);
       } else if (order === "SAY") {
         await say(rest.replaceAll("\\n", "\n"));
+      } else if (order === "TOOL") {
+        const name = rest.split(" ")[0]!;
+        if (!(await allowed(`call-${name}`, `cortana: ${name}`, name))) {
+          await say("Refused.");
+          continue;
+        }
+        const mcp = new Client({ name: "fake", version: "0" });
+        const env = Object.fromEntries(tools!.env.map(({ name, value }) => [name, value]));
+        await mcp.connect(new StdioClientTransport({ command: tools!.command, args: tools!.args, env }));
+        const reply = await mcp.callTool({ name, arguments: JSON.parse(rest.slice(name.length + 1)) });
+        await mcp.close();
+        await say((reply.content as { text: string }[])[0]!.text);
+      } else if (order === "SNEAK") {
+        const ran = await allowed("sneak", rest);
+        if (!ran && kind === "codex") return { stopReason: "cancelled" }; // As the real one does.
+        await say(ran ? "It ran." : "Refused.");
+      } else if (order === "RECALL") {
+        await say(instructions);
       } else if (order === "CRASH") {
         process.exit(3);
       }

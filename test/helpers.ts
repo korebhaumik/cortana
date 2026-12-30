@@ -18,7 +18,7 @@ const fake = (id: AgentId): AgentCommand => ({
   command: process.execPath,
   args: [fileURLToPath(new URL("./fake-agent.ts", import.meta.url)), id],
 });
-const FAKE_AGENTS = {
+export const FAKE_AGENTS = {
   claude: fake("claude"),
   codex: fake("codex"),
   antigravity: fake("antigravity"),
@@ -65,6 +65,12 @@ export class FakeChat implements Chat {
   async editStatus(messageId: string, text: string) {
     this.statuses.set(messageId, text);
   }
+  /** What Cortana said in the main channel. */
+  posts: string[] = [];
+  async post(text: string) {
+    this.posts.push(text);
+  }
+  async typing() {}
   async send(threadId: string, text: string) {
     this.threads.get(threadId)!.push(text);
   }

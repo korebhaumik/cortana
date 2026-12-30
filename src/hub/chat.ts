@@ -9,6 +9,10 @@ export interface Chat {
   /** Edits the main channel post a thread hangs from. */
   editStatus(messageId: string, text: string): Promise<void>;
   send(threadId: string, text: string): Promise<void>;
+  /** Posts in the main channel. */
+  post(text: string): Promise<void>;
+  /** Shows that Cortana is writing in the main channel, for about 10 seconds. */
+  typing(): Promise<void>;
   /** Posts a question with buttons in the main channel, and returns the message's ID. */
   sendCard(text: string, buttons: { id: string; label: string }[]): Promise<string>;
   /** Replaces a question's text and removes its buttons. */
