@@ -1,11 +1,12 @@
 import { randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { homedir, hostname } from "node:os";
+import { hostname } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseEnv } from "node:util";
 import { z } from "zod";
 import { hostName } from "./protocol.ts";
+import { homeDir } from "./runtime.ts";
 
 const discordId = z.string().regex(/^\d{17,20}$/, "must be a Discord ID (17 to 20 digits)");
 
@@ -67,7 +68,7 @@ export type Secrets = z.infer<typeof secretsSchema>;
 /** Everything Cortana keeps for one host. Set CORTANA_HOME to use another folder. */
 export class Home {
   readonly dir: string;
-  constructor(dir = process.env.CORTANA_HOME ?? join(homedir(), ".cortana")) {
+  constructor(dir = homeDir()) {
     this.dir = dir;
   }
 

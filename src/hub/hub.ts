@@ -31,7 +31,7 @@ export interface HubOptions {
   /** Cortana's lasting facts, as a Markdown file. */
   memory: string;
   /** Cortana's own session. Without it, only commands work. */
-  brain?: Pick<BrainOptions, "dir" | "socket" | "agents" | "turnsPerSession" | "idleMs" | "turnMs" | "fetch">;
+  brain?: Pick<BrainOptions, "dir" | "socket" | "toolServer" | "agents" | "turnsPerSession" | "idleMs" | "turnMs" | "fetch">;
   log?(line: string): void;
   statusEveryMs?: number;
   heartbeatMs?: number;

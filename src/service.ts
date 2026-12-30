@@ -72,7 +72,7 @@ export class Services {
     return installed || loaded;
   }
 
-  /** Needed after an update or a change of settings. */
+  /** Needed after an update or a change of settings. `cli.ts` then picks the compiled program, if it is up to date. */
   async restart(role: Role): Promise<void> {
     await run("launchctl", ["kickstart", "-k", `${this.#domain}/${this.label(role)}`], { timeout: 60_000 });
   }

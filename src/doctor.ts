@@ -7,6 +7,7 @@ import { promisify } from "node:util";
 import { WebSocket } from "ws";
 import { agentEnv, type AgentId } from "./agents/commands.ts";
 import { checkAgent, daysLeft } from "./agents/readiness.ts";
+import { runsCompiled } from "./compiled.ts";
 import { discordFrom, type Home } from "./config.ts";
 import { checkDiscord } from "./hub/discord-check.ts";
 import { hubUrl, tailscaleAddress } from "./network.ts";
@@ -124,13 +125,18 @@ export function guarded(what: string, path: string, user = homedir()): Finding[]
   return inside ? [note(`${what} is in a folder that macOS guards. If tasks fail in the background, move it, for example to ~/dev`)] : [];
 }
 
-async function checkBackground(services: Services, hasHub: boolean): Promise<Finding[]> {
+export async function checkBackground(services: Pick<Services, "state" | "log">, hasHub: boolean): Promise<Finding[]> {
   const findings = guarded("Cortana itself", fileURLToPath(import.meta.url));
   const missing: string[] = [];
   for (const role of ROLES) {
     const { installed, loaded, pid, lastExit } = await services.state(role);
-    if (loaded && pid) findings.push(ok(`The ${role} runs in the background`));
-    else if (loaded || installed) {
+    if (loaded && pid) {
+      findings.push(
+        (await runsCompiled(pid))
+          ? ok(`The ${role} runs in the background, compiled for this Mac`)
+          : note(`The ${role} runs in the background with plain Bun, which starts slower and uses more memory. To compile it, run: cortana restart`),
+      );
+    } else if (loaded || installed) {
       findings.push(bad(`The ${role} is installed but not running${lastExit ? ` (last exit: ${lastExit})` : ""}. See ${services.log(role)}, then run: cortana install`));
     } else if (role === "worker" || hasHub) missing.push(role);
   }

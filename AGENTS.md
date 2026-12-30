@@ -4,7 +4,7 @@ Cortana is a private Discord bot that hands work to coding agents on the user's 
 
 ## Commands
 
-You need Bun 1.5 or later. It runs the TypeScript directly, so there is no build step.
+You need Bun 1.5 or later. It runs the TypeScript directly, so there is no build step while you work. `cortana install` and `restart` compile the background programs.
 
 | Command | Use |
 |---|---|
@@ -41,6 +41,7 @@ These checks use real agents and spend the user's plan, so ask before running th
 - **Redact before you cut.** Run text for Discord through `redactor` before shortening it, or half a key can stay visible.
 - **Keep reviews and Cortana's session locked** by what their tools allow, not by instructions alone.
 - **Start Bun programs through `withBun`** in `src/runtime.ts`. Otherwise Bun loads the `.env` and `bunfig.toml` of the project it starts in.
+- **Get compiled programs through `Build`** in `src/compiled.ts`. It never returns one that is out of date, and Bun would run that without a warning.
 - **Never push to a base branch or force a push** in `src/worker/pull-request.ts`.
 
 ## Safety while working
