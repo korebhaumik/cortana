@@ -14,8 +14,9 @@ const args = process.argv.slice(2);
 fs.appendFileSync(at("gh.log"), JSON.stringify(args) + "\\n");
 const state = JSON.parse(fs.readFileSync(at("gh.json"), "utf8"));
 const what = args.slice(0, 2).join(" ");
+if (state.down && what === "pr view") process.exit(1);
 if (what === "repo view") console.log(JSON.stringify({ defaultBranchRef: { name: "main" }, viewerPermission: state.permission }));
-else if (what === "pr view") console.log(JSON.stringify({ state: state.pr, body: state.body ?? (fs.existsSync(at("body")) ? fs.readFileSync(at("body"), "utf8").replace(/\\n/g, "\\r\\n") : "") }));
+else if (what === "pr view") console.log(JSON.stringify({ state: state.pr, closedAt: state.pr === "OPEN" ? null : (state.closedAt ?? new Date().toISOString()), body: state.body ?? (fs.existsSync(at("body")) ? fs.readFileSync(at("body"), "utf8").replace(/\\n/g, "\\r\\n") : "") }));
 else if (what === "pr list") console.log("[]");
 else if (what === "pr create" || what === "pr edit") {
   fs.writeFileSync(at("body"), args[args.indexOf("--body") + 1]);
@@ -25,8 +26,8 @@ else process.exit(1);
 `.replaceAll("\\\\", "\\");
 
 /** A project whose GitHub is a folder on this Mac, so nothing is ever published. */
-export async function onGitHub(t: Parameters<typeof setUp>[0], project: { pullRequests?: boolean } = {}, options?: Parameters<typeof setUp>[2]) {
-  const env = await setUp(t, {}, options);
+export async function onGitHub(t: Parameters<typeof setUp>[0], project: { pullRequests?: boolean } = {}, options?: Parameters<typeof setUp>[2], hub?: Parameters<typeof setUp>[3]) {
+  const env = await setUp(t, {}, options, hub);
   const { dir, repo, git } = env;
   const gh = join(dir, "gh");
   writeFileSync(gh, GH);

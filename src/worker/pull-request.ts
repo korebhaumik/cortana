@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { clip, redactor } from "../hub/text.ts";
+import type { PullState } from "../protocol.ts";
 import type { Worktree } from "./git.ts";
 
 const run = promisify(execFile);
@@ -99,6 +100,26 @@ async function open({ tree, base: configured, earlier, describe, cancelled, gh: 
   const url = /https:\/\/github\.com\/\S+\/pull\/\d+/.exec(made)?.[0];
   if (!url) throw new Error("gh didn't say where the pull request is");
   return { url, body };
+}
+
+/** Whether pull requests are still open. Leaves out those that GitHub doesn't answer for. */
+export async function pullStates(urls: string[], gh = "gh"): Promise<PullState[]> {
+  const env = { ...process.env, GH_PROMPT_DISABLED: "1" };
+  const states: PullState[] = [];
+  const left = [...new Set(urls)];
+  const look = async () => {
+    for (let url = left.shift(); url; url = left.shift()) {
+      try {
+        const { stdout } = await run(gh, ["pr", "view", url, "--json", "state,closedAt"], { env, timeout: 10_000 });
+        const { state, closedAt } = JSON.parse(stdout) as { state: string; closedAt: string | null };
+        states.push(state === "OPEN" ? { url } : { url, ended: Date.parse(closedAt ?? "") || Date.now() });
+      } catch {
+        // Offline, signed out or without access. The hub says that it couldn't be checked.
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: 5 }, look));
+  return states;
 }
 
 const same = (a: string, b: string) => a.replaceAll("\r", "").trim() === b.trim();

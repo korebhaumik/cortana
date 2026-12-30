@@ -78,6 +78,10 @@ export const COMMANDS = [
     .setName("schedules")
     .setDescription("Show reminders, research and tasks that are planned")
     .addStringOption((o) => o.setName("cancel").setDescription("ID of one to cancel")),
+  new SlashCommandBuilder()
+    .setName("waiting")
+    .setDescription("Show what needs you: questions, failed tasks, draft pull requests and finished work")
+    .addStringOption((o) => o.setName("clear").setDescription("Task IDs to take off the list, or: all")),
   new SlashCommandBuilder().setName("memory").setDescription("Show what Cortana remembers"),
   new SlashCommandBuilder()
     .setName("forget")

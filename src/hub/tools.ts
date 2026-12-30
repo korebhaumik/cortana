@@ -60,6 +60,10 @@ export const TOOLS = {
     description: "Lists recent tasks, finished ones included, with their state, branch, Mac and thread.",
     input: z.object({}),
   },
+  waiting_on_user: {
+    description: "Lists what needs the user: agents' questions, failed tasks, open draft pull requests and finished work they haven't gone on with. Can also take things off that list.",
+    input: z.object({ clear: z.array(z.string()).optional().describe('Leave out to see the list. Task IDs to take off it, or ["all"], only when the user says they are done with them') }),
+  },
   plan_usage: {
     description: "Looks up how much of the user's Claude, Codex and Antigravity plans is used on each Mac, and when each limit resets. Takes up to a minute. Discord turns times like <t:1767225600:R> into words, so pass them on exactly as they are.",
     input: z.object({}),

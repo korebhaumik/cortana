@@ -9,6 +9,7 @@ import {
   PROTOCOL,
   toHub,
   type AgentUsage,
+  type PullState,
   type Cleaned,
   type Condition,
   type Hello,
@@ -123,6 +124,12 @@ export class WorkerLink {
   async clean(host: string, survey: string, what: Leftover): Promise<Cleaned | undefined> {
     const reply = await this.#ask(host, { type: "clean", id: randomUUID(), survey, what }, 15 * 60_000);
     return reply?.type === "cleaned" ? reply : undefined;
+  }
+
+  /** What became of pull requests. Those it couldn't look up are missing. */
+  async pulls(host: string, urls: string[]): Promise<PullState[] | undefined> {
+    const reply = await this.#ask(host, { type: "pulls", id: randomUUID(), urls }, 20_000);
+    return reply?.type === "pulls" ? reply.states : undefined;
   }
 
   /** Undefined if the host isn't there, drops off or takes too long. */

@@ -67,6 +67,8 @@ const CASES: Case[] = [
   { say: "tonight, refactor tackle's settings code", wrong: one((s) => s.at === "2026-12-31T02:00" && !s.repeat && s.model === "opus") },
   { say: "Research all about Bun's latest 1.5 release and list down the 5 biggest headlines along with their briefs here, use helium for this research", wrong: one((s) => s.project === "personal" && s.model === "helium" && !s.at) },
   { say: "write me a packing list for a week of hiking in Norway and save it as a file", wrong: one((s) => s.project === "personal" && !s.at) },
+  { say: "is anything waiting on me?", wrong: only("waiting_on_user") },
+  { say: "I'm done with a1b2c3, take it off the list of things that need me", wrong: only("waiting_on_user a1b2c3") },
   { say: "I don't need the dentist reminder any more", wrong: only("cancel_schedule c0ffee") },
   {
     say: "fix the spelling of 'recieve' in tackle",
@@ -130,6 +132,7 @@ async function cortana(facts = "", problem?: string) {
       research: ({ at, repeat = "once", only_if_new = false, prompt, post_to = at ? "alerts" : "here" }) => (calls.push(`research ${at ?? "now"} ${repeat} ${only_if_new} ${post_to}${/german|berlin/i.test(prompt) ? " with a guessed place" : ""}`), at ? `Scheduled: \`e1f2a3\` 🔎 Research · ${stamp(at)}` : "Started `e1f2a3` in the background. The result will be posted in this channel."),
       cancel_schedule: ({ id }) => (calls.push(`cancel_schedule ${id}`), "Cancelled: Call the dentist"),
       task_status: noted("task_status", TASKS),
+      waiting_on_user: ({ clear }) => (calls.push(["waiting_on_user", ...(clear ?? [])].join(" ")), clear?.length ? "Took `a1b2c3` off the list." : "**Waiting on you: 1**\n🔀 **Draft pull requests**\n- `a1b2c3` Add CSV export to the issue list · <#111> · <https://github.com/me/tackle/pull/7> · <t:1798632000:R>"),
       plan_usage: noted("plan_usage", USAGE),
       stop_task: noted("stop_task", "Stopping `d4e5f6`. I'll confirm in its thread."),
       archive_tasks: ({ tasks }) => (calls.push(`archive_tasks ${tasks.join(" ")}`), "Archived `a1b2c3`."),
