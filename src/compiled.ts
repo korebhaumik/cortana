@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { cpus } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -25,6 +25,8 @@ interface Stamp {
   fingerprint: string;
 }
 
+const TRANSCRIBER = "src/hub/transcribe.swift";
+
 export interface BuildOptions {
   /** Where the compiled programs are kept. */
   dir: string;
@@ -41,6 +43,7 @@ export class Build {
   readonly #dir: string;
   readonly #root: string;
   readonly #bun: string;
+  #transcriber: Promise<string> | undefined;
 
   constructor({ dir, root = fileURLToPath(new URL("..", import.meta.url)), bun = process.execPath }: BuildOptions) {
     this.#dir = dir;
@@ -102,6 +105,38 @@ export class Build {
         return claude();
       },
     };
+  }
+
+  /** The program that turns speech into text, compiled when it is first needed. */
+  transcriber(): Promise<string> {
+    return (this.#transcriber ??= this.#compileSwift().catch((error: unknown) => {
+      this.#transcriber = undefined; // You may fix the cause without a restart.
+      throw error;
+    }));
+  }
+
+  async #compileSwift(): Promise<string> {
+    const source = readFileSync(join(this.#root, TRANSCRIBER));
+    // Its name says what it was made from, so an old one is never taken for the current one.
+    const name = `transcribe-${createHash("sha256").update(process.arch).update(source).digest("hex").slice(0, 16)}`;
+    const file = join(this.#dir, name);
+    if (existsSync(file)) return file;
+    // Without the tools, macOS would open a window that offers to install them.
+    await run("/usr/bin/xcode-select", ["-p"]).catch(() => {
+      throw new Error("this Mac needs Apple's command line tools for that. Run: xcode-select --install");
+    });
+    mkdirSync(this.#dir, { recursive: true, mode: 0o700 });
+    const fresh = `${file}.${process.pid}`;
+    try {
+      await run("/usr/bin/xcrun", ["swiftc", "-parse-as-library", "-O", join(this.#root, TRANSCRIBER), "-o", fresh], { timeout: 120_000, maxBuffer: 16 * 1024 * 1024 });
+      renameSync(fresh, file);
+    } catch {
+      throw new Error("the transcriber couldn't be compiled. It needs macOS 26 and Xcode 26 or its command line tools, or later versions");
+    } finally {
+      rmSync(fresh, { force: true });
+    }
+    for (const old of readdirSync(this.#dir)) if (/^transcribe-[0-9a-f]{16}$/.test(old) && old !== name) rmSync(join(this.#dir, old), { force: true });
+    return file;
   }
 
   #file = (name: Program) => join(this.#dir, `${name}.aot`);

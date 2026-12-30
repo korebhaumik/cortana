@@ -19,16 +19,22 @@ const MAX_BYTES = 3.5 * 1024 * 1024;
 export async function readPicture({ name, url }: FileLink, get: Fetch = fetch): Promise<Picture | undefined> {
   if (!/\.(png|jpe?g|gif|webp|heic)$/i.test(name)) return undefined;
   try {
-    const response = await get(url, { redirect: "error", signal: AbortSignal.timeout(30_000) });
-    if (!response.ok || Number(response.headers.get("content-length")) > MAX_DOWNLOAD) return undefined;
-    let bytes: Buffer = Buffer.from(await response.arrayBuffer());
-    if (bytes.length > MAX_DOWNLOAD) return undefined;
+    let bytes = await download(url, get);
     if (!typeOf(bytes) || bytes.length > MAX_BYTES) bytes = await shrink(bytes);
     const mimeType = typeOf(bytes);
     return mimeType && bytes.length <= MAX_BYTES ? { data: bytes.toString("base64"), mimeType } : undefined;
   } catch {
     return undefined;
   }
+}
+
+export async function download(url: string, get: Fetch = fetch): Promise<Buffer> {
+  const response = await get(url, { redirect: "error", signal: AbortSignal.timeout(30_000) });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  if (Number(response.headers.get("content-length")) > MAX_DOWNLOAD) throw new Error("larger than 25 MB");
+  const bytes = Buffer.from(await response.arrayBuffer());
+  if (bytes.length > MAX_DOWNLOAD) throw new Error("larger than 25 MB");
+  return bytes;
 }
 
 /** Goes by the contents, since a name can say anything. */

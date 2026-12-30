@@ -53,7 +53,7 @@ Write in Cortana's channel:
 - "add saved filters to tackle, on the mini, high reasoning"
 - "tell the dark mode task to cover the settings page too"
 
-Cortana picks the model and the Mac, and opens a thread. Reply there to talk to the agent. The [guide](docs/guide.md) covers all commands, models, reviews and pull requests, and how to add more Macs.
+You can also send a voice message. Cortana picks the model and the Mac, and opens a thread. Reply there to talk to the agent. The [guide](docs/guide.md) covers all commands, models, reviews and pull requests, and how to add more Macs.
 
 ## Safety
 

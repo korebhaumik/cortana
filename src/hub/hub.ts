@@ -17,6 +17,7 @@ import { Standbys } from "./standbys.ts";
 import { State } from "./state.ts";
 import { clip, plain, redactor, split } from "./text.ts";
 import type { ToolHandlers, ToolInput } from "./tools.ts";
+import { isRecording, type Transcribe } from "./voice.ts";
 import { hashKey, WorkerLink } from "./worker-link.ts";
 
 export interface HubOptions {
@@ -33,6 +34,8 @@ export interface HubOptions {
   memory: string;
   /** Cortana's own session. Without it, only commands work. */
   brain?: Pick<BrainOptions, "dir" | "socket" | "toolServer" | "agents" | "turnsPerSession" | "idleMs" | "turnMs" | "fetch">;
+  /** Writes down what is said in a recording. Without it, Cortana can't listen to any. */
+  transcribe?: Transcribe;
   /** Looks for a new version of Claude's adapter. Without it, nobody is told. */
   adapter?(): Promise<AdapterVersions>;
   checkAdapterMs?: number;
@@ -69,6 +72,8 @@ export class Hub {
   #ending: Promise<void> | undefined;
   #quieting: Promise<void> | undefined;
   #acting = 0;
+  /** The latest message in each channel that is still being taken in. */
+  readonly #arriving = new Map<string, Promise<void>>();
   readonly #state: State;
   readonly standbys: Standbys;
 
@@ -823,17 +828,69 @@ export class Hub {
   /** A reply in a task's thread goes straight to its agent. Anything in the main channel goes to Cortana. */
   async #message(message: Message): Promise<void> {
     if (!this.#isOwner(message) || !this.#mayAct()) return;
+    const { channelId } = message;
+    // Listening takes a while, and what you write after a voice message must not overtake it.
+    const earlier = this.#arriving.get(channelId);
+    const arriving = this.#act(async () => {
+      await earlier?.catch(() => {});
+      await this.#take(message);
+    });
+    this.#arriving.set(channelId, arriving);
+    try {
+      await arriving;
+    } finally {
+      if (this.#arriving.get(channelId) === arriving) this.#arriving.delete(channelId);
+    }
+  }
+
+  async #take(message: Message): Promise<void> {
+    if (!this.#mayAct()) return;
     const task = this.#store.byThread(message.channelId);
     if (!task) {
       if (!this.#brain || message.channelId !== this.#options.owner.channelId) return;
-      if (message.text.trim() || message.files.length) this.#brain.hear({ text: message.text, files: message.files });
+      if (message.files.some(isRecording)) void this.#options.chat.typing().catch(() => {});
+      const heard = await this.#listen(message, (text) => this.#post(text));
+      if (heard && this.#mayAct() && (heard.text.trim() || heard.files.length)) this.#brain.hear(heard);
       return;
     }
     this.#store.setArchived(task.review_of ?? task.id, false); // Writing in a thread opens it again.
-    if (!message.text.trim() && !message.files.length) return;
-    if (!this.#link.send(task.host, { type: "message", taskId: task.id, text: message.text, files: message.files })) {
+    const heard = await this.#listen(message, async (text) => this.#relay.say(task, text));
+    if (!heard || !this.#mayAct()) return;
+    const { files, transcripts = [] } = heard;
+    const text = [heard.text, ...transcripts.map(({ file, text }) => `[Transcript of ${file.name}]\n${text}\n[End of transcript]`)].filter(Boolean).join("\n\n");
+    if (!text.trim() && !files.length) return;
+    if (!this.#link.send(task.host, { type: "message", taskId: task.id, text, files })) {
       this.#relay.say(task, `${task.host} isn't connected, so that message wasn't delivered. Send it again later.`);
     }
+  }
+
+  /** Turns recordings into text. Undefined if it was a voice message that can't be understood, which you are told. */
+  async #listen({ text, files, voice }: Message, say: (text: string) => Promise<void>): Promise<Heard | undefined> {
+    const { transcribe, secrets, log = () => {} } = this.#options;
+    const recordings = files.filter(isRecording);
+    if (!transcribe || !recordings.length) return { text, files };
+    if (voice) {
+      try {
+        const said = clip(await transcribe(recordings[0]!), MAX_TRANSCRIPT);
+        // An agent acts on this without asking, so you should see what was understood.
+        if (this.#mayAct()) {
+          await say(`🎙️ I heard: ${plain(clip(redactor(secrets)(said), 1500))}`).catch(() => log("could not show what a voice message said"));
+        }
+        return { text: said, files: [], spoken: true };
+      } catch (error) {
+        if (this.#mayAct()) await say(`⚠️ I couldn't make out that voice message: ${plain(reasonOf(error))}. Please try again, or type it.`);
+        return undefined;
+      }
+    }
+    const transcripts: NonNullable<Heard["transcripts"]> = [];
+    for (const file of recordings) {
+      try {
+        transcripts.push({ file, text: clip(await transcribe(file), MAX_TRANSCRIPT) });
+      } catch (error) {
+        log(`could not transcribe a recording: ${reasonOf(error)}`); // It still goes along as a file.
+      }
+    }
+    return { text, files, transcripts };
   }
 
   /** False if the worker should keep it for the next hub. */
@@ -924,6 +981,11 @@ interface Details {
   review?: NonNullable<TaskStart["review"]>;
   files?: FileLink[];
 }
+
+/** About an hour of speech. */
+const MAX_TRANSCRIPT = 50_000;
+
+const reasonOf = (error: unknown) => (error instanceof Error ? error.message : "unknown error");
 
 const MOVING = "I'm just moving to another Mac. Try again in a minute.";
 

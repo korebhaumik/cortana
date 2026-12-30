@@ -50,4 +50,6 @@ export interface Message {
   guildId: string | null;
   channelId: string;
   files: FileLink[];
+  /** Recorded in Discord, so its only file is what you said. */
+  voice?: boolean;
 }

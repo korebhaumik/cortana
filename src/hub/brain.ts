@@ -28,6 +28,10 @@ export interface Heard {
   text: string;
   /** What you attached. Cortana sees pictures and the names of the rest, and can pass all of them on to agents. */
   files: FileLink[];
+  /** You said it in a voice message, which was written down for you. */
+  spoken?: boolean;
+  /** What is said in the recordings among the files. */
+  transcripts?: { file: FileLink; text: string }[];
 }
 
 export interface BrainOptions {
@@ -156,8 +160,13 @@ export class Brain {
     const showing = setInterval(show, 8000); // Discord hides it after 10 seconds.
     const seen = await Promise.all(message.files.slice(0, 5).map((file) => readPicture(file, this.#options.fetch)));
     const pictures = seen.filter((picture) => picture !== undefined);
-    const unseen = named.filter((_, n) => !seen[n]);
-    const note = unseen.length ? `\n[You can't see what is in: ${unseen.join(", ")}]` : "";
+    const { transcripts = [] } = message;
+    const unseen = named.filter((_, n) => !seen[n] && !transcripts.some(({ file }) => file === message.files[n]));
+    const note = [
+      ...(message.spoken ? ["[A voice message, written down by speech recognition. Names and technical words may be wrong.]"] : []),
+      ...transcripts.map(({ file, text }) => `[Transcript of ${file.name}]\n${text}\n[End of transcript]`),
+      ...(unseen.length ? [`[You can't see what is in: ${unseen.join(", ")}]`] : []),
+    ].map((line) => `\n${line}`).join("");
     let recorded = false;
     const attempt = async (): Promise<string> => {
       const open = await this.#ready();
