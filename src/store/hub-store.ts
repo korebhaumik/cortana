@@ -24,6 +24,8 @@ export interface HubTask {
   question: string | null;
   /** The address of its draft pull request. */
   pr: string | null;
+  /** Its thread is closed. */
+  archived: number;
 }
 
 export type TaskKind = "light" | "heavy" | "review";
@@ -72,6 +74,7 @@ const ADDED: [string, string, string][] = [
   ["tasks", "review_of", "TEXT"],
   ["tasks", "question", "TEXT"],
   ["tasks", "pr", "TEXT"],
+  ["tasks", "archived", "INTEGER NOT NULL DEFAULT 0"],
   ["hosts", "standby", "INTEGER NOT NULL DEFAULT 0"],
   ["hosts", "address", "TEXT"],
 ];
@@ -82,7 +85,7 @@ export class HubStore {
     this.#db = openDatabase(path, SCHEMA, ADDED);
   }
 
-  add(task: Omit<HubTask, "state" | "branch" | "last_seq" | "created_at" | "stopping" | "question" | "pr">): void {
+  add(task: Omit<HubTask, "state" | "branch" | "last_seq" | "created_at" | "stopping" | "question" | "pr" | "archived">): void {
     this.#db
       .prepare(
         `INSERT INTO tasks (id, project, host, prompt, model, reasoning, state, thread_id, status_id, created_at, kind, review_of)
@@ -101,6 +104,15 @@ export class HubStore {
 
   setPullRequest(id: string, url: string): void {
     this.#db.prepare("UPDATE tasks SET pr = ? WHERE id = ?").run(url, id);
+  }
+
+  setArchived(id: string, archived: boolean): void {
+    this.#db.prepare("UPDATE tasks SET archived = ? WHERE id = ?").run(Number(archived), id);
+  }
+
+  /** Tasks with a thread of their own that is still open. */
+  withOpenThread(): HubTask[] {
+    return this.#db.prepare("SELECT * FROM tasks WHERE archived = 0 AND review_of IS NULL ORDER BY created_at").all() as unknown as HubTask[];
   }
 
   setQuestion(id: string, question: string | null): void {

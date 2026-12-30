@@ -90,6 +90,12 @@ export class FakeChat implements Chat {
   async editStatus(messageId: string, text: string) {
     this.statuses.set(messageId, text);
   }
+  archived: string[] = [];
+  async archive(threadId: string) {
+    if (!this.threads.has(threadId)) return false;
+    this.archived.push(threadId);
+    return true;
+  }
   refusesFiles = false;
   /** What Cortana said in the main channel. */
   posts: string[] = [];

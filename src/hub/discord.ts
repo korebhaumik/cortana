@@ -8,6 +8,7 @@ import {
   Events,
   GatewayIntentBits,
   MessageFlags,
+  RESTJSONErrorCodes,
   SlashCommandBuilder,
   ThreadAutoArchiveDuration,
   type AnyThreadChannel,
@@ -77,6 +78,10 @@ export const COMMANDS = [
     .setName("forget")
     .setDescription("Remove something Cortana remembers")
     .addStringOption((o) => o.setName("fact").setDescription("Its number in /memory, or some of its words").setRequired(true)),
+  new SlashCommandBuilder()
+    .setName("archive")
+    .setDescription("Close the threads of finished tasks")
+    .addStringOption((o) => o.setName("task").setDescription("Task IDs, or: all. Not needed inside the task's thread")),
   new SlashCommandBuilder()
     .setName("stop")
     .setDescription("Stop a task")
@@ -163,6 +168,18 @@ export class DiscordChat implements Chat {
   async send(threadId: string, content: string, files: TextFile[] = []): Promise<void> {
     const attached = files.map(({ name, text }) => new AttachmentBuilder(Buffer.from(text), { name }));
     await (await this.#thread(threadId)).send({ content, files: attached });
+  }
+
+  async archive(threadId: string): Promise<boolean> {
+    try {
+      await (await this.#thread(threadId)).setArchived(true);
+      return true;
+    } catch (error) {
+      const { code } = error as { code?: unknown };
+      // Deleted, or in a server the bot has left.
+      if (code === RESTJSONErrorCodes.UnknownChannel || code === RESTJSONErrorCodes.MissingAccess) return false;
+      throw error;
+    }
   }
 
   async post(text: string): Promise<void> {

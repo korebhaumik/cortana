@@ -128,6 +128,7 @@ Sonnet and OpenCode run only when you name them.
 | `/hub show` | Shows which Mac runs Cortana, and which can stand in |
 | `/hub move`, `add`, `remove host` | Makes a Mac the main one, lets it stand in, or stops using it |
 | `/agents` | Shows which agents are installed and signed in |
+| `/archive [task]` | Closes the threads of finished tasks: several IDs, or `all`. Inside a thread, no ID is needed. Branches are kept, and writing in a thread opens it again. |
 | `/stop [task]` | Stops a task, or removes it from the queue. Inside its thread, no ID is needed. |
 
 **Pictures and files.** Cortana can see pictures you send, so you can ask about a screenshot directly. For other files it only sees the name, and an agent has to open them. You can also refer to a file from an earlier message, such as "send that screenshot to the to-do task".
