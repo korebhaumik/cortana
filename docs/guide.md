@@ -65,6 +65,7 @@ Without this, Cortana is offline whenever the hub's Mac is off or asleep. With i
 - "add saved filters to tackle, on the mini, high reasoning"
 - "tell the dark mode task to cover the settings page too"
 - "from now on use helium for docs"
+- "how much of my Claude and Codex usage is left?"
 
 Cortana picks the model and the Mac, opens a thread, and gives its reason in one line. What you say about model, reasoning or Mac always wins.
 
@@ -76,7 +77,7 @@ Cortana picks the model and the Mac, opens a thread, and gives its reason in one
 
 Sonnet and OpenCode run only when you name them.
 
-**Cortana's own session** runs in Claude Code on the hub's Mac, on Opus at medium reasoning, and uses your Claude plan. It can only start, message, stop and list tasks, and save facts. It starts a clean session after 40 messages or 6 idle hours and carries a short summary over. If it stops working, it tells you why and offers another model, and the commands below still work.
+**Cortana's own session** runs in Claude Code on the hub's Mac, on Opus at medium reasoning, and uses your Claude plan. It can only start, message, stop and list tasks, look up your plan usage, and save facts. It starts a clean session after 40 messages or 6 idle hours and carries a short summary over. If it stops working, it tells you why and offers another model, and the commands below still work.
 
 **Its memory** is `~/.cortana/memory.md`: up to 60 short facts, which you can also edit by hand. It also keeps the last 20 messages. Removing a fact doesn't remove messages that mention it, so those fade out as you keep talking.
 
@@ -94,8 +95,11 @@ Sonnet and OpenCode run only when you name them.
 | `/hub show` | Shows which Mac runs Cortana, and which can stand in |
 | `/hub move`, `add`, `remove host` | Makes a Mac the main one, lets it stand in, or stops using it |
 | `/agents` | Shows which agents are installed and signed in |
+| `/usage` | Shows how much of your Claude, Codex and Antigravity plans is used, and when each limit resets |
 | `/archive [task]` | Closes the threads of finished tasks: several IDs, or `all`. Inside a thread, no ID is needed. Branches are kept, and writing in a thread opens it again. |
 | `/stop [task]` | Stops a task, or removes it from the queue. Inside its thread, no ID is needed. |
+
+**Plan usage.** `/usage` asks each connected Mac, because each can be signed in to other accounts. The numbers come from the agents' own programs and cover everything you use those plans for, not just Cortana. Looking them up uses none of your plan, and takes a few seconds. OpenCode has no common plan, so it isn't shown.
 
 **Voice messages.** Send one in Cortana's channel or in a task's thread, and it counts as if you had typed it. The reply starts with what was heard, so you can correct it. Speech is turned into text on the Mac that runs the hub, by macOS itself, so the recording isn't sent to any other service.
 

@@ -42,6 +42,8 @@ export interface HubOptions {
   log?(line: string): void;
   statusEveryMs?: number;
   heartbeatMs?: number;
+  /** How long a Mac may take to look up its usage. */
+  usageMs?: number;
   /** How long a host may be gone before its tasks say so. */
   offlineAfterMs?: number;
   /** How often other hubs get a copy of what changed. */
@@ -112,6 +114,7 @@ export class Hub {
       ...(options.address ? { address: options.address } : {}),
       ...(options.log ? { log: options.log } : {}),
       ...(options.heartbeatMs ? { heartbeatMs: options.heartbeatMs } : {}),
+      ...(options.usageMs ? { usageMs: options.usageMs } : {}),
     });
     await hub.#link.start();
     hub.#noteAddress();
@@ -282,6 +285,8 @@ export class Hub {
         return this.#status();
       case "agents":
         return this.#agents();
+      case "usage":
+        return this.#usage();
       case "hosts":
         return this.#hosts(command.options);
       case "hub":
@@ -505,6 +510,23 @@ export class Hub {
         return [`**${plain(host)}**`, ...(agents ?? ["Still checking. Try again in a few seconds."])].join("\n");
       })
       .join("\n");
+  }
+
+  /** Asks each Mac, because each can be signed in to other accounts. */
+  async #usage(): Promise<string> {
+    const workers = this.#link.workers();
+    if (!workers.length) return "No worker is connected.";
+    const parts = await Promise.all(
+      workers.map(async (host) => {
+        const agents = await this.#link.usage(host);
+        const lines = agents?.map(({ id, plan, limits, problem }) => {
+          const shown = limits.map(({ name, used, resets }) => `- ${plain(name)}: ${used}% used${resets ? `, resets <t:${Math.round(resets / 1000)}:R>` : ""}`);
+          return [`${plain(AGENT_NAMES[id] ?? id)}${plan ? ` (${plain(plan)})` : ""}${problem ? `: ${plain(problem)}` : ""}`, ...shown].join("\n");
+        });
+        return [`**${plain(host)}**`, ...(lines ?? ["Didn't answer. Try again, and if that doesn't help, update Cortana there."])].join("\n");
+      }),
+    );
+    return parts.join("\n\n");
   }
 
   #hosts({ action, host = "", project = "" }: Command["options"]): string {
@@ -755,6 +777,7 @@ export class Hub {
           return `Delivered. Its answer will appear in <#${threadOf(task)}>.`;
         }),
       task_status: () => this.#store.recent(12).map(describe).join("\n") || "No tasks yet.",
+      plan_usage: () => this.#usage(),
       stop_task: ({ task: id }) => withTask(id, (task) => this.#stopTask(task)),
       archive_tasks: ({ tasks }) => this.#archive(tasks),
       remember: ({ fact }) => {
@@ -994,6 +1017,8 @@ const RESUME =
 
 const KEEP_SMALL =
   "\n\nThis is meant to be a small change. If it turns out to need much more than that, stop before making it and explain what it would take.";
+
+const AGENT_NAMES: Record<string, string> = { claude: "Claude", codex: "Codex", antigravity: "Antigravity" };
 
 /** The names Cortana knows each agent's models by. */
 const MODELS_OF: Record<string, string> = { claude: "opus/sonnet/haiku", codex: "sol", antigravity: "helium" };

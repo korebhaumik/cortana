@@ -85,6 +85,8 @@ export const toWorker = z.discriminatedUnion("type", [
   z.object({ type: z.literal("stop"), taskId: z.string() }),
   answer,
   z.object({ type: z.literal("ack"), taskId: z.string(), seq: z.number() }),
+  /** Asks how much of each agent's plan is used. */
+  z.object({ type: z.literal("usage"), id: z.string() }),
 ]);
 export type ToWorker = z.input<typeof toWorker>;
 
@@ -121,6 +123,24 @@ const condition = z.object({
 });
 export type Condition = Omit<z.infer<typeof condition>, "type">;
 
+const planLimit = z.object({
+  /** The time it covers, such as "5 hours", and what it is for if that isn't everything. */
+  name: z.string(),
+  /** In percent. */
+  used: z.number(),
+  /** When it starts again, in milliseconds. */
+  resets: z.number().optional(),
+});
+export type PlanLimit = z.infer<typeof planLimit>;
+const agentUsage = z.object({
+  id: z.string(),
+  plan: z.string().optional(),
+  limits: z.array(planLimit),
+  /** Why there are no limits to show. */
+  problem: z.string().optional(),
+});
+export type AgentUsage = z.infer<typeof agentUsage>;
+
 export const hostName = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/, "use letters, digits, dots and hyphens");
 
 export const joinRequest = z.object({
@@ -144,6 +164,7 @@ export const toHub = z.discriminatedUnion("type", [
   hello,
   condition,
   z.object({ type: z.literal("event"), taskId: z.string(), seq: z.number(), event: taskEvent }),
+  z.object({ type: z.literal("usage"), id: z.string(), agents: z.array(agentUsage) }),
 ]);
 export type ToHub = z.infer<typeof toHub>;
 

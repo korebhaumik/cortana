@@ -37,7 +37,7 @@ Discord ── hub ──────── WebSocket ──┬── worker (th
 | `src/worker/worker.ts` | The connection to the hub |
 | `src/worker/runner.ts` | The task queue and each task's run |
 | `src/worker/git.ts`, `pull-request.ts`, `files.ts` | Worktrees and diffs, publishing, attachments |
-| `src/agents/` | Starting agents, sessions, models, questions, and checks of sign-ins and of the adapter's version |
+| `src/agents/` | Starting agents, sessions, models, questions, plan usage, and checks of sign-ins and of the adapter's version |
 | `src/store/` | SQLite storage for the hub, the worker and Cortana's session |
 | `src/service.ts`, `doctor.ts` | Background programs at login, and setup checks |
 
@@ -60,6 +60,8 @@ The worktree and the session ID are kept, so a later message continues the same 
 **Work never runs twice.** A worker ignores a `start` for a task it already has, and the hub never moves a task to another Mac.
 
 **A task belongs to its worker.** It carries on without the hub. If the worker itself restarts, running tasks become `interrupted` and queued ones stay queued.
+
+**Plan usage is looked up when you ask.** The hub sends `usage` to each worker, which asks the agents' own programs, without calling a model. The answer isn't kept, so a worker that is gone or doesn't reply in time is simply reported as silent.
 
 **Versions must match.** Both sides send `PROTOCOL` when they connect, and a mismatch is refused.
 

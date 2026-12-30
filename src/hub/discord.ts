@@ -39,6 +39,7 @@ export const COMMANDS = [
     .addStringOption((o) => o.setName("host").setDescription("Which Mac. Default: the best one available")),
   new SlashCommandBuilder().setName("status").setDescription("Show the worker and recent tasks"),
   new SlashCommandBuilder().setName("agents").setDescription("Show which coding agents are ready"),
+  new SlashCommandBuilder().setName("usage").setDescription("Show how much of your Claude, Codex and Antigravity plans is used"),
   new SlashCommandBuilder()
     .setName("hosts")
     .setDescription("Manage the Macs that run tasks")
