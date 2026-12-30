@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { MODEL_NAMES } from "./agents/profiles.ts";
 
-export const PROTOCOL = 10;
+export const PROTOCOL = 11;
 
 /** Every Mac has this space for work that belongs to no project. It is a plain folder, so there are no branches. */
 export const PERSONAL = "personal";
@@ -86,6 +86,10 @@ export type AnswerMessage = z.infer<typeof answer>;
 /** Where the hub may be found, besides the address a worker already has. */
 const hubs = z.array(z.string()).max(10);
 
+/** What can be removed: worktrees, attachments, or files in the personal space. */
+const leftover = z.enum(["trees", "files", "general"]);
+export type Leftover = z.infer<typeof leftover>;
+
 export const toWorker = z.discriminatedUnion("type", [
   /** The term says how recent this hub is. A worker ignores an older one than it has seen. */
   z.object({ type: z.literal("welcome"), term: z.number(), hubs }),
@@ -101,6 +105,10 @@ export const toWorker = z.discriminatedUnion("type", [
   z.object({ type: z.literal("ack"), taskId: z.string(), seq: z.number() }),
   /** Asks how much of each agent's plan is used. */
   z.object({ type: z.literal("usage"), id: z.string() }),
+  /** Asks what finished tasks left behind. */
+  z.object({ type: z.literal("survey"), id: z.string() }),
+  /** Removes what that survey found, except for what has changed since. */
+  z.object({ type: z.literal("clean"), id: z.string(), survey: z.string(), what: leftover }),
 ]);
 export type ToWorker = z.input<typeof toWorker>;
 
@@ -174,11 +182,20 @@ export const joinReply = z.discriminatedUnion("type", [
 ]);
 export type JoinReply = z.infer<typeof joinReply>;
 
+const pile = z.object({ names: z.array(z.string()), bytes: z.number() });
+const kept = z.array(z.object({ name: z.string(), why: z.string() }));
+const survey = z.object({ type: z.literal("survey"), id: z.string(), trees: pile, files: pile, general: pile, kept });
+export type Survey = Omit<z.infer<typeof survey>, "type" | "id">;
+const cleaned = z.object({ type: z.literal("cleaned"), id: z.string(), removed: z.number(), kept });
+export type Cleaned = Omit<z.infer<typeof cleaned>, "type" | "id">;
+
 export const toHub = z.discriminatedUnion("type", [
   hello,
   condition,
   z.object({ type: z.literal("event"), taskId: z.string(), seq: z.number(), event: taskEvent }),
   z.object({ type: z.literal("usage"), id: z.string(), agents: z.array(agentUsage) }),
+  survey,
+  cleaned,
 ]);
 export type ToHub = z.infer<typeof toHub>;
 

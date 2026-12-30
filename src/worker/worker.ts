@@ -120,6 +120,15 @@ export class Worker {
     this.#send({ type: "usage", id, agents });
   }
 
+  /** Without an answer, the hub says that this Mac didn't reply. */
+  async #reply(id: string, work: () => Promise<ToHub>): Promise<void> {
+    try {
+      this.#send(await work());
+    } catch (error) {
+      this.#options.log?.(`could not answer the hub's request ${id}: ${error instanceof Error ? error.message : "unknown error"}`);
+    }
+  }
+
   #update(change: Partial<Condition>): void {
     const next = { portable: false, savingPower: false, ...this.#condition, ...change };
     const changed = JSON.stringify(next) !== JSON.stringify(this.#condition);
@@ -221,6 +230,12 @@ export class Worker {
         break;
       case "ack":
         this.#store.confirm(message.taskId, message.seq);
+        break;
+      case "survey":
+        void this.#reply(message.id, async () => ({ type: "survey", id: message.id, ...(await this.#runner.survey(message.id)) }));
+        break;
+      case "clean":
+        void this.#reply(message.id, async () => ({ type: "cleaned", id: message.id, ...(await this.#runner.clean(message.survey, message.what)) }));
         break;
       case "usage":
         void this.#reportUsage(message.id);

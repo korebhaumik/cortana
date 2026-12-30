@@ -30,6 +30,10 @@ export interface WorkerTask {
   waits: number;
   /** The model whose unfinished work this one takes over, until it has a session of its own. */
   handed_from: string | null;
+  /** The commit its worktree was at when that was removed. */
+  removed_at: string | null;
+  /** Its latest event. */
+  seq: number;
 }
 
 const SCHEMA = `
@@ -54,6 +58,7 @@ export class WorkerStore {
       ["tasks", "resume_at", "INTEGER"],
       ["tasks", "waits", "INTEGER NOT NULL DEFAULT 0"],
       ["tasks", "handed_from", "TEXT"],
+      ["tasks", "removed_at", "TEXT"],
     ]);
   }
 
@@ -85,6 +90,14 @@ export class WorkerStore {
 
   get(id: string): WorkerTask | undefined {
     return this.#db.prepare("SELECT * FROM tasks WHERE id = ?").get(id) as unknown as WorkerTask | undefined;
+  }
+
+  all(): WorkerTask[] {
+    return this.#db.prepare("SELECT * FROM tasks ORDER BY rowid").all() as unknown as WorkerTask[];
+  }
+
+  setRemovedAt(id: string, commit: string): void {
+    this.#db.prepare("UPDATE tasks SET removed_at = ? WHERE id = ?").run(commit, id);
   }
 
   /** What the hub is told on connecting. */

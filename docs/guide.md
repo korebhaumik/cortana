@@ -98,6 +98,7 @@ Sonnet and OpenCode run only when you name them.
 | `/agents` | Shows which agents are installed and signed in |
 | `/usage` | Shows how much of your Claude, Codex and Antigravity plans is used, and when each limit resets |
 | `/archive [task]` | Closes the threads of finished tasks: several IDs, or `all`. Inside a thread, no ID is needed. Branches are kept, and writing in a thread opens it again. |
+| `/cleanup` | Shows what finished tasks left on each Mac, and removes what you choose |
 | `/stop [task]` | Stops a task, or removes it from the queue. Inside its thread, no ID is needed. |
 
 **Plan usage.** `/usage` asks each connected Mac, because each can be signed in to other accounts. The numbers come from the agents' own programs and cover everything you use those plans for, not just Cortana. Looking them up uses none of your plan, and takes a few seconds. OpenCode has no common plan, so it isn't shown.
@@ -186,8 +187,9 @@ Agents work **without asking permission**. A worktree keeps changes apart, but i
 
 ## Clean up
 
-Worktrees stay in `~/.cortana/worktrees` so you can continue a task, and files you sent stay in `~/.cortana/attachments`. Remove one you no longer need from inside its project. The branch is kept. Files from general tasks stay in `~/.cortana/personal` until you delete them.
+Worktrees stay in `~/.cortana/worktrees` so you can continue a task, files you sent stay in `~/.cortana/attachments`, and files from general tasks stay in `~/.cortana/personal`. `/cleanup` looks at each connected Mac, says how much space they take, and asks in Cortana's channel what to remove. Nothing goes until you press a button, and then it is deleted for good.
 
-```bash
-git worktree remove ~/.cortana/worktrees/PROJECT/TASK_ID
-```
+- **Worktrees** go only if their task is finished and everything in them is committed and pushed. In a project without a remote, those with commits always stay. The branch is kept, and if you go on with the task, its worktree comes back.
+- **Files that Git ignores** go with their worktree, such as installed dependencies or a local `.env`. A project's setup command runs again when the worktree comes back.
+- **Attachments and general files** don't come back. General files stay while a general task is running.
+- **What changed after you looked** stays. Use `/cleanup` again to include it.

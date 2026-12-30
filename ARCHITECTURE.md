@@ -37,7 +37,7 @@ Discord ── hub ──────── WebSocket ──┬── worker (th
 | `src/hub/keeper.ts`, `lease.ts`, `standbys.ts`, `state.ts` | Which hub is active, and copies for the others |
 | `src/worker/worker.ts` | The connection to the hub |
 | `src/worker/runner.ts` | The task queue and each task's run |
-| `src/worker/git.ts`, `setup.ts`, `pull-request.ts`, `files.ts` | Worktrees and diffs, setup commands, publishing, attachments |
+| `src/worker/git.ts`, `setup.ts`, `pull-request.ts`, `files.ts`, `cleanup.ts` | Worktrees and diffs, setup commands, publishing, attachments, removing old work |
 | `src/agents/` | Starting agents, sessions, models, questions, plan usage and limits, and checks of sign-ins and of the adapter's version |
 | `src/store/` | SQLite storage for the hub, the worker and Cortana's session |
 | `src/service.ts`, `doctor.ts` | Background programs at login, and setup checks |
@@ -65,6 +65,8 @@ Work for the project `personal` skips steps 4 and 6. It runs in `~/.cortana/pers
 **A task belongs to its worker.** It carries on without the hub. If the worker itself restarts, running tasks become `interrupted` and queued ones stay queued.
 
 **A used-up plan makes a task wait.** Claude's and Codex's adapters report it with the ACP error `-32003`, usually with the time of the reset. `src/agents/limits.ts` reads that, and the runner looks up the plan's usage if the time is missing. The worker saves the time and the message that was cut off, so a restart changes nothing, and gives the task's place to others. It looks every 10 seconds for tasks that can go on. The hub only shows the wait, and sends `retry` or `handover` when you press a button. A handover keeps the worktree and branch, but starts a new session with the other model.
+
+**Cleaning up takes two steps.** The hub asks a worker for a `survey` of what finished tasks left, shows it, and sends `clean` with that survey's ID when you press a button. The worker removes only what the latest survey found, and checks each thing again first. It keeps the commit a worktree was at, so `restoreTree` can bring it back in the same place, which the agent's session needs.
 
 **Plan usage is looked up when you ask,** or when a limit came without a reset time. For `/usage`, the hub sends `usage` to each worker, which asks the agents' own programs, without calling a model. The answer isn't kept, so a worker that is gone or doesn't reply in time is simply reported as silent.
 

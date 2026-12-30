@@ -9,11 +9,15 @@ import {
   PROTOCOL,
   toHub,
   type AgentUsage,
+  type Cleaned,
   type Condition,
   type Hello,
   type JoinReply,
   type JoinRequest,
+  type Leftover,
+  type Survey,
   type TaskEvent,
+  type ToHub,
   type ToWorker,
 } from "../protocol.ts";
 
@@ -47,6 +51,9 @@ export interface WorkerLinkOptions {
   usageMs?: number;
 }
 
+/** An answer to a request, by its ID. */
+type Reply = Extract<ToHub, { id: string }>;
+
 interface Connected {
   socket: WebSocket;
   hello: Hello;
@@ -63,8 +70,8 @@ export class WorkerLink {
   readonly #sockets = new WebSocketServer({ noServer: true, maxPayload: 16 * 1024 * 1024 });
   readonly #joins = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
   readonly #workers = new Map<string, Connected>();
-  /** Questions about usage that a host hasn't answered yet. */
-  readonly #asked = new Map<string, { socket: WebSocket; answer(agents?: AgentUsage[]): void }>();
+  /** Requests that a host hasn't answered yet. */
+  readonly #asked = new Map<string, { socket: WebSocket; answer(reply?: Reply): void }>();
   #looking: NodeJS.Timeout | undefined;
 
   constructor(options: WorkerLinkOptions) {
@@ -102,17 +109,34 @@ export class WorkerLink {
   }
 
   /** How much of its agents' plans a host has used. Undefined if it doesn't say, as one with an older Cortana. */
-  usage(host: string): Promise<AgentUsage[] | undefined> {
+  async usage(host: string): Promise<AgentUsage[] | undefined> {
+    const reply = await this.#ask(host, { type: "usage", id: randomUUID() }, this.#options.usageMs ?? 40_000);
+    return reply?.type === "usage" ? reply.agents : undefined;
+  }
+
+  /** What finished tasks left on a host. Its ID is needed to remove any of that. */
+  async survey(host: string): Promise<(Survey & { id: string }) | undefined> {
+    const reply = await this.#ask(host, { type: "survey", id: randomUUID() }, 3 * 60_000); // Sizes of large folders take a while.
+    return reply?.type === "survey" ? reply : undefined;
+  }
+
+  async clean(host: string, survey: string, what: Leftover): Promise<Cleaned | undefined> {
+    const reply = await this.#ask(host, { type: "clean", id: randomUUID(), survey, what }, 15 * 60_000);
+    return reply?.type === "cleaned" ? reply : undefined;
+  }
+
+  /** Undefined if the host isn't there, drops off or takes too long. */
+  #ask(host: string, message: Extract<ToWorker, { id: string }>, ms: number): Promise<Reply | undefined> {
     const socket = this.#workers.get(host)?.socket;
-    const id = randomUUID();
-    if (!socket || !this.send(host, { type: "usage", id })) return Promise.resolve(undefined);
+    const { id } = message;
+    if (!socket || !this.send(host, message)) return Promise.resolve(undefined);
     return new Promise((resolve) => {
-      const answer = (agents?: AgentUsage[]) => {
+      const answer = (reply?: Reply) => {
         clearTimeout(timer);
         this.#asked.delete(id);
-        resolve(agents);
+        resolve(reply);
       };
-      const timer = setTimeout(answer, this.#options.usageMs ?? 40_000);
+      const timer = setTimeout(answer, ms);
       this.#asked.set(id, { socket, answer });
     });
   }
@@ -258,9 +282,9 @@ export class WorkerLink {
       } else if (message.type === "condition") {
         this.#workers.get(host)!.condition = message;
         this.#options.onCondition?.(host, message);
-      } else if (message.type === "usage") {
+      } else if (message.type !== "event") {
         const asked = this.#asked.get(message.id);
-        if (asked?.socket === socket) asked.answer(message.agents);
+        if (asked?.socket === socket) asked.answer(message);
       } else {
         if (onEvent(host, message.taskId, message.seq, message.event)) this.send(host, { type: "ack", taskId: message.taskId, seq: message.seq });
       }
