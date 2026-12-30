@@ -2,6 +2,8 @@ import { PermissionFlagsBits, PermissionsBitField, REST, Routes } from "discord.
 import type { DiscordPlace } from "../config.ts";
 import type { Finding } from "../doctor.ts";
 
+/** What it takes to post an alert. */
+const TO_POST = ["ViewChannel", "SendMessages"] as const;
 const NEEDED = ["ViewChannel", "SendMessages", "CreatePublicThreads", "SendMessagesInThreads", "ReadMessageHistory", "AttachFiles"] as const;
 /** Set when Message Content Intent is on, for large and for small bots. */
 const MESSAGE_CONTENT = (1 << 18) | (1 << 19);
@@ -29,7 +31,7 @@ export function permissionsIn(guildId: string, botId: string, bot: string[], rol
 }
 
 /** Looks at the bot's setup without signing it in, so it doesn't disturb a running hub. */
-export async function checkDiscord(token: string, { guildId, channelId }: DiscordPlace, rest = new REST({ timeout: 15_000, retries: 1 })): Promise<Finding[]> {
+export async function checkDiscord(token: string, { guildId, channelId, alertsChannelId }: DiscordPlace, rest = new REST({ timeout: 15_000, retries: 1 })): Promise<Finding[]> {
   rest.setToken(token);
   const status = (error: unknown) => (error as { status?: number }).status;
   let app: { flags?: number };
@@ -44,24 +46,28 @@ export async function checkDiscord(token: string, { guildId, channelId }: Discor
   if (!((app.flags ?? 0) & MESSAGE_CONTENT)) {
     findings.push({ level: "bad", text: "Message Content Intent is off. Turn it on in the Developer Portal, on the Bot page" });
   }
+  let roles: { id: string; permissions: string }[];
+  let member: { roles: string[] };
   try {
-    const [channel, roles, member] = (await Promise.all([
-      rest.get(Routes.channel(channelId)),
-      rest.get(Routes.guildRoles(guildId)),
-      rest.get(Routes.guildMember(guildId, me.id)),
-    ])) as [{ type: number; guild_id?: string; permission_overwrites?: Overwrite[] }, { id: string; permissions: string }[], { roles: string[] }];
-    if (channel.type !== 0 || channel.guild_id !== guildId) {
-      return [...findings, { level: "bad", text: "CHANNEL_ID is not a normal text channel in that server" }];
-    }
-    const allowed = permissionsIn(guildId, me.id, member.roles, roles, channel.permission_overwrites);
-    const missing = NEEDED.filter((name) => !(allowed & PermissionFlagsBits[name]));
-    findings.push(
-      missing.length
-        ? { level: "bad", text: `In Cortana's channel, the bot lacks: ${missing.map((name) => name.replace(/(?<=[a-z])(?=[A-Z])/g, " ")).join(", ")}` }
-        : { level: "ok", text: "The bot has every permission it needs in its channel" },
-    );
+    [roles, member] = (await Promise.all([rest.get(Routes.guildRoles(guildId)), rest.get(Routes.guildMember(guildId, me.id))])) as [typeof roles, typeof member];
   } catch {
-    findings.push({ level: "bad", text: "The bot can't see the server or the channel. Check SERVER_ID, CHANNEL_ID and that it was invited" });
+    return [...findings, { level: "bad", text: "The bot can't see the server. Check SERVER_ID and that it was invited" }];
   }
+  const check = async (id: string, setting: string, where: string, needed: readonly (keyof typeof PermissionFlagsBits)[]): Promise<Finding> => {
+    let channel: { type: number; guild_id?: string; permission_overwrites?: Overwrite[] };
+    try {
+      channel = (await rest.get(Routes.channel(id))) as typeof channel;
+    } catch {
+      return { level: "bad", text: `The bot can't see ${where}. Check ${setting} and that the bot may view it` };
+    }
+    if (channel.type !== 0 || channel.guild_id !== guildId) return { level: "bad", text: `${setting} is not a normal text channel in that server` };
+    const allowed = permissionsIn(guildId, me.id, member.roles, roles, channel.permission_overwrites);
+    const missing = needed.filter((name) => !(allowed & PermissionFlagsBits[name]));
+    return missing.length
+      ? { level: "bad", text: `In ${where}, the bot lacks: ${missing.map((name) => name.replace(/(?<=[a-z])(?=[A-Z])/g, " ")).join(", ")}` }
+      : { level: "ok", text: `The bot has every permission it needs in ${where}` };
+  };
+  findings.push(await check(channelId, "CHANNEL_ID", "Cortana's channel", NEEDED));
+  if (alertsChannelId) findings.push(await check(alertsChannelId, "ALERTS_CHANNEL_ID", "the alerts channel", TO_POST));
   return findings;
 }

@@ -10,7 +10,7 @@ import { homeDir } from "./runtime.ts";
 
 const discordId = z.string().regex(/^\d{17,20}$/, "must be a Discord ID (17 to 20 digits)");
 
-const discordPlace = z.object({ guildId: discordId, channelId: discordId, ownerId: discordId });
+const discordPlace = z.object({ guildId: discordId, channelId: discordId, ownerId: discordId, alertsChannelId: discordId.optional() });
 export type DiscordPlace = z.infer<typeof discordPlace>;
 
 const ENV_FILE = fileURLToPath(new URL("../.env", import.meta.url));
@@ -21,10 +21,12 @@ const ENV_FILE = fileURLToPath(new URL("../.env", import.meta.url));
  */
 export function discordFrom(saved: Partial<DiscordPlace> | undefined, envFile = ENV_FILE): DiscordPlace | undefined {
   const env = existsSync(envFile) ? parseEnv(readFileSync(envFile, "utf8")) : {};
+  const alertsChannelId = env.ALERTS_CHANNEL_ID || saved?.alertsChannelId;
   const place = {
     guildId: env.SERVER_ID || saved?.guildId,
     channelId: env.CHANNEL_ID || saved?.channelId,
     ownerId: env.USER_ID || saved?.ownerId,
+    ...(alertsChannelId ? { alertsChannelId } : {}),
   };
   if (!place.guildId && !place.channelId && !place.ownerId) return undefined;
   const result = discordPlace.safeParse(place);

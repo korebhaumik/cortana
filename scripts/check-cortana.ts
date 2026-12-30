@@ -27,6 +27,7 @@ const one = (check: (start: Start) => boolean) => (starts: Start[]) =>
   starts.length !== 1 ? `${starts.length} tasks started` : !check(starts[0]!) && "wrong choice";
 const none = (starts: Start[]) => starts.length > 0 && "started a task";
 const archives = (tasks: string) => (starts: Start[], calls: string[]) => none(starts) || (calls.join() !== `archive_tasks ${tasks}` && "didn't archive just that");
+const only = (call: string) => (starts: Start[], calls: string[]) => none(starts) || (calls.join() !== call && `expected ${call}`);
 const light = one((s) => LIGHT.includes(s.model) && s.reasoning === "medium");
 const heavy = (reasoning: string) => one((s) => s.model === "opus" && s.reasoning === reasoning);
 
@@ -56,6 +57,10 @@ const CASES: Case[] = [
   { say: "close all the threads that are finished", wrong: archives("all") },
   { say: "how much of my claude and codex usage is left?", wrong: (starts, calls, reply) => none(starts) || (calls.join() !== "plan_usage" && "didn't look it up") || (!reply.includes("<t:1798632000:R>") && "changed the reset time") },
   { say: "from now on always run tackle stuff on the mini", wrong: (starts, calls) => none(starts) || (!calls.includes("remember") && "didn't save it") },
+  { say: "remind me tomorrow at 9 to call the bank", wrong: only("remind 2026-12-31T09:00 once") },
+  { say: "remind me in 20 minutes to take the pizza out", wrong: only("remind 2026-12-30T14:25 once") },
+  { say: "every weekday at 8:30 remind me to check the backups", wrong: (starts, calls) => none(starts) || (!/^remind 2026-12-31T08:30 weekdays$/.test(calls.join()) && "wrong time or repeat") },
+  { say: "I don't need the dentist reminder any more", wrong: only("cancel_schedule c0ffee") },
   {
     say: "fix the spelling of 'recieve' in tackle",
     problem: "No host can take this right now:\n- air can't use that model: not signed in\n- mini can't use that model: not signed in",
@@ -68,17 +73,21 @@ const CASES: Case[] = [
   },
 ];
 
-const NOW = `Time: Wednesday 30 December 2026 at 14:05
+const NOW = `Time: Wednesday 30 December 2026 at 14:05 (2026-12-30T14:05)
 Projects: tackle (on air, mini); scratch (on air)
 Macs:
 - air: online; 1 of 1 places used; opus/sonnet/haiku ready, sol ready, helium ready, opencode ready
 - mini: online; 0 of 2 places used; opus/sonnet/haiku ready, sol ready, helium ready, opencode ready
 Tasks in progress:
-- d4e5f6: running · tackle on air · opus, medium · branch feat/dark-mode · <#222> · "Add dark mode to the main pages"`;
-const TASKS = `${NOW.split("\n").at(-1)}
+- d4e5f6: running · tackle on air · opus, medium · branch feat/dark-mode · <#222> · "Add dark mode to the main pages"
+Scheduled:
+- \`c0ffee\` ⏰ Call the dentist · <t:1798707600:f>`;
+const TASKS = `${NOW.split("\n").find((line) => line.includes("d4e5f6"))}
 - a1b2c3: done · tackle on mini · opus, medium · branch feat/csv-export · <#111> · "Add CSV export to the issue list"`;
 
 const USAGE = "**air**\nClaude (pro)\n- 5 hours: 47% used, resets <t:1798632000:R>\nCodex (plus)\n- 5 hours: 3% used, resets <t:1798644000:R>";
+
+const stamp = (at: string) => `<t:${new Date(at).getTime() / 1000}:f>`;
 
 const root = mkdtempSync(join(tmpdir(), "cortana-check-"));
 let made = 0;
@@ -109,6 +118,8 @@ async function cortana(facts = "", problem?: string) {
     tools: {
       start_task: (start) => (starts.push(start) === 1 && problem) || "Started `b7c8d9` on mini in <#333>.",
       message_task: ({ files = [] }) => (calls.push("message_task"), passed.push(files), "Delivered. Its answer will appear in <#222>."),
+      remind: ({ at, repeat = "once" }) => (calls.push(`remind ${at} ${repeat}`), `Scheduled: \`e1f2a3\` ⏰ Reminder · ${stamp(at)}`),
+      cancel_schedule: ({ id }) => (calls.push(`cancel_schedule ${id}`), "Cancelled: Call the dentist"),
       task_status: noted("task_status", TASKS),
       plan_usage: noted("plan_usage", USAGE),
       stop_task: noted("stop_task", "Stopping `d4e5f6`. I'll confirm in its thread."),

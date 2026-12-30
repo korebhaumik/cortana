@@ -6,6 +6,7 @@ import { branchName } from "../branch-name.ts";
 import { PROTOCOL, type AnswerMessage, type Condition, type FileLink, type FinalState, type Hello, type JoinReply, type JoinRequest, type TaskEvent, type TaskStart } from "../protocol.ts";
 import { HubStore, threadOf, type HubTask, type TaskKind } from "../store/hub-store.ts";
 import { BrainStore } from "../store/brain-store.ts";
+import { ScheduleStore } from "../store/schedule-store.ts";
 import { Brain, BRAIN_MODELS, type BrainOptions, type Heard } from "./brain.ts";
 import { Cards } from "./cards.ts";
 import type { ButtonPress, Chat, Command, Message } from "./chat.ts";
@@ -13,9 +14,11 @@ import { chooseHost, findHost, type HostView } from "./choose-host.ts";
 import { Enrolment } from "./enrolment.ts";
 import { MAX_FACTS, Memory } from "./memory.ts";
 import { Relay } from "./relay.ts";
+import { Scheduler } from "./scheduler.ts";
 import { Standbys } from "./standbys.ts";
 import { State } from "./state.ts";
 import { clip, plain, redactor, split } from "./text.ts";
+import { writeTime } from "./times.ts";
 import type { ToolHandlers, ToolInput } from "./tools.ts";
 import { isRecording, type Transcribe } from "./voice.ts";
 import { hashKey, WorkerLink } from "./worker-link.ts";
@@ -34,6 +37,8 @@ export interface HubOptions {
   memory: string;
   /** Cortana's own session. Without it, only commands work. */
   brain?: Pick<BrainOptions, "dir" | "socket" | "toolServer" | "agents" | "turnsPerSession" | "idleMs" | "turnMs" | "fetch">;
+  /** How often to look for what is due. */
+  scheduleEveryMs?: number;
   /** Writes down what is said in a recording. Without it, Cortana can't listen to any. */
   transcribe?: Transcribe;
   /** Looks for a new version of Claude's adapter. Without it, nobody is told. */
@@ -62,6 +67,8 @@ export class Hub {
   readonly #relay: Relay;
   readonly #cards: Cards;
   readonly #memory: Memory;
+  readonly #schedules: ScheduleStore;
+  readonly #scheduler: Scheduler;
   readonly #enrolment = new Enrolment();
   #link!: WorkerLink;
   #brain: Brain | undefined;
@@ -88,6 +95,16 @@ export class Hub {
     this.#addLocal(options.local.name, hashKey(options.local.key));
     this.#store.set("led by", options.local.name);
     this.setTerm(options.term ?? this.#store.term);
+    this.#schedules = new ScheduleStore(options.database);
+    this.#scheduler = new Scheduler({
+      store: this.#schedules,
+      alert: (text, notify) => this.#alert(text, notify),
+      redact: redactor(options.secrets),
+      mayAct: () => this.#mayAct(),
+      act: (work) => this.#act(work),
+      log: options.log ?? (() => {}),
+      everyMs: options.scheduleEveryMs,
+    });
     this.#state = new State(options.database, options.memory);
     this.standbys = new Standbys(this.#state, options.copyEveryMs ?? 2000, (host, address) => {
       this.#store.setAddress(host, address);
@@ -125,6 +142,7 @@ export class Hub {
     options.chat.onMessage((message) => hub.#message(message));
     for (const { name } of hub.#store.hosts()) hub.#lost(name); // Until each one connects.
     if (options.brain) await hub.#startBrain(options.brain);
+    hub.#scheduler.start();
     if (options.adapter) {
       void hub.#checkAdapter();
       hub.#looking = setInterval(() => void hub.#checkAdapter(), options.checkAdapterMs ?? 24 * 3_600_000);
@@ -146,6 +164,7 @@ export class Hub {
     await this.#link.close();
     this.#state.close();
     this.#store.close();
+    this.#schedules.close();
     this.#brainStore?.close();
   }
 
@@ -160,6 +179,7 @@ export class Hub {
     this.#cards.close();
     for (const timer of this.#missing.values()) clearTimeout(timer);
     this.#link.pause();
+    await this.#scheduler.close();
     await this.#brain?.close();
     await this.#relay.settle();
     await this.#options.chat.stop();
@@ -306,6 +326,8 @@ export class Hub {
         return this.#stop(command);
       case "brain":
         return this.#changeBrain(command.options);
+      case "schedules":
+        return command.options.cancel ? this.#scheduler.cancel(command.options.cancel) : this.#scheduler.list().join("\n") || "Nothing is scheduled.";
       case "memory":
         return this.#remembered();
       case "forget": {
@@ -685,7 +707,7 @@ export class Hub {
       const days = ready && expires ? daysLeft(expires) : Infinity;
       if (days >= 7 || !this.#store.warnNow(`${host} ${id} login`, 23 * 3_600_000)) continue;
       const when = days ? `in ${days} day${days === 1 ? "" : "s"}` : "today";
-      this.#post(`⚠️ On **${plain(host)}**, the ${plain(id)} login is listed as expiring ${when}. To renew it, run \`${signInCommand(id)}\` there.`).catch(() =>
+      this.#alert(`⚠️ On **${plain(host)}**, the ${plain(id)} login is listed as expiring ${when}. To renew it, run \`${signInCommand(id)}\` there.`).catch(() =>
         this.#options.log?.("could not post a warning about a login"),
       );
     }
@@ -696,7 +718,7 @@ export class Hub {
     try {
       const { installed, latest, outdated } = await this.#options.adapter!();
       if (!outdated || !this.#mayAct() || !this.#store.warnNow("claude adapter", 7 * 24 * 3_600_000)) return;
-      await this.#post(
+      await this.#alert(
         `⬆️ Version ${latest} of Claude's adapter is out, and Cortana has ${plain(installed)}. To update, run \`${updateCommand}\` in Cortana's folder, then \`bun run test\` and \`bun run cortana restart\`. The restart interrupts running tasks.`,
       );
     } catch (error) {
@@ -755,6 +777,12 @@ export class Hub {
     for (const part of split(text)) await this.#options.chat.post(part);
   }
 
+  /** For what you didn't just ask about. It has a channel of its own, so you can mute either one. */
+  async #alert(text: string, notify = false): Promise<void> {
+    const parts = split(redactor(this.#options.secrets)(text), 1900); // Leaves room for the ping.
+    for (const [n, part] of parts.entries()) await this.#options.chat.alert(part, notify && !n);
+  }
+
   #tools(): ToolHandlers {
     const withTask = (id: string, use: (task: HubTask) => string) => {
       const task = this.#store.get(id.trim());
@@ -776,6 +804,8 @@ export class Hub {
           this.#relay.say(task, `💬 Cortana passed this on: ${text}`);
           return `Delivered. Its answer will appear in <#${threadOf(task)}>.`;
         }),
+      remind: ({ text, at, repeat }) => this.#scheduler.add(text, { kind: "reminder", text }, at, repeat),
+      cancel_schedule: ({ id }) => this.#scheduler.cancel(id),
       task_status: () => this.#store.recent(12).map(describe).join("\n") || "No tasks yet.",
       plan_usage: () => this.#usage(),
       stop_task: ({ task: id }) => withTask(id, (task) => this.#stopTask(task)),
@@ -797,9 +827,10 @@ export class Hub {
     const projects = new Map<string, string[]>();
     for (const host of hosts) for (const name of host.projects) projects.set(name, [...(projects.get(name) ?? []), host.name]);
     const active = this.#store.active();
+    const scheduled = this.#scheduler.list();
     return [
       `You run on: ${this.#options.local.name}`,
-      `Time: ${new Date().toLocaleString("en-GB", { dateStyle: "full", timeStyle: "short" })}`,
+      `Time: ${new Date().toLocaleString("en-GB", { dateStyle: "full", timeStyle: "short" })} (${writeTime(new Date())})`,
       `Projects: ${[...projects].map(([name, on]) => `${name} (on ${on.join(", ")})`).join("; ") || "none available"}`,
       "Macs:",
       ...hosts.map((host) => {
@@ -815,6 +846,8 @@ export class Hub {
       }),
       "Tasks in progress:",
       ...(active.length ? active.map(describe) : ["none"]),
+      "Scheduled:",
+      ...(scheduled.length ? scheduled : ["nothing"]),
     ].join("\n");
   }
 

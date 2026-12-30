@@ -30,6 +30,7 @@ Discord ── hub ──────── WebSocket ──┬── worker (th
 | `src/hub/brain.ts`, `instructions.ts`, `tools.ts` | Cortana's own session, its standing instructions and its tools |
 | `src/hub/chat.ts`, `discord.ts` | What the hub needs from a chat, and Discord's version of it |
 | `src/hub/voice.ts`, `transcribe.swift` | Turns recordings into text, with the speech model of macOS |
+| `src/hub/scheduler.ts`, `times.ts` | What happens later |
 | `src/hub/relay.ts`, `cards.ts` | Task progress and answers in threads, and questions with buttons |
 | `src/hub/worker-link.ts`, `enrolment.ts` | Worker connections, and one-time codes for new Macs |
 | `src/hub/choose-host.ts` | Picks a Mac for a task |
@@ -73,6 +74,13 @@ The worktree and the session ID are kept, so a later message continues the same 
 - Antigravity and OpenCode can't run Cortana. Antigravity could still write in its most restricted mode, and OpenCode was not checked. See the [test results](docs/phase-0-results.md).
 - Each message carries the current projects, Macs and tasks, so the session doesn't rely on what it remembers.
 
+## Reminders
+
+`scheduler.ts` looks every 10 seconds for what is due, because a Mac may sleep through a timer. They go through `Chat.alert` to the alerts channel.
+
+- **What is due stays saved until it is done.** Schedules are in `hub.db`, so a hub that takes over has them, and an interrupted reminder happens again.
+- **Repeats count from the first time,** in local time, so the clock change doesn't shift them. Missed ones aren't made up for.
+
 ## Voice messages and recordings
 
 The hub turns speech into text before anything else sees a message, so Cortana's session and the workers only get text. `transcribe.swift` uses the speech model of macOS, and `Build` compiles it when it is first needed. The file's name holds a hash of the source, so an old one is never used.
@@ -99,7 +107,7 @@ Everything is in `~/.cortana`, or in `CORTANA_HOME` if that is set.
 | Path | Contents |
 |---|---|
 | `config.json`, `secrets.json` | Settings; the bot token and this Mac's key |
-| `hub.db` | Hosts, tasks, buttons, roles, and Cortana's recent messages |
+| `hub.db` | Hosts, tasks, buttons, roles, schedules, and Cortana's recent messages |
 | `memory.md` | Cortana's lasting facts |
 | `worker.db` | This Mac's tasks, and events the hub hasn't confirmed |
 | `worktrees/`, `attachments/` | Each task's checkout, and the files sent to it |

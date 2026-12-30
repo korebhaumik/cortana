@@ -62,6 +62,7 @@ class Discord {
       editStatus: async (id, text) => (reach(), room.editStatus(id, text)),
       send: async (thread, text, files) => (reach(), room.send(thread, text, files)),
       post: async (text) => (reach(), room.post(text)),
+      alert: async (text, notify) => (reach(), room.alert(text, notify)),
       archive: async (thread) => (reach(), room.archive(thread)),
       typing: async () => {},
       sendCard: async (...args) => (reach(), room.sendCard(...args)),

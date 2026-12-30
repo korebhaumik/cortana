@@ -74,6 +74,10 @@ export const COMMANDS = [
       o.setName("model").setDescription("reset goes back to opus, medium").addChoices(...choices([...BRAIN_MODELS, "reset"])),
     )
     .addStringOption((o) => o.setName("reasoning").setDescription("Default: medium").addChoices(...choices(REASONING))),
+  new SlashCommandBuilder()
+    .setName("schedules")
+    .setDescription("Show reminders that are planned")
+    .addStringOption((o) => o.setName("cancel").setDescription("ID of one to cancel")),
   new SlashCommandBuilder().setName("memory").setDescription("Show what Cortana remembers"),
   new SlashCommandBuilder()
     .setName("forget")
@@ -188,6 +192,19 @@ export class DiscordChat implements Chat {
     await (await this.#channel()).send(text);
   }
 
+  async alert(text: string, notify = false): Promise<void> {
+    const { ownerId, channelId, alertsChannelId = channelId } = this.#place;
+    const message = { content: clip(notify ? `<@${ownerId}> ${text}` : text, DISCORD_LIMIT), allowedMentions: { users: notify ? [ownerId] : [] } };
+    if (alertsChannelId !== channelId) {
+      try {
+        return void (await (await this.#channel(alertsChannelId)).send(message));
+      } catch (error) {
+        this.#log(`could not post in the alerts channel, so the main one is used: ${nameOf(error)}`);
+      }
+    }
+    await (await this.#channel()).send(message);
+  }
+
   async typing(): Promise<void> {
     await (await this.#channel()).sendTyping();
   }
@@ -201,7 +218,7 @@ export class DiscordChat implements Chat {
       new ActionRowBuilder<ButtonBuilder>().addComponents(all.slice(row * 5, row * 5 + 5)),
     );
     const place = threadId ? await this.#thread(threadId) : await this.#channel();
-    // The one message that may ping, and only you.
+    // Only questions and reminders may ping, and only you.
     const { ownerId } = this.#place;
     const content = clip(notify ? `<@${ownerId}> ${text}` : text, DISCORD_LIMIT);
     return (await place.send({ content, components, allowedMentions: { users: notify ? [ownerId] : [] } })).id;
@@ -233,8 +250,8 @@ export class DiscordChat implements Chat {
     return thread;
   }
 
-  async #channel(): Promise<TextChannel> {
-    const channel = await this.#client.channels.fetch(this.#place.channelId);
+  async #channel(id = this.#place.channelId): Promise<TextChannel> {
+    const channel = await this.#client.channels.fetch(id);
     if (channel?.type !== ChannelType.GuildText || channel.guildId !== this.#place.guildId) {
       throw new Error("the configured channel is not a text channel in the configured server");
     }
