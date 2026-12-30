@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { createServer, type IncomingMessage, type Server } from "node:http";
-import type { AddressInfo } from "node:net";
+import type { AddressInfo, Socket } from "node:net";
 import type { Duplex } from "node:stream";
 import { WebSocketServer, type WebSocket } from "ws";
 import {
@@ -47,6 +47,8 @@ interface Connected {
 export class WorkerLink {
   readonly #options: WorkerLinkOptions;
   readonly #servers: Server[] = [];
+  readonly #open = new Set<Socket>();
+  #closing = false;
   readonly #sockets = new WebSocketServer({ noServer: true, maxPayload: 16 * 1024 * 1024 });
   readonly #joins = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
   readonly #workers = new Map<string, Connected>();
@@ -94,12 +96,19 @@ export class WorkerLink {
 
   async close(): Promise<void> {
     clearInterval(this.#looking);
-    for (const server of [this.#sockets, this.#joins]) for (const socket of server.clients) socket.terminate();
+    this.#closing = true;
+    for (const socket of this.#open) socket.destroy();
     await Promise.all(this.#servers.map((server) => new Promise((resolve) => server.close(resolve))));
   }
 
   async #listen(address: string, port: number): Promise<void> {
     const server = createServer((_, response) => response.writeHead(404).end());
+    server.on("connection", (socket) => {
+      // One that arrives while closing would keep the server from ever finishing.
+      if (this.#closing) return socket.destroy();
+      this.#open.add(socket);
+      socket.once("close", () => this.#open.delete(socket));
+    });
     server.on("upgrade", (request, socket, head) => this.#upgrade(request, socket, head));
     server.listen(port, address);
     await once(server, "listening");
