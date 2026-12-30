@@ -122,6 +122,24 @@ describe("Cortana", { concurrency: 4 }, () => {
     await until(() => chat.said(2).includes("Opened: nothing"), "a task without the earlier file");
   });
 
+  it("sees pictures, and passes on files from earlier messages", async (t) => {
+    const get = async (url: string) => new Response(url.endsWith(".png") ? Buffer.from("\x89PNG....", "latin1") : `<${url.split("/").at(-1)}>`);
+    const { chat } = await withBrain(t, { fetch: get }, { fetch: get });
+    const file = (name: string) => ({ name, url: `https://cdn.discordapp.com/attachments/${name}` });
+    const posts = chat.posts.length;
+    await chat.reply("main", "LOOK", { files: [file("a.png"), file("b.log")] });
+    await until(() => chat.posts.length > posts, "the answer");
+    const seen = chat.posts.at(-1)!;
+    assert.match(seen, /Saw: image\/png true \| \[Attached: a\.png \(file (\w{4})\), b\.log \(file (\w{4})\)\] \| \[You can't see what is in: b\.log/);
+    const log = /b\.log \(file (\w{4})\)/.exec(seen)![1]!;
+    await ask(chat, start({ prompt: "OPEN", files: [log] }));
+    await until(() => chat.said().includes("Opened: <b.log>"), "the earlier file");
+    const id = /`(\w{6})`/.exec(chat.status())![1]!;
+    await ask(chat, `TOOL message_task ${JSON.stringify({ task: id, text: "OPEN", files: [log] })}`);
+    await until(() => (chat.said().match(/Opened: <b.log>/g) ?? []).length === 2, "the file in a message");
+    assert.match(await ask(chat, start({ prompt: "OPEN", files: ["zzzz"] })), /don't have file zzzz any more/);
+  });
+
   it("remembers across restarts, model changes and hand edits", async (t) => {
     const { chat, dir, sessions, restart } = await withBrain(t);
     assert.equal(await ask(chat, 'TOOL remember {"fact":"The board means tackle"}'), "Saved: The board means tackle");

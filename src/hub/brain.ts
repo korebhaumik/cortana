@@ -1,9 +1,11 @@
+import { randomBytes } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { AGENTS, type AgentCommand, type AgentId } from "../agents/commands.ts";
 import { profileFor } from "../agents/profiles.ts";
 import { AgentSession, nextText } from "../agents/session.ts";
 import type { FileLink } from "../protocol.ts";
 import type { BrainStore } from "../store/brain-store.ts";
+import { readPicture, type Fetch, type Picture } from "./images.ts";
 import { instructions, SUMMARISE } from "./instructions.ts";
 import type { Memory } from "./memory.ts";
 import { clip } from "./text.ts";
@@ -20,7 +22,7 @@ const DEFAULTS = { model: "opus", reasoning: "medium" } as const;
 
 export interface Heard {
   text: string;
-  /** What you attached. Cortana sees only the names, and passes the files on to agents. */
+  /** What you attached. Cortana sees pictures and the names of the rest, and can pass all of them on to agents. */
   files: FileLink[];
 }
 
@@ -44,6 +46,8 @@ export interface BrainOptions {
   turnsPerSession?: number;
   idleMs?: number;
   turnMs?: number;
+  /** Downloads pictures. */
+  fetch?: Fetch;
 }
 
 interface Open {
@@ -62,6 +66,8 @@ export class Brain {
   /** The message being answered. Tool calls count only while there is one. */
   #message: Heard | undefined;
   #calls = 0;
+  /** Files you sent lately, by the ID that Cortana knows them by. */
+  readonly #files = new Map<string, FileLink>();
   #queue: Promise<void> = Promise.resolve();
   #idle: NodeJS.Timeout | undefined;
   #closing = false;
@@ -91,9 +97,19 @@ export class Brain {
     this.#add(() => this.#renew());
   }
 
-  /** Files that came with the message being answered. */
-  get files(): FileLink[] {
-    return this.#message?.files ?? [];
+  /** Files for an agent: those with the message being answered, and earlier ones by ID. */
+  pick(ids: string[] = []): { files: FileLink[] } | { problem: string } {
+    const gone = ids.filter((id) => !this.#files.has(id));
+    if (gone.length) return { problem: `I don't have file ${gone.join(", ")} any more. Ask the user to attach it again.` };
+    const files = new Set([...(this.#message?.files ?? []), ...ids.map((id) => this.#files.get(id)!)]);
+    return { files: [...files].slice(0, 10) };
+  }
+
+  #keep(file: FileLink): string {
+    const id = randomBytes(2).toString("hex");
+    this.#files.set(id, file);
+    if (this.#files.size > 30) this.#files.delete(this.#files.keys().next().value!);
+    return id;
   }
 
   /** Answers in the main channel, one message at a time. */
@@ -119,13 +135,17 @@ export class Brain {
   }
 
   async #answer(message: Heard): Promise<void> {
-    const names = message.files.map(({ name }) => name).join(", ");
-    const words = [message.text, ...(names ? [`[Attached: ${names}]`] : [])].filter(Boolean).join("\n");
+    const named = message.files.map((file) => `${file.name} (file ${this.#keep(file)})`);
+    const words = [message.text, ...(named.length ? [`[Attached: ${named.join(", ")}]`] : [])].filter(Boolean).join("\n");
     const { store, redact, say, typing, onStuck, now, turnsPerSession = 40, idleMs = 6 * 3_600_000 } = this.#options;
     clearTimeout(this.#idle);
     const show = () => void typing().catch(() => {});
     show();
     const showing = setInterval(show, 8000); // Discord hides it after 10 seconds.
+    const seen = await Promise.all(message.files.slice(0, 5).map((file) => readPicture(file, this.#options.fetch)));
+    const pictures = seen.filter((picture) => picture !== undefined);
+    const unseen = named.filter((_, n) => !seen[n]);
+    const note = unseen.length ? `\n[You can't see what is in: ${unseen.join(", ")}]` : "";
     let recorded = false;
     const attempt = async (): Promise<string> => {
       const open = await this.#ready();
@@ -134,7 +154,7 @@ export class Brain {
       this.#message = message;
       this.#calls = 0;
       try {
-        return await this.#prompt(open, `<now>\n${now()}\n</now>\n\n${words}`);
+        return await this.#prompt(open, `<now>\n${now()}\n</now>\n\n${words}${note}`, pictures);
       } finally {
         this.#message = undefined;
         open.memory = this.#options.memory.forPrompt(); // It knows what it saved itself.
@@ -167,7 +187,7 @@ export class Brain {
     }
   }
 
-  async #prompt(open: Open, text: string): Promise<string> {
+  async #prompt(open: Open, text: string, pictures: Picture[] = []): Promise<string> {
     const limit = this.#options.turnMs ?? 180_000;
     open.turns++;
     this.#text = "";
@@ -177,7 +197,7 @@ export class Brain {
       timer = setTimeout(() => reject(new Error(`no answer within ${Math.round(limit / 1000)} seconds`)), limit);
     });
     try {
-      const reason = await Promise.race([open.session.prompt(text), late]);
+      const reason = await Promise.race([open.session.prompt(text, pictures), late]);
       // Codex ends its turn when it is refused something, which is no fault of the session.
       if (reason === "cancelled" && open.session.refusals > refusals) return this.#text.trim() || NOT_ALLOWED;
       if (reason !== "end_turn") throw new Error(`the agent stopped early (${reason})`);

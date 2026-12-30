@@ -3,6 +3,7 @@ import { MODEL_NAMES } from "../agents/profiles.ts";
 import { MAX_FACT_LENGTH } from "./memory.ts";
 
 const taskId = z.string().describe("The task's 6-character ID");
+const files = z.array(z.string()).optional().describe("IDs of files from earlier messages to pass along. Files with the current message go along by themselves.");
 
 /** Everything Cortana can do. Its session has no other tools. */
 export const TOOLS = {
@@ -18,11 +19,12 @@ export const TOOLS = {
       review_of: z.string().optional().describe("For a review of a task's work: that task's ID"),
       branch: z.string().optional().describe("For a review of a branch that isn't from a task here"),
       host: z.string().optional().describe("Only if the user named a Mac, or the work depends on a branch that is on one"),
+      files,
     }),
   },
   message_task: {
     description: "Sends a message to a task's agent. Works while it is running and after it has finished, when it continues on the same branch.",
-    input: z.object({ task: taskId, text: z.string() }),
+    input: z.object({ task: taskId, text: z.string(), files }),
   },
   task_status: {
     description: "Lists recent tasks, finished ones included, with their state, branch, Mac and thread.",

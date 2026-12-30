@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { it } from "node:test";
 import { WebSocket } from "ws";
 import { nextPort } from "./helpers.ts";
+import { readPicture } from "../src/hub/images.ts";
 import { WorkerLink } from "../src/hub/worker-link.ts";
 import { agentEnv } from "../src/agents/commands.ts";
 import { newest } from "../src/agents/profiles.ts";
@@ -150,4 +151,22 @@ it("closes the hub's port while workers keep connecting", async () => {
   }
   going = false;
   await Promise.all(knocking);
+});
+
+it("shows pictures by what they contain, and scales down large ones", async () => {
+  const answer = (body: Buffer | string, status = 200) => async () => new Response(body as BodyInit, { status });
+  const look = (name: string, body: Buffer | string, status?: number) => readPicture({ name, url: "https://cdn.discordapp.com/x" }, answer(body, status));
+  /** An uncompressed bitmap that is really there, so the converter has something to do. */
+  const bitmap = Buffer.alloc(54 + 2400 * 1200 * 3, 0x7f);
+  bitmap.write("BM");
+  bitmap.writeUInt32LE(bitmap.length, 2);
+  bitmap.writeUInt32LE(0, 6);
+  for (const [at, value] of [[10, 54], [14, 40], [18, 2400], [22, 1200], [26, 1 | (24 << 16)], [30, 0], [34, 0], [38, 2835], [42, 2835], [46, 0], [50, 0]] as const) bitmap.writeUInt32LE(value, at);
+  const large = await look("large.png", bitmap);
+  assert.equal(large?.mimeType, "image/jpeg");
+  assert.ok(large!.data.length < 3_000_000);
+  assert.equal((await look("a.png", Buffer.from("\xff\xd8\xff....", "latin1")))?.mimeType, "image/jpeg");
+  assert.equal(await look("a.png", "just text"), undefined);
+  assert.equal(await look("a.txt", "just text"), undefined);
+  assert.equal(await look("a.png", "gone", 404), undefined);
 });

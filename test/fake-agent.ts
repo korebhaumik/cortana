@@ -16,6 +16,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
  *   SNEAK <text>    ask to run a shell command whose title is the text
  *   ASK <json>      ask with a form that has these fields, and reply with the outcome
  *   OPEN            reply with what is in the attached files
+ *   LOOK            reply with the pictures it was shown
  *   RECALL          reply with the instructions this session was given
  */
 const select = (id: string, category: string, values: string[]) => ({
@@ -196,6 +197,9 @@ acp
       } else if (order === "OPEN") {
         const paths = [...text.matchAll(/^- (\/.+)$/gm)].map((match) => match[1]!);
         await say(`Opened: ${paths.map((path) => readFileSync(path, "utf8")).join(", ") || "nothing"}`);
+      } else if (order === "LOOK") {
+        const types = params.prompt.map((block) => (block.type === "image" ? `${block.mimeType} ${block.data.length > 0}` : "")).filter(Boolean);
+        await say(`Saw: ${types.join(", ") || "nothing"} | ${/\[Attached: .*/.exec(text)?.[0]} | ${/\[You can't see .*/.exec(text)?.[0]}`);
       } else if (order === "RECALL") {
         await say(instructions);
       } else if (order === "CRASH") {
