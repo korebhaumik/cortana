@@ -101,6 +101,7 @@ export class Hub {
     this.#schedules = new ScheduleStore(options.database);
     this.#scheduler = new Scheduler({
       store: this.#schedules,
+      post: (text) => this.#post(redactor(options.secrets)(text)),
       alert: (text, notify) => this.#alert(text, notify),
       startTask: async (start, title) => {
         const text = await this.#startNow(start, [], title);
@@ -838,7 +839,8 @@ export class Hub {
           return `Delivered. Its answer will appear in <#${threadOf(task)}>.`;
         }),
       remind: ({ text, at, repeat }) => this.#scheduler.add(text, { kind: "reminder", text }, at, repeat),
-      research: ({ title, prompt, model, only_if_new: onlyIfNew = false, at, repeat }) => this.#scheduler.add(title, { kind: "research", prompt, model, onlyIfNew }, at, repeat),
+      research: ({ title, prompt, model, only_if_new: onlyIfNew = false, at, repeat, post_to: postTo = at ? "alerts" : "here" }) =>
+        this.#scheduler.add(title, { kind: "research", prompt, model, onlyIfNew, postTo }, at, repeat),
       cancel_schedule: ({ id }) => this.#scheduler.cancel(id),
       task_status: () => this.#store.recent(12).map(describe).join("\n") || "No tasks yet.",
       plan_usage: () => this.#usage(),

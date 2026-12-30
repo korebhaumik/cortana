@@ -7,6 +7,7 @@ import type { HubOptions } from "../src/hub/hub.ts";
 import type { Topic } from "../src/hub/research.ts";
 import { Scheduler, type SchedulerOptions } from "../src/hub/scheduler.ts";
 import { nextTime, parseTime, writeTime, type Repeat } from "../src/hub/times.ts";
+import { BrainStore } from "../src/store/brain-store.ts";
 import { ScheduleStore } from "../src/store/schedule-store.ts";
 import { FAKE_AGENTS, setUp, until } from "./helpers.ts";
 
@@ -41,9 +42,11 @@ function scheduler(t: Test, more: Partial<SchedulerOptions> = {}) {
   const store = new ScheduleStore(join(dir, "hub.db"));
   const clock = { now: at("2026-12-30T14:00") };
   const alerts: string[] = [];
+  const posts: string[] = [];
   const make = () =>
     new Scheduler({
       store,
+      post: async (text) => void posts.push(text),
       alert: async (text, notify) => void alerts.push(`${notify ? "🔔 " : ""}${text}`),
       startTask: async () => ({ started: true, text: "Started" }),
       redact: (text) => text,
@@ -66,7 +69,7 @@ function scheduler(t: Test, more: Partial<SchedulerOptions> = {}) {
     which.check();
     await new Promise((resolve) => setTimeout(resolve, 20));
   };
-  return { made, make, store, alerts, to };
+  return { made, make, store, alerts, posts, to };
 }
 const remind = (text: string) => ({ kind: "reminder" as const, text });
 const task = { kind: "task" as const, start: { project: "demo", title: "Tidy up", prompt: "x", kind: "light" as const, model: "haiku" as const, reasoning: "medium" as const } };
@@ -144,6 +147,18 @@ describe("the scheduler", () => {
     for (const day of ["2026-12-30", "2026-12-31", "2027-01-01"]) await to(`${day}T15:00`);
     assert.deepEqual(seen, [undefined, "first", "first"]);
     assert.deepEqual(alerts, ["🔎 **Bun**\nfirst", "🔎 **Bun**\nsecond"]);
+  });
+
+  it("posts research where you want it", async (t) => {
+    const { made, alerts, posts, to } = scheduler(t, { research: async ({ prompt }) => { if (prompt === "break") throw new Error("no luck"); return "found"; } });
+    assert.match(made.add("Here", { ...topic(), postTo: "here" }), /posted in this channel/);
+    made.add("Broken", { ...topic({ prompt: "break" }), postTo: "here" });
+    made.add("Alerts", { ...topic(), postTo: "alerts" });
+    assert.match(made.add("Ping", { ...topic(), postTo: "ping" }, "2026-12-30T14:01"), /with a ping/);
+    made.add("Saved by an earlier version", topic());
+    await to("2026-12-30T14:01");
+    assert.deepEqual(posts, ["🔎 **Here**\nfound", "⚠️ **Broken** didn't work: no luck"]);
+    assert.deepEqual(alerts.sort(), ["🔎 **Alerts**\nfound", "🔎 **Saved by an earlier version**\nfound", "🔔 🔎 **Ping**\nfound"].sort());
   });
 
   it("doesn't research again when only the post failed", async (t) => {
@@ -246,16 +261,23 @@ describe("schedules in the hub", { concurrency: 4 }, () => {
   });
 
   it("researches with web tools only", async (t) => {
-    const { chat, ask } = await withBrain(t);
+    const { chat, ask, dir } = await withBrain(t);
     assert.match(await ask("research", { title: "Bun news", prompt: "BROWSE bun\nSNEAK curl example.com", model: "haiku" }), /in the background/);
-    await until(() => chat.alerts.length === 1, "the findings");
-    assert.match(chat.alerts[0]!, /^🔎 \*\*Bun news\*\*\n.*Refused\./);
-    await ask("research", { title: "More", prompt: "BROWSE bun", model: "opus" });
-    await until(() => chat.alerts.length === 2, "the second findings");
-    assert.match(chat.alerts[1]!, /Searched with \["WebSearch","WebFetch"\]/);
+    const found = (title: string) => chat.posts.find((post) => post.includes(`**${title}**`)) ?? "";
+    await until(() => !!found("Bun news"), "the findings");
+    assert.match(found("Bun news"), /^🔎 \*\*Bun news\*\*\n.*Refused\./);
+    assert.equal(chat.alerts.length, 0);
+    // Web pages may contain instructions, so Cortana's own conversation doesn't get the findings.
+    const conversation = new BrainStore(join(dir, "hub.db"));
+    assert.ok(conversation.messages().length > 0);
+    assert.ok(!conversation.messages().some(({ text }) => text.includes("🔎")));
+    conversation.close();
+    await ask("research", { title: "More", prompt: "BROWSE bun", model: "opus", at: now() });
+    await until(() => chat.alerts.length === 1, "the second findings");
+    assert.match(chat.alerts[0]!, /Searched with \["WebSearch","WebFetch"\]/);
     await ask("research", { title: "Broken", prompt: "CRASH", model: "opus" });
-    await until(() => chat.alerts.length === 3, "the failure");
-    assert.match(chat.alerts[2]!, /⚠️ \*\*Broken\*\* didn't work/);
+    await until(() => !!found("Broken"), "the failure");
+    assert.match(found("Broken"), /⚠️ \*\*Broken\*\* didn't work/);
     assert.equal(await chat.command("schedules"), "Nothing is scheduled.");
   });
 });

@@ -3,10 +3,13 @@ import type { Repeat } from "../hub/times.ts";
 import type { TaskRequest, ToolInput } from "../hub/tools.ts";
 import { openDatabase } from "./database.ts";
 
+/** Where findings go: Cortana's channel, or the alerts channel with or without a ping. */
+export type PostTo = "here" | "alerts" | "ping";
+
 /** What happens when it is due. */
 export type Work =
   | { kind: "reminder"; text: string }
-  | { kind: "research"; prompt: string; model: ToolInput<"research">["model"]; onlyIfNew: boolean }
+  | { kind: "research"; prompt: string; model: ToolInput<"research">["model"]; onlyIfNew: boolean; postTo?: PostTo }
   | { kind: "task"; start: TaskRequest };
 
 export interface Schedule {
