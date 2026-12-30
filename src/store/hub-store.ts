@@ -15,19 +15,25 @@ export interface HubTask {
   status_id: string;
   last_seq: number;
   created_at: number;
+  /** You asked for a stop that the host has not confirmed. */
+  stopping: number;
 }
 
 export interface Host {
   name: string;
   key_hash: string;
+  paused: number;
 }
 
 const SCHEMA = `
-  CREATE TABLE IF NOT EXISTS hosts (name TEXT PRIMARY KEY COLLATE NOCASE, key_hash TEXT NOT NULL UNIQUE);
+  CREATE TABLE IF NOT EXISTS hosts (name TEXT PRIMARY KEY COLLATE NOCASE, key_hash TEXT NOT NULL UNIQUE,
+    paused INTEGER NOT NULL DEFAULT 0);
+  CREATE TABLE IF NOT EXISTS usual_hosts (project TEXT PRIMARY KEY, host TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS tasks (
     id TEXT PRIMARY KEY, project TEXT NOT NULL, host TEXT NOT NULL, prompt TEXT NOT NULL, model TEXT NOT NULL,
     reasoning TEXT NOT NULL, state TEXT NOT NULL, branch TEXT, thread_id TEXT NOT NULL UNIQUE, status_id TEXT NOT NULL,
-    last_seq INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL
+    last_seq INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL,
+    stopping INTEGER NOT NULL DEFAULT 0
   );`;
 
 export class HubStore {
@@ -36,7 +42,7 @@ export class HubStore {
     this.#db = openDatabase(path, SCHEMA);
   }
 
-  add(task: Omit<HubTask, "state" | "branch" | "last_seq" | "created_at">): void {
+  add(task: Omit<HubTask, "state" | "branch" | "last_seq" | "created_at" | "stopping">): void {
     this.#db
       .prepare(
         `INSERT INTO tasks (id, project, host, prompt, model, reasoning, state, thread_id, status_id, created_at)
@@ -90,12 +96,30 @@ export class HubStore {
     this.#db.prepare("INSERT INTO hosts (name, key_hash) VALUES (?, ?)").run(name, keyHash);
   }
 
+  setPaused(name: string, paused: boolean): void {
+    this.#db.prepare("UPDATE hosts SET paused = ? WHERE name = ?").run(Number(paused), name);
+  }
+
+  usualHost(project: string): string | undefined {
+    const row = this.#db.prepare("SELECT host FROM usual_hosts WHERE project = ?").get(project);
+    return row && String(row.host);
+  }
+
+  setUsualHost(project: string, host: string): void {
+    this.#db.prepare("INSERT OR REPLACE INTO usual_hosts (project, host) VALUES (?, ?)").run(project, host);
+  }
+
   removeHost(name: string): void {
+    this.#db.prepare("DELETE FROM usual_hosts WHERE host = ? COLLATE NOCASE").run(name);
     this.#db.prepare("DELETE FROM hosts WHERE name = ?").run(name);
   }
 
   setSettings(id: string, model: string, reasoning: string): void {
     this.#db.prepare("UPDATE tasks SET model = ?, reasoning = ? WHERE id = ?").run(model, reasoning, id);
+  }
+
+  setStopping(id: string, stopping: boolean): void {
+    this.#db.prepare("UPDATE tasks SET stopping = ? WHERE id = ?").run(Number(stopping), id);
   }
 
   /** False when this event was already handled, which happens when a worker resends after a dropped link. */

@@ -18,7 +18,7 @@ describe("tasks", { concurrency: 4 }, () => {
   it("turns /task into a branch with the change", async (t) => {
     const { chat, git, repo } = await setUp(t);
     const reply = await chat.command("task", { project: "demo", prompt: "Add the greeting page\nWRITE hello.txt" });
-    assert.match(reply, /Started `[0-9a-f]{6}` in <#thread-1>/);
+    assert.match(reply, /Started `[0-9a-f]{6}` on air in <#thread-1>/);
     await until(() => finished.test(chat.said()), "the result");
     assert.match(chat.said(), /✅ Wrote hello\.txt\./);
     assert.match(chat.said(), /Branch `feat\/add-greeting-page-write-hello`: 1 commit, 1 file changed\./);
@@ -97,7 +97,7 @@ describe("tasks", { concurrency: 4 }, () => {
 
   it("reports a crash, and refuses work it can't do", async (t) => {
     const { chat } = await setUp(t);
-    assert.match(await chat.command("task", { project: "nope", prompt: "x" }), /a project called "nope"\. Known: `demo`/);
+    assert.match(await chat.command("task", { project: "nope", prompt: "x" }), /air has no project called "nope"/);
     await chat.command("task", { project: "demo", prompt: "CRASH" });
     await until(() => finished.test(chat.said()), "the failure");
     assert.match(chat.said(), /❌ claude exited \(3\)/);
@@ -142,7 +142,9 @@ describe("tasks", { concurrency: 4 }, () => {
     t.after(() => clearInterval(ask));
     await until(() => /❌ claude: not signed in\. Run: x\n✅ codex: signed in/.test(shown), "the agent list");
     clearInterval(ask);
-    await chat.command("task", { project: "demo", prompt: "CRASH" });
+    assert.match(await chat.command("task", { project: "demo", prompt: "x" }), /air can't use claude: not signed in/);
+    // Naming the host insists, in case you have just signed in.
+    await chat.command("task", { project: "demo", prompt: "CRASH", host: "air" });
     await until(() => finished.test(chat.said()), "the failure");
     assert.match(chat.said(), /❌ claude is not signed in\. Run: x/);
   });

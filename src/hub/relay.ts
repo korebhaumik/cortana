@@ -12,6 +12,7 @@ export class Relay {
   readonly #everyMs: number;
   readonly #log: (line: string) => void;
   readonly #activity = new Map<string, string>();
+  readonly #offline = new Set<string>();
   readonly #timers = new Map<string, NodeJS.Timeout>();
   #sending = Promise.resolve();
 
@@ -22,14 +23,28 @@ export class Relay {
     this.#everyMs = everyMs;
   }
 
-  status(task: Pick<HubTask, "id" | "project" | "host" | "prompt" | "model" | "reasoning" | "state" | "branch">): string {
-    const activity = task.state === "running" ? this.#activity.get(task.id) : undefined;
+  status(task: Pick<HubTask, "id" | "project" | "host" | "prompt" | "model" | "reasoning" | "state" | "branch"> & { stopping?: number }): string {
+    const active = task.state === "running" || task.state === "queued";
+    const offline = active && this.#offline.has(task.host);
+    const activity = task.state === "running" && !offline ? this.#activity.get(task.id) : undefined;
     return [
       `${ICONS[task.state]} **${plain(clip(this.#redact(task.prompt), 200))}**`,
       `\`${task.id}\` · ${plain(task.project)} on ${plain(task.host)} · ${plain(task.model)}, ${plain(task.reasoning)} · ${task.state}`,
       ...(task.branch ? [`Branch \`${task.branch}\``] : []),
       ...(activity ? [`Now: ${activity}`] : []),
+      ...(offline ? [`🔌 ${plain(task.host)} is offline${task.stopping ? ", stop pending" : ""}`] : []),
     ].join("\n");
+  }
+
+  /** Marks a host's tasks while it can't be reached. */
+  setOffline(host: string, offline: boolean, tasks: HubTask[]): void {
+    if (offline) this.#offline.add(host);
+    else this.#offline.delete(host);
+    for (const task of tasks) this.#refresh(task, true);
+  }
+
+  update(task: HubTask): void {
+    this.#refresh(task, true);
   }
 
   show(task: HubTask, event: TaskEvent): void {

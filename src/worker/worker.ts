@@ -2,11 +2,13 @@ import { WebSocket } from "ws";
 import { AGENTS, type AgentCommand, type AgentId } from "../agents/commands.ts";
 import { checkAgent } from "../agents/readiness.ts";
 import type { WorkerConfig } from "../config.ts";
-import { PROTOCOL, toWorker, type AgentReport, type TaskEvent, type ToHub, type ToWorker } from "../protocol.ts";
+import { PROTOCOL, toWorker, type Condition, type TaskEvent, type ToHub, type ToWorker } from "../protocol.ts";
 import { WorkerStore } from "../store/worker-store.ts";
+import { readPower } from "./power.ts";
 import { Runner } from "./runner.ts";
 
-const CHECK_EVERY_MS = 10 * 60_000;
+const CHECK_AGENTS_MS = 10 * 60_000;
+const CHECK_POWER_MS = 30_000;
 
 export interface WorkerOptions {
   config: WorkerConfig;
@@ -14,6 +16,7 @@ export interface WorkerOptions {
   key: string;
   agents?: Record<AgentId, AgentCommand>;
   check?: typeof checkAgent;
+  power?: typeof readPower;
   database: string;
   worktrees: string;
   log?(line: string): void;
@@ -27,8 +30,8 @@ export class Worker {
   readonly #runner: Runner;
   #socket: WebSocket | undefined;
   #welcomed = false;
-  #report: AgentReport | undefined;
-  readonly #checking: NodeJS.Timeout;
+  #condition: Condition | undefined;
+  readonly #checks: NodeJS.Timeout[];
   #retry: NodeJS.Timeout | undefined;
   #closed = false;
   #closing: Promise<void> | undefined;
@@ -45,8 +48,11 @@ export class Worker {
       emit: (taskId, event) => this.#emit(taskId, event),
     });
     this.#connect();
-    void this.#checkAgents();
-    this.#checking = setInterval(() => void this.#checkAgents(), CHECK_EVERY_MS);
+    void this.#checkPower().then(() => this.#checkAgents());
+    this.#checks = [
+      setInterval(() => void this.#checkPower(), CHECK_POWER_MS),
+      setInterval(() => void this.#checkAgents(), CHECK_AGENTS_MS),
+    ];
   }
 
   close(): Promise<void> {
@@ -57,19 +63,31 @@ export class Worker {
     await this.#runner.close();
     this.#closed = true;
     clearTimeout(this.#retry);
-    clearInterval(this.#checking);
+    this.#checks.forEach(clearInterval);
     this.#socket?.close();
     this.#store.close();
   }
 
   async #checkAgents(): Promise<void> {
     const ids = Object.keys(AGENTS) as AgentId[];
-    this.#report = await Promise.all(ids.map((id) => (this.#options.check ?? checkAgent)(id)));
-    this.#sendReport();
+    const agents = await Promise.all(ids.map((id) => (this.#options.check ?? checkAgent)(id)));
+    this.#update({ agents });
   }
 
-  #sendReport(): void {
-    if (this.#welcomed && this.#report) this.#send({ type: "agents", agents: this.#report });
+  async #checkPower(): Promise<void> {
+    const { portable, onBattery } = await (this.#options.power ?? readPower)();
+    this.#update({ portable, savingPower: onBattery && !this.#options.config.workOnBattery });
+  }
+
+  #update(change: Partial<Condition>): void {
+    const next = { portable: false, savingPower: false, ...this.#condition, ...change };
+    const changed = JSON.stringify(next) !== JSON.stringify(this.#condition);
+    this.#condition = next;
+    if (changed) this.#sendCondition();
+  }
+
+  #sendCondition(): void {
+    if (this.#welcomed && this.#condition) this.#send({ type: "condition", ...this.#condition });
   }
 
   #emit(taskId: string, event: TaskEvent): void {
@@ -127,7 +145,7 @@ export class Worker {
       case "welcome":
         this.#options.log?.("connected to the hub");
         this.#welcomed = true;
-        this.#sendReport();
+        this.#sendCondition();
         for (const event of this.#store.unconfirmed()) this.#send({ type: "event", ...event });
         break;
       case "start":

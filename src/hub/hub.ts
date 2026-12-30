@@ -1,10 +1,11 @@
 import { randomBytes } from "node:crypto";
-import { MODEL_NAMES } from "../agents/profiles.ts";
+import { MODEL_NAMES, profileFor } from "../agents/profiles.ts";
 import { branchName } from "../branch-name.ts";
 import { PROTOCOL, type FinalState, type Hello, type JoinReply, type JoinRequest, type TaskEvent } from "../protocol.ts";
 import { HubStore, type HubTask } from "../store/hub-store.ts";
 import { Cards } from "./cards.ts";
 import type { Chat, Command, Message } from "./chat.ts";
+import { chooseHost, findHost, type HostView } from "./choose-host.ts";
 import { Enrolment } from "./enrolment.ts";
 import { Relay } from "./relay.ts";
 import { clip, plain, redactor } from "./text.ts";
@@ -23,6 +24,8 @@ export interface HubOptions {
   log?(line: string): void;
   statusEveryMs?: number;
   heartbeatMs?: number;
+  /** How long a host may be gone before its tasks say so. */
+  offlineAfterMs?: number;
 }
 
 export class Hub {
@@ -32,6 +35,8 @@ export class Hub {
   readonly #cards: Cards;
   readonly #enrolment = new Enrolment();
   #link!: WorkerLink;
+  readonly #missing = new Map<string, NodeJS.Timeout>();
+  readonly #announced = new Set<string>();
   #closing = false;
 
   private constructor(options: HubOptions) {
@@ -45,22 +50,26 @@ export class Hub {
   static async start(options: HubOptions): Promise<Hub> {
     const hub = new Hub(options);
     await options.chat.start();
-    hub.#link = await WorkerLink.listen({
+    hub.#link = new WorkerLink({
       port: options.port,
       hostFor: (keyHash) => hub.#store.hostFor(keyHash),
       joinOpen: () => hub.#enrolment.open,
       onJoin: (request, reply) => void hub.#join(request, reply),
       onHello: (host, hello) => hub.#reconcile(host, hello),
+      onReady: (host) => hub.#back(host),
+      onLost: (host) => hub.#lost(host),
       onEvent: (host, taskId, seq, event) => hub.#event(host, taskId, seq, event),
       ...(options.address ? { address: options.address } : {}),
       ...(options.log ? { log: options.log } : {}),
       ...(options.heartbeatMs ? { heartbeatMs: options.heartbeatMs } : {}),
     });
+    await hub.#link.start();
     options.chat.onCommand((command) => hub.#command(command));
     options.chat.onButton(async (press) =>
       hub.#isOwner(press) ? hub.#cards.press(press) : "This Cortana belongs to someone else.",
     );
     options.chat.onMessage((message) => hub.#message(message));
+    for (const { name } of hub.#store.hosts()) hub.#lost(name); // Until each one connects.
     return hub;
   }
 
@@ -71,6 +80,7 @@ export class Hub {
   async close(): Promise<void> {
     this.#closing = true;
     this.#cards.close();
+    for (const timer of this.#missing.values()) clearTimeout(timer);
     await this.#link.close();
     await this.#relay.settle();
     await this.#options.chat.stop();
@@ -102,17 +112,16 @@ export class Hub {
     }
   }
 
-  async #start({ project = "", prompt = "", model = "opus", reasoning = "medium" }: Command["options"]): Promise<string> {
-    const hosts = this.#link.workers();
-    if (!hosts.length) return "No worker is connected. Start one with `cortana worker`.";
+  async #start({ project = "", prompt = "", model = "opus", reasoning = "medium", host: named }: Command["options"]): Promise<string> {
+    if (!this.#link.workers().length) return "No worker is connected. Start one with `cortana worker`.";
     const name = MODEL_NAMES.find((known) => known === model);
     if (!name) return `I don't know the model "${plain(model)}". Choose one of: ${MODEL_NAMES.join(", ")}.`;
     if (!prompt.trim()) return "Tell me what to do in `prompt`.";
-    const host = hosts.find((name) => this.#link.hello(name)!.projects.includes(project));
-    if (!host) {
-      const known = [...new Set(hosts.flatMap((name) => this.#link.hello(name)!.projects))];
-      return `No connected host has a project called "${plain(project)}". Known: ${code(known) || "none yet"}.`;
-    }
+    const { agent } = profileFor(name, "");
+    const usual = this.#store.usualHost(project);
+    const choice = chooseHost(this.#hostViews(), { project, agent, host: named, usual });
+    if ("problem" in choice) return choice.problem;
+    const host = choice.host.name;
     const full = this.#store.active(host).length >= this.#link.hello(host)!.maxTasks;
     const task = { id: randomBytes(3).toString("hex"), project, host, prompt, model, reasoning };
     const { threadId, messageId } = await this.#options.chat.openThread(
@@ -124,7 +133,16 @@ export class Hub {
     if (!this.#link.send(host, { type: "start", taskId, project, prompt, branch: branchName(prompt), model: name, reasoning })) {
       this.#fail(this.#store.get(taskId)!, "The worker disconnected before the task could start.");
     }
-    return `${full ? "Queued" : "Started"} \`${taskId}\` in <#${threadId}>.`;
+    return `${full ? "Queued" : "Started"} \`${taskId}\` on ${plain(host)} in <#${threadId}>.`;
+  }
+
+  #hostViews(): HostView[] {
+    return this.#store.hosts().map(({ name, paused }) => {
+      const hello = this.#link.hello(name);
+      const { portable = false, savingPower = false, agents } = this.#link.condition(name) ?? {};
+      const active = this.#store.active(name).length;
+      return { name, online: !!hello, paused: !!paused, projects: hello?.projects ?? [], active, maxTasks: hello?.maxTasks ?? 1, portable, savingPower, agents };
+    });
   }
 
   #status(): string {
@@ -138,13 +156,13 @@ export class Hub {
     if (!workers.length) return "No worker is connected.";
     return workers
       .map((host) => {
-        const agents = this.#link.agents(host)?.map((a) => `${a.ready ? "✅" : "❌"} ${a.id}: ${plain(a.detail)}`);
+        const agents = this.#link.condition(host)?.agents?.map((a) => `${a.ready ? "✅" : "❌"} ${a.id}: ${plain(a.detail)}`);
         return [`**${plain(host)}**`, ...(agents ?? ["Still checking. Try again in a few seconds."])].join("\n");
       })
       .join("\n");
   }
 
-  #hosts({ action, host = "" }: Command["options"]): string {
+  #hosts({ action, host = "", project = "" }: Command["options"]): string {
     if (action === "add") {
       const address = this.#options.address?.();
       if (!address) return "Tailscale is off on this Mac, so other hosts can't reach it. Turn it on and try again.";
@@ -153,13 +171,27 @@ export class Hub {
       return `On the new Mac, run this within 10 minutes. I'll then ask you here to confirm it.\n\`\`\`\n${command}\n\`\`\``;
     }
     if (action === "remove") return this.#remove(host);
+    if (action === "pause" || action === "resume" || action === "usual") {
+      const found = findHost(this.#store.hosts(), host);
+      if (!found) return `I don't know a single host matching "${plain(host)}". See \`/hosts list\`.`;
+      if (action === "usual") {
+        this.#store.setUsualHost(project, found.name);
+        return `${plain(project)} now runs on ${plain(found.name)} whenever it can.`;
+      }
+      this.#store.setPaused(found.name, action === "pause");
+      return action === "pause"
+        ? `${plain(found.name)} gets no new tasks. What it already has carries on.`
+        : `${plain(found.name)} takes tasks again.`;
+    }
     return this.#store
       .hosts()
-      .map(({ name }) => {
+      .map(({ name, paused }) => {
         const hello = this.#link.hello(name);
         const active = this.#store.active(name);
         const running = active.filter((task) => task.state === "running").length;
         const facts = [
+          ...(paused ? ["paused"] : []),
+          ...(this.#link.condition(name)?.savingPower ? ["on battery, so only if you name it"] : []),
           ...(hello ? [`${running} of ${hello.maxTasks} running`] : []),
           ...(active.length > running ? [`${active.length - running} queued`] : []),
           ...(hello ? [`projects: ${code(hello.projects) || "none yet"}`] : []),
@@ -177,6 +209,9 @@ export class Hub {
     const tasks = this.#store.active(host.name);
     const reached = tasks.filter((task) => this.#link.send(host.name, { type: "stop", taskId: task.id })).length;
     this.#store.removeHost(host.name);
+    clearTimeout(this.#missing.get(host.name));
+    this.#missing.delete(host.name);
+    this.#announced.delete(host.name);
     // Give the stops a moment to leave before cutting the connection. Its key is already refused.
     setTimeout(() => this.#link.drop(host.name), tasks.length ? 250 : 0);
     for (const task of tasks) {
@@ -228,9 +263,40 @@ export class Hub {
     const task = id ? this.#store.get(id) : (this.#store.byThread(channelId) ?? (running.length === 1 ? running[0] : undefined));
     if (!task) return id ? "There's no task with that ID. See `/status`." : "Say which task, or use this in its thread. See `/status`.";
     if (task.state !== "queued" && task.state !== "running") return `\`${task.id}\` isn't running. It is ${task.state}.`;
-    return this.#link.send(task.host, { type: "stop", taskId: task.id })
-      ? `Stopping \`${task.id}\`. I'll confirm in its thread.`
-      : `${plain(task.host)} isn't connected, so the stop was **not** delivered. The task may still be running there.`;
+    this.#store.setStopping(task.id, true);
+    if (this.#link.send(task.host, { type: "stop", taskId: task.id })) return `Stopping \`${task.id}\`. I'll confirm in its thread.`;
+    this.#relay.say(task, `Stop pending. ${task.host} isn't connected, so this may still be running there. I'll stop it when it's back.`);
+    this.#relay.update(this.#store.get(task.id)!);
+    return `${plain(task.host)} isn't connected. I'll stop \`${task.id}\` as soon as it's back.`;
+  }
+
+  /** A short drop is normal, so its tasks only mention it after a while. */
+  #lost(host: string): void {
+    if (this.#closing || !this.#store.host(host)) return;
+    clearTimeout(this.#missing.get(host));
+    const announce = () => {
+      this.#missing.delete(host);
+      const tasks = this.#store.active(host);
+      this.#relay.setOffline(host, true, tasks);
+      if (!tasks.length) return;
+      this.#announced.add(host);
+      for (const task of tasks) {
+        this.#relay.say(task, `🔌 ${host} is offline. The task stays with it, and I'll post what happened when it's back.`);
+      }
+    };
+    this.#missing.set(host, setTimeout(announce, this.#options.offlineAfterMs ?? 60_000));
+  }
+
+  #back(host: string): void {
+    clearTimeout(this.#missing.get(host));
+    this.#missing.delete(host);
+    const tasks = this.#store.active(host);
+    this.#relay.setOffline(host, false, tasks);
+    const announced = this.#announced.delete(host);
+    for (const task of tasks) {
+      if (announced) this.#relay.say(task, `${host} is back.`);
+      if (task.stopping) this.#link.send(host, { type: "stop", taskId: task.id });
+    }
   }
 
   /** A reply in a task's thread goes straight to its agent. */
@@ -251,7 +317,10 @@ export class Hub {
     if (event.kind === "queued") this.#store.setState(taskId, "queued");
     if (event.kind === "running") this.#store.setState(taskId, "running", event.branch);
     if (event.kind === "settings") this.#store.setSettings(taskId, event.model, event.reasoning);
-    if (event.kind === "finished") this.#store.setState(taskId, event.state, event.branch);
+    if (event.kind === "finished") {
+      this.#store.setState(taskId, event.state, event.branch);
+      this.#store.setStopping(taskId, false);
+    }
     this.#relay.show(this.#store.get(taskId)!, event);
   }
 

@@ -11,6 +11,7 @@ import {
   ThreadAutoArchiveDuration,
   type ButtonInteraction,
   type ChatInputCommandInteraction,
+  type SlashCommandStringOption,
   type TextChannel,
 } from "discord.js";
 import { MODEL_NAMES } from "../agents/profiles.ts";
@@ -20,6 +21,8 @@ import { DISCORD_LIMIT, clip } from "./text.ts";
 const REASONING = ["low", "medium", "high"];
 const choices = (values: string[]) => values.map((value) => ({ name: value, value }));
 
+const hostOption = (o: SlashCommandStringOption) => o.setName("host").setDescription("Host name").setRequired(true);
+
 export const COMMANDS = [
   new SlashCommandBuilder()
     .setName("task")
@@ -27,7 +30,8 @@ export const COMMANDS = [
     .addStringOption((o) => o.setName("project").setDescription("Project name").setRequired(true))
     .addStringOption((o) => o.setName("prompt").setDescription("What to do").setRequired(true))
     .addStringOption((o) => o.setName("model").setDescription("Default: opus").addChoices(...choices([...MODEL_NAMES])))
-    .addStringOption((o) => o.setName("reasoning").setDescription("Default: medium").addChoices(...choices(REASONING))),
+    .addStringOption((o) => o.setName("reasoning").setDescription("Default: medium").addChoices(...choices(REASONING)))
+    .addStringOption((o) => o.setName("host").setDescription("Which Mac. Default: the best one available")),
   new SlashCommandBuilder().setName("status").setDescription("Show the worker and recent tasks"),
   new SlashCommandBuilder().setName("agents").setDescription("Show which coding agents are ready"),
   new SlashCommandBuilder()
@@ -35,11 +39,20 @@ export const COMMANDS = [
     .setDescription("Manage the Macs that run tasks")
     .addSubcommand((s) => s.setName("list").setDescription("Show every host"))
     .addSubcommand((s) => s.setName("add").setDescription("Get a one-time code for another Mac"))
+    .addSubcommand((s) => s.setName("pause").setDescription("Give a host no new tasks").addStringOption(hostOption))
+    .addSubcommand((s) => s.setName("resume").setDescription("Let a host take tasks again").addStringOption(hostOption))
+    .addSubcommand((s) =>
+      s
+        .setName("usual")
+        .setDescription("Prefer a host for a project")
+        .addStringOption((o) => o.setName("project").setDescription("Project name").setRequired(true))
+        .addStringOption(hostOption),
+    )
     .addSubcommand((s) =>
       s
         .setName("remove")
         .setDescription("Revoke a host's access at once")
-        .addStringOption((o) => o.setName("host").setDescription("Host name").setRequired(true)),
+        .addStringOption(hostOption),
     ),
   new SlashCommandBuilder()
     .setName("stop")
