@@ -64,7 +64,7 @@ Work for the project `personal` skips steps 4 and 6. It runs in `~/.cortana/pers
 
 **A task belongs to its worker.** It carries on without the hub. If the worker itself restarts, running tasks become `interrupted` and queued ones stay queued.
 
-**A used-up plan makes a task wait.** Claude's and Codex's adapters report it with the ACP error `-32003`, usually with the time of the reset. `src/agents/limits.ts` reads that, and the runner looks up the plan's usage if the time is missing. The worker saves the time and the message that was cut off, so a restart changes nothing, and gives the task's place to others. It looks every 10 seconds for tasks that can go on. The hub only shows the wait, and sends `retry` when you press a button.
+**A used-up plan makes a task wait.** Claude's and Codex's adapters report it with the ACP error `-32003`, usually with the time of the reset. `src/agents/limits.ts` reads that, and the runner looks up the plan's usage if the time is missing. The worker saves the time and the message that was cut off, so a restart changes nothing, and gives the task's place to others. It looks every 10 seconds for tasks that can go on. The hub only shows the wait, and sends `retry` or `handover` when you press a button. A handover keeps the worktree and branch, but starts a new session with the other model.
 
 **Plan usage is looked up when you ask,** or when a limit came without a reset time. For `/usage`, the hub sends `usage` to each worker, which asks the agents' own programs, without calling a model. The answer isn't kept, so a worker that is gone or doesn't reply in time is simply reported as silent.
 

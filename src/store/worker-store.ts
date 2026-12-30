@@ -28,6 +28,8 @@ export interface WorkerTask {
   resume_at: number | null;
   /** How often in a row it has waited for a limit. */
   waits: number;
+  /** The model whose unfinished work this one takes over, until it has a session of its own. */
+  handed_from: string | null;
 }
 
 const SCHEMA = `
@@ -51,6 +53,7 @@ export class WorkerStore {
       ["tasks", "cut_off", "TEXT"],
       ["tasks", "resume_at", "INTEGER"],
       ["tasks", "waits", "INTEGER NOT NULL DEFAULT 0"],
+      ["tasks", "handed_from", "TEXT"],
     ]);
   }
 
@@ -137,8 +140,14 @@ export class WorkerStore {
       .run(tree.branch, tree.path, tree.base, id);
   }
 
+  /** Another model goes on, in a session of its own. */
+  handOver(id: string, model: ModelName): void {
+    this.#db.prepare("UPDATE tasks SET handed_from = model, model = ?, session_id = NULL WHERE id = ?").run(model, id);
+  }
+
+  /** From now on the session knows what was cut off or handed over. */
   setSession(id: string, sessionId: string): void {
-    this.#db.prepare("UPDATE tasks SET session_id = ? WHERE id = ?").run(sessionId, id);
+    this.#db.prepare("UPDATE tasks SET session_id = ?, cut_off = NULL, handed_from = NULL WHERE id = ?").run(sessionId, id);
   }
 
   setPullRequest(id: string, pr: { url: string; body?: string | undefined }): void {

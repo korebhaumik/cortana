@@ -4,7 +4,7 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { AgentCommand, AgentId } from "../agents/commands.ts";
 import { resetOf, usedUp, type UsedUp } from "../agents/limits.ts";
-import { profileFor, reviewProfileFor } from "../agents/profiles.ts";
+import { profileFor, reviewProfileFor, type ModelName } from "../agents/profiles.ts";
 import type { Readiness } from "../agents/readiness.ts";
 import type { Answer, Question } from "../agents/questions.ts";
 import { AgentSession, nextText } from "../agents/session.ts";
@@ -64,6 +64,16 @@ const REFUSED = "That was refused, because a review can't change anything. Carry
 const afterLimit = (message: string) => `Your plan's usage limit cut you off, and you can go on now. Check what is already done, then carry on from there and finish. This is the message you were working on:
 
 ${message}`;
+
+const ASKED = "\n\nThis is what the user asked for:\n\n";
+
+const takeOver = ({ handed_from: from, branch, base }: WorkerTask, request: string) => `Another agent (${from}) began this work and can't go on, because its plan is used up. You take over in the same ${
+  branch ? `worktree. See what it did with: git log -p ${base}..HEAD, and git status for what it hadn't committed` : "folder, which may have files that it made"
+}. Check that work, then carry on from there and finish.${ASKED}${request}`;
+
+/** What the user asked for, from a message that was cut off, without the notes that Cortana put around it. */
+const requestIn = (message: string) =>
+  message.replace(/^Another agent \([^]*?This is what the user asked for:\n\n/, "").replace(/\n\n---\nYou are working unattended[^\n]*/, "");
 
 const COMMIT_REMINDER =
   "There are uncommitted changes. Commit the ones that belong to this task and remove anything temporary you created. Then repeat your short summary.";
@@ -200,10 +210,24 @@ export class Runner {
   retry(taskId: string): void {
     const { store } = this.#options;
     const task = store.get(taskId);
-    if (!task || this.#runs.has(taskId) || (task.state !== "waiting" && !(task.state === "failed" && task.cut_off))) return;
+    if (!task || !this.#limitStopped(task)) return;
     store.clearWaits(taskId);
     store.enqueue(taskId);
     this.#queued(taskId);
+  }
+
+  /** Lets another model go on with a task that a limit stopped. */
+  handOver(taskId: string, model: ModelName): void {
+    const { store, emit } = this.#options;
+    const task = store.get(taskId);
+    if (!task || task.review || !this.#limitStopped(task)) return;
+    store.handOver(taskId, model);
+    emit(taskId, { kind: "notice", text: `🔁 ${model} takes over from ${task.model}, with the work so far.` });
+    this.retry(taskId);
+  }
+
+  #limitStopped({ id, state, cut_off }: WorkerTask): boolean {
+    return !this.#runs.has(id) && (state === "waiting" || (state === "failed" && !!cut_off));
   }
 
   /** Queues the tasks whose plan should have a new limit by now. */
@@ -345,6 +369,12 @@ export class Runner {
     }
     const { pending } = store.get(task.id)!;
     store.clearPending(task.id);
+    if (task.handed_from) {
+      const last = requestIn(task.cut_off ?? "");
+      const request = last.includes(task.prompt) ? last : [task.prompt, last && `The user's latest message was:\n\n${last}`].filter(Boolean).join("\n\n");
+      const all = takeOver(task, [request, pending].filter(Boolean).join("\n\n"));
+      return branch ? brief(branch, all, asks) : personalBrief(all, asks);
+    }
     // A review that was cut off goes on with the same copy, rather than looking again at what changed.
     if (task.cut_off && task.session_id) {
       store.setCutOff(task.id, null);
@@ -390,7 +420,8 @@ export class Runner {
     let current: string | undefined;
     try {
       const { mode } = readOnly ? reviewProfileFor(wanted) : profile;
-      const { cut_off: cutOff, pending } = store.get(taskId)!;
+      const { cut_off, pending, handed_from } = store.get(taskId)!;
+      const cutOff = handed_from ? null : cut_off;
       let first = await this.#prepare(store.get(taskId)!, asks);
       const task = store.get(taskId)!;
       emit(taskId, { kind: "running", ...(task.branch ? { branch: task.branch } : {}) });
@@ -482,7 +513,7 @@ export class Runner {
     const { config, emit } = this.#options;
     const command = Object.hasOwn(config.projects, task.project) ? config.projects[task.project]!.setup : undefined;
     // With a session, the agent has worked here before. Reviews only look.
-    if (!command || !task.branch || task.session_id) return "";
+    if (!command || !task.branch || task.session_id || task.handed_from) return "";
     emit(task.id, { kind: "activity", text: `Setting up: ${command}` });
     run.setup = new AbortController();
     const problem = await runSetup(command, task.path!, run.setup.signal);

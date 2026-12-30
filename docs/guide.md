@@ -154,6 +154,7 @@ Reply in a task's thread to talk to its agent. If it has finished, it continues 
 **If a plan's limit is used up,** a Claude or Codex task waits and goes on by itself about a minute after the reset, with the same work and conversation. Its thread says until when.
 
 - **While it waits,** other tasks can use its place. What you write in the thread is passed on when it goes on. **Try now** doesn't wait, for example after you bought extra usage, and **Stop** ends it.
+- **Use Sol instead** hands the work over, or **Use Opus instead** if Sol ran out. The other model goes on in the same thread and branch. It gets your request, your latest message and the work so far, but not the earlier conversation. The button is only there if that model is signed in on the same Mac, and not for reviews.
 - **It doesn't wait** if the reset is more than 12 hours away or unknown, or after three waits in a row. The task then fails, with a **Resume** button for later. A review gets a **Review** button instead, which starts a new one.
 - **The Mac may sleep** in the meantime. The task then goes on when it wakes up.
 - Cortana's own session and web research don't wait. They tell you that they failed.
