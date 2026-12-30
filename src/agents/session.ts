@@ -14,6 +14,8 @@ export interface OpenSession {
   ask?: ((question: Question) => Promise<Answer>) | undefined;
   /** Lets it read files and run commands that change nothing. */
   readOnly?: boolean;
+  /** Lets it search and read the web, and nothing else. Only Claude Code can be limited like this. */
+  web?: boolean;
   /** Turns a coding agent into one that can only use the tools of one server. */
   only?: { instructions: string; server: acp.McpServerStdio };
 }
@@ -45,7 +47,7 @@ export class AgentSession {
     this.canSteer = canSteer;
   }
 
-  static async open({ agent, cwd, settings, resumeId, onUpdate, only, readOnly, ask }: OpenSession): Promise<AgentSession> {
+  static async open({ agent, cwd, settings, resumeId, onUpdate, only, readOnly, web, ask }: OpenSession): Promise<AgentSession> {
     const child = startAgentProcess(agent, cwd);
     const calls = new Map<string, acp.ToolCall>();
     const refusals = { count: 0 };
@@ -57,7 +59,9 @@ export class AgentSession {
         // A session with limits is refused everything beyond them.
         const refused = only
           ? !isOwnTool(params, calls.get(params.toolCall.toolCallId), only.server.name)
-          : readOnly && !isReading(calls.get(params.toolCall.toolCallId));
+          : web
+            ? !isBrowsing(calls.get(params.toolCall.toolCallId))
+            : readOnly && !isReading(calls.get(params.toolCall.toolCallId));
         if (refused) refusals.count++;
         const option = (refused ? ["reject_once"] : ["allow_once", "allow_always"])
           .map((kind) => params.options.find((o) => o.kind === kind))
@@ -69,16 +73,16 @@ export class AgentSession {
       .onRequest(acp.methods.client.elicitation.create, ({ params }) => (ask ? answerForm(params, ask) : { action: "decline" }))
       .onNotification(acp.methods.client.session.update, ({ params }) => {
         const { update } = params;
-        if ((only || readOnly) && update.sessionUpdate === "tool_call") calls.set(update.toolCallId, update);
+        if ((only || readOnly || web) && update.sessionUpdate === "tool_call") calls.set(update.toolCallId, update);
         if (listening) onUpdate(update);
       })
       .connect(child.stream);
 
     let preface = "";
     // Claude Code can drop its own tools, and ignore your personal settings, which might allow edits.
-    const tools = only ? [] : ["Read", "Grep", "Glob", "Bash"];
+    const tools = only ? [] : web ? WEB_TOOLS : ["Read", "Grep", "Glob", "Bash"];
     const _meta = { claudeCode: { options: { tools, settingSources: [], strictMcpConfig: true } } };
-    const limits = only || readOnly ? { _meta } : {};
+    const limits = only || readOnly || web ? { _meta } : {};
     const setUp = async () => {
       const init = await ctx.request(acp.methods.agent.initialize, {
         protocolVersion: acp.PROTOCOL_VERSION,
@@ -163,14 +167,14 @@ export class AgentSession {
   }
 }
 
-/**
- * Claude Code asks before reading outside its folder, which is harmless. Everything else could change
- * something. Its adapter names the tool here when it announces the call, but not in the request.
- */
-function isReading(call: acp.ToolCall | undefined): boolean {
-  const { toolName } = (call?._meta?.claudeCode ?? {}) as { toolName?: string };
-  return toolName === "Read" || toolName === "Grep" || toolName === "Glob";
-}
+const WEB_TOOLS = ["WebSearch", "WebFetch"];
+const isBrowsing = (call: acp.ToolCall | undefined) => WEB_TOOLS.includes(toolOf(call) ?? "");
+
+/** Claude Code asks before reading outside its folder, which is harmless. Everything else could change something. */
+const isReading = (call: acp.ToolCall | undefined) => ["Read", "Grep", "Glob"].includes(toolOf(call) ?? "");
+
+/** Claude's adapter names the tool here when it announces the call, but not in the request that follows. */
+const toolOf = (call: acp.ToolCall | undefined) => (call?._meta?.claudeCode as { toolName?: string } | undefined)?.toolName;
 
 /**
  * Whether a request is for a tool of the given server. It goes by the fields the agents fill in

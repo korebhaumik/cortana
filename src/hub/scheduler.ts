@@ -1,11 +1,14 @@
 import { randomBytes } from "node:crypto";
 import type { Schedule, ScheduleStore, Work } from "../store/schedule-store.ts";
+import type { Research } from "./research.ts";
 import type { TaskRequest } from "./tools.ts";
 import { clip, plain } from "./text.ts";
 import { nextTime, parseTime, writeTime, type Repeat } from "./times.ts";
 
 const MINUTE = 60_000;
 const MAX_SCHEDULES = 50;
+/** Longer findings than this are cut. */
+const MAX_FINDINGS = 8000;
 
 export interface SchedulerOptions {
   store: ScheduleStore;
@@ -13,10 +16,14 @@ export interface SchedulerOptions {
   alert(text: string, notify?: boolean): Promise<void>;
   /** Starts a coding task now. */
   startTask(start: TaskRequest, title: string): Promise<{ started: boolean; text: string }>;
+  /** Without it, there is no research. */
+  research?: Research | undefined;
   redact(text: string): string;
   mayAct(): boolean;
   /** Runs something that a move of the hub should wait for. */
   act(work: () => Promise<void>): Promise<void>;
+  /** Whether to report this failure, so that something that fails every hour doesn't say so each time. */
+  mayComplain(id: string): boolean;
   log(line: string): void;
   everyMs?: number | undefined;
   /** How long a task may wait for a Mac to connect, for example just after waking up. */
@@ -24,12 +31,14 @@ export interface SchedulerOptions {
   now?(): number;
 }
 
-/** Does things later: reminders and tasks. What is due stays saved until it is done. */
+/** Does things later: reminders, research and tasks. What is due stays saved until it is done. */
 export class Scheduler {
   readonly #options: SchedulerOptions;
-  readonly #running = new Map<string, Promise<void>>();
+  readonly #running = new Map<string, { abort: AbortController; done: Promise<void> }>();
   /** When a task first couldn't start. */
   readonly #tried = new Map<string, number>();
+  /** Research runs one at a time, since it uses your plan. */
+  #researching: Promise<void> = Promise.resolve();
   #timer: NodeJS.Timeout | undefined;
   #closing = false;
 
@@ -46,15 +55,19 @@ export class Scheduler {
   async close(): Promise<void> {
     this.#closing = true;
     clearInterval(this.#timer);
-    await Promise.all(this.#running.values());
+    const running = [...this.#running.values()];
+    for (const { abort } of running) abort.abort();
+    await Promise.all(running.map(({ done }) => done));
   }
 
+  /** Without a time, it is due at once. */
   add(title: string, work: Work, at?: string, repeat?: Repeat): string {
     const { store } = this.#options;
+    if (work.kind === "research" && !this.#options.research) return "Research is off on this hub.";
     if (store.all().length >= MAX_SCHEDULES) return `There are already ${MAX_SCHEDULES} schedules. Cancel one first.`;
-    if (!at) return "Give the first time in `at` as well.";
+    if (repeat && !at) return "Give the first time in `at` as well.";
     const now = this.#now();
-    const first = parseTime(at);
+    const first = at === undefined ? new Date(now) : parseTime(at);
     if (!first) return `"${at}" isn't a time. Use the user's local time, like ${writeTime(new Date(now))}.`;
     // "In a minute" may just have passed by the time Cortana has worked it out.
     if (!repeat && first.getTime() < now - 2 * MINUTE) return `That time has passed. It is ${writeTime(new Date(now))} now.`;
@@ -62,12 +75,13 @@ export class Scheduler {
     const schedule = { id: randomBytes(3).toString("hex"), title: clip(this.#options.redact(title).replace(/\s+/g, " ").trim(), 100), work, first: writeTime(first), repeat: repeat ?? null, due };
     store.add(schedule);
     this.check();
-    return `Scheduled: ${line(schedule)}`;
+    return at === undefined ? `Started \`${schedule.id}\` in the background. The result goes to the alerts channel.` : `Scheduled: ${line(schedule)}`;
   }
 
   cancel(id: string): string {
     const schedule = this.#options.store.get(id.trim().toLowerCase());
     if (!schedule || !this.#options.store.remove(schedule.id)) return "There's no schedule with that ID.";
+    this.#running.get(schedule.id)?.abort.abort();
     return `Cancelled: ${plain(schedule.title)}`;
   }
 
@@ -80,20 +94,26 @@ export class Scheduler {
     for (const schedule of this.#options.store.all()) {
       if (schedule.due > this.#now()) break;
       if (this.#running.has(schedule.id)) continue;
+      const abort = new AbortController();
       const done = this.#options
-        .act(() => this.#run(schedule))
+        .act(() => this.#run(schedule, abort.signal))
         .catch((error: unknown) => this.#options.log(`could not finish the schedule ${schedule.id}: ${reasonOf(error)}`)) // It is still due, so it is tried again.
         .finally(() => this.#running.delete(schedule.id));
-      this.#running.set(schedule.id, done);
+      this.#running.set(schedule.id, { abort, done });
     }
   }
 
-  async #run(schedule: Schedule): Promise<void> {
+  async #run(schedule: Schedule, signal: AbortSignal): Promise<void> {
     const { work } = schedule;
     if (work.kind === "reminder") {
       await this.#options.alert(`⏰ ${work.text}${this.#lateness(schedule)}`, true);
       this.#finish(schedule);
-    } else await this.#task(schedule, work);
+    } else if (work.kind === "task") await this.#task(schedule, work);
+    else {
+      const turn = this.#researching.then(() => this.#research(schedule, work, signal));
+      this.#researching = turn.catch(() => {});
+      await turn;
+    }
   }
 
   async #task(schedule: Schedule, { start }: Extract<Work, { kind: "task" }>): Promise<void> {
@@ -113,10 +133,32 @@ export class Scheduler {
     this.#finish(schedule);
   }
 
+  async #research(schedule: Schedule, work: Extract<Work, { kind: "research" }>, signal: AbortSignal): Promise<void> {
+    const { store, alert, research, mayAct, mayComplain } = this.#options;
+    const gone = () => signal.aborted || this.#closing || !mayAct() || !store.get(schedule.id);
+    if (gone()) return;
+    let { result } = schedule;
+    if (result === null) {
+      try {
+        const found = await research!({ ...work, previous: schedule.last ?? undefined }, signal);
+        if (gone()) return;
+        if (found === undefined) return this.#finish(schedule);
+        result = clip(found, MAX_FINDINGS);
+        store.setResult(schedule.id, result); // If Discord can't be reached, only the post is tried again.
+      } catch (error) {
+        if (gone()) return;
+        if (mayComplain(schedule.id)) await alert(`⚠️ **${plain(schedule.title)}** didn't work: ${plain(reasonOf(error))}`);
+        return this.#finish(schedule);
+      }
+    }
+    await alert(`🔎 **${plain(schedule.title)}**${this.#lateness(schedule)}\n${result}`);
+    this.#finish(schedule, result);
+  }
+
   /** Repeats that were missed are not made up for. */
-  #finish({ id, first, repeat }: Schedule): void {
+  #finish({ id, first, repeat, last }: Schedule, found = last): void {
     this.#tried.delete(id);
-    if (repeat) this.#options.store.advance(id, nextTime(parseTime(first)!, repeat, this.#now()));
+    if (repeat) this.#options.store.advance(id, nextTime(parseTime(first)!, repeat, this.#now()), found);
     else this.#options.store.remove(id);
   }
 
@@ -129,7 +171,7 @@ export class Scheduler {
   }
 }
 
-const ICONS = { reminder: "⏰", task: "🛠️" };
+const ICONS = { reminder: "⏰", research: "🔎", task: "🛠️" };
 
 function line({ id, title, work, repeat, due }: Pick<Schedule, "id" | "title" | "work" | "repeat" | "due">, running = false): string {
   const time = `<t:${Math.round(due / 1000)}:f>`;

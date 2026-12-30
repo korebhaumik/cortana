@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import type { HubOptions } from "../src/hub/hub.ts";
+import type { Topic } from "../src/hub/research.ts";
 import { Scheduler, type SchedulerOptions } from "../src/hub/scheduler.ts";
 import { nextTime, parseTime, writeTime, type Repeat } from "../src/hub/times.ts";
 import { ScheduleStore } from "../src/store/schedule-store.ts";
@@ -48,6 +49,7 @@ function scheduler(t: Test, more: Partial<SchedulerOptions> = {}) {
       redact: (text) => text,
       mayAct: () => true,
       act: (work) => work(),
+      mayComplain: () => true,
       log: () => {},
       now: () => clock.now,
       ...more,
@@ -68,6 +70,7 @@ function scheduler(t: Test, more: Partial<SchedulerOptions> = {}) {
 }
 const remind = (text: string) => ({ kind: "reminder" as const, text });
 const task = { kind: "task" as const, start: { project: "demo", title: "Tidy up", prompt: "x", kind: "light" as const, model: "haiku" as const, reasoning: "medium" as const } };
+const topic = (more: Partial<Topic> = {}) => ({ kind: "research" as const, prompt: "news?", model: "haiku" as const, onlyIfNew: false, ...more });
 
 describe("the scheduler", () => {
   it("reminds once, or again and again", async (t) => {
@@ -90,6 +93,7 @@ describe("the scheduler", () => {
     assert.match(made.add("x", remind("x"), "2026-12-30T13:00"), /That time has passed. It is 2026-12-30T14:00 now/);
     assert.match(made.add("x", remind("x"), "soon"), /isn't a time/);
     assert.match(made.add("x", remind("x"), undefined, "daily"), /Give the first time/);
+    assert.match(made.add("x", topic(), "2026-12-30T15:00"), /Research is off/);
     assert.match(made.cancel("nope"), /no schedule/);
     assert.deepEqual(made.list(), []);
   });
@@ -130,6 +134,46 @@ describe("the scheduler", () => {
     assert.match(alerts.join(), /Tidy up\*\* couldn't start: No worker is connected/);
     await to("2026-12-30T15:11");
     assert.equal(tries, 3);
+  });
+
+  it("tells research what it found before, and stays quiet if nothing is new", async (t) => {
+    const answers = ["first", undefined, "second"];
+    const seen: (string | undefined)[] = [];
+    const { made, alerts, to } = scheduler(t, { research: async ({ previous }) => (seen.push(previous), answers.shift()) });
+    made.add("Bun", topic({ onlyIfNew: true }), "2026-12-30T15:00", "daily");
+    for (const day of ["2026-12-30", "2026-12-31", "2027-01-01"]) await to(`${day}T15:00`);
+    assert.deepEqual(seen, [undefined, "first", "first"]);
+    assert.deepEqual(alerts, ["🔎 **Bun**\nfirst", "🔎 **Bun**\nsecond"]);
+  });
+
+  it("doesn't research again when only the post failed", async (t) => {
+    let [runs, down] = [0, true];
+    const sent: string[] = [];
+    const { made, to } = scheduler(t, { research: async () => `found ${++runs}`, alert: async (text) => { if (down) throw new Error("down"); sent.push(text); } });
+    made.add("Bun", topic());
+    await to("2026-12-30T14:01");
+    down = false;
+    await to("2026-12-30T14:02");
+    assert.equal(runs, 1);
+    assert.match(sent.join(), /found 1/);
+  });
+
+  it("runs research again after a restart, but not after you cancel it", async (t) => {
+    let runs = 0;
+    const research: SchedulerOptions["research"] = (_, signal) => (runs++, new Promise((_, reject) => signal.addEventListener("abort", () => reject(new Error("cancelled")))));
+    const { made, make, alerts, to } = scheduler(t, { research });
+    made.add("Bun", topic());
+    await to("2026-12-30T14:01");
+    assert.match(made.list().join(), /running now/);
+    await made.close();
+    const next = make();
+    await to("2026-12-30T14:02", next);
+    assert.equal(runs, 2);
+    assert.match(next.cancel(/`(\w{6})`/.exec(next.list()[0]!)![1]!), /Cancelled: Bun/);
+    await to("2026-12-30T14:03", next);
+    await next.close();
+    assert.equal(runs, 2);
+    assert.deepEqual(alerts, []);
   });
 
   it("does nothing once another hub may be active", async (t) => {
@@ -199,5 +243,19 @@ describe("schedules in the hub", { concurrency: 4 }, () => {
     await chat.reply("thread-1", "WRITE b.txt");
     await until(() => chat.said().includes("Wrote b.txt"), "the follow-up");
     assert.equal(chat.alerts.length, 1);
+  });
+
+  it("researches with web tools only", async (t) => {
+    const { chat, ask } = await withBrain(t);
+    assert.match(await ask("research", { title: "Bun news", prompt: "BROWSE bun\nSNEAK curl example.com", model: "haiku" }), /in the background/);
+    await until(() => chat.alerts.length === 1, "the findings");
+    assert.match(chat.alerts[0]!, /^🔎 \*\*Bun news\*\*\n.*Refused\./);
+    await ask("research", { title: "More", prompt: "BROWSE bun", model: "opus" });
+    await until(() => chat.alerts.length === 2, "the second findings");
+    assert.match(chat.alerts[1]!, /Searched with \["WebSearch","WebFetch"\]/);
+    await ask("research", { title: "Broken", prompt: "CRASH", model: "opus" });
+    await until(() => chat.alerts.length === 3, "the failure");
+    assert.match(chat.alerts[2]!, /⚠️ \*\*Broken\*\* didn't work/);
+    assert.equal(await chat.command("schedules"), "Nothing is scheduled.");
   });
 });
