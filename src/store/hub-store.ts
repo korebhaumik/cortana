@@ -60,7 +60,8 @@ const SCHEMA = `
     id TEXT PRIMARY KEY, message_id TEXT NOT NULL, label TEXT NOT NULL, kind TEXT NOT NULL, task_id TEXT NOT NULL,
     data TEXT NOT NULL, text TEXT NOT NULL
   );
-  CREATE TABLE IF NOT EXISTS answers (question_id TEXT PRIMARY KEY, task_id TEXT NOT NULL, message TEXT NOT NULL);`;
+  CREATE TABLE IF NOT EXISTS answers (question_id TEXT PRIMARY KEY, task_id TEXT NOT NULL, message TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS warnings (name TEXT PRIMARY KEY, at INTEGER NOT NULL);`;
 const ADDED: [string, string, string][] = [
   ["tasks", "kind", "TEXT NOT NULL DEFAULT 'heavy'"],
   ["tasks", "review_of", "TEXT"],
@@ -208,6 +209,12 @@ export class HubStore {
 
   setStopping(id: string, stopping: boolean): void {
     this.#db.prepare("UPDATE tasks SET stopping = ? WHERE id = ?").run(Number(stopping), id);
+  }
+
+  /** Whether to give a warning now, which is at most once in that time. */
+  warnNow(name: string, everyMs: number, now = Date.now()): boolean {
+    const add = "INSERT INTO warnings (name, at) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET at = excluded.at WHERE at <= ?";
+    return this.#db.prepare(add).run(name, now, now - everyMs).changes > 0;
   }
 
   /** False when this event was already handled, which happens when a worker resends after a dropped link. */

@@ -9,7 +9,7 @@ import { readPicture } from "../src/hub/images.ts";
 import { WorkerLink } from "../src/hub/worker-link.ts";
 import { agentEnv } from "../src/agents/commands.ts";
 import { newest } from "../src/agents/profiles.ts";
-import { expiryWarning } from "../src/agents/readiness.ts";
+import { daysLeft } from "../src/agents/readiness.ts";
 import { branchName } from "../src/branch-name.ts";
 import { discordFrom, Home } from "../src/config.ts";
 import { Memory } from "../src/hub/memory.ts";
@@ -49,11 +49,11 @@ it("picks the newest version by number, not by spelling", () => {
   assert.equal(newest(["other"], sol), undefined);
 });
 
-it("warns a week before the Claude login expires", () => {
-  const status = JSON.stringify({ loginExpiresAt: "2027-01-26T07:00:00Z" }, null, 2);
-  assert.equal(expiryWarning(status, Date.parse("2027-01-10T07:00:00Z")), undefined);
-  assert.match(expiryWarning(status, Date.parse("2027-01-23T07:00:00Z"))!, /in 3 days/);
-  assert.equal(expiryWarning("{}", Date.now()), undefined);
+it("counts the days until a login ends", () => {
+  const ends = "2027-01-26T07:00:00Z";
+  assert.equal(daysLeft(ends, Date.parse("2027-01-23T06:00:00Z")), 3);
+  assert.equal(daysLeft(ends, Date.parse("2027-03-01T07:00:00Z")), 0);
+  assert.equal(daysLeft("soon"), Infinity);
 });
 
 it("splits text without losing any, and keeps code blocks closed", () => {

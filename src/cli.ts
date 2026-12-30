@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { z } from "zod";
 import { checkAgent } from "./agents/readiness.ts";
+import { examine, ICON } from "./doctor.ts";
 import { Awake } from "./awake.ts";
 import { configSchema, discordFrom, Home } from "./config.ts";
 import { DiscordChat } from "./hub/discord.ts";
@@ -24,6 +25,7 @@ cortana project NAME FOLDER [--base BRANCH]      let tasks use a git repository
 cortana hub                                      run the Discord side
 cortana worker                                   run tasks on this Mac
 cortana worker join HUB CODE                     let a hub on another Mac use this one
+cortana doctor                                   check this Mac's setup
 cortana install [hub] [worker]                   run in the background from login on
 cortana restart                                  restart what is installed, after a change
 cortana uninstall [hub] [worker]                 stop running in the background`;
@@ -123,6 +125,17 @@ async function main([command, ...args]: string[]): Promise<void> {
       });
       log(`worker ${worker.name} started`);
       return closeOnSignal(() => running.close().finally(unlock));
+    }
+    case "doctor": {
+      const sections = await examine(home, services);
+      for (const [title, findings] of sections) {
+        console.log(`\n${title}`);
+        for (const { level, text } of findings) console.log(`  ${ICON[level]} ${text}`);
+      }
+      const wrong = sections.flatMap(([, findings]) => findings).filter(({ level }) => level === "bad").length;
+      console.log(wrong ? `\n${wrong} to fix.` : "\nNothing is wrong.");
+      if (wrong) process.exitCode = 1;
+      return;
     }
     case "install":
       return install(rolesFrom(args));

@@ -8,6 +8,8 @@ export interface Readiness {
   id: AgentId;
   ready: boolean;
   detail: string;
+  /** When its login is listed as ending. */
+  expires?: string | undefined;
 }
 
 const CHECKS: Record<AgentId, { command: string; args: string[]; signIn?: string }> = {
@@ -24,8 +26,10 @@ export async function checkAgent(id: AgentId, now = Date.now()): Promise<Readine
   try {
     const { stdout } = await run(command, args, { env: agentEnv(), timeout: 30_000 });
     if (!signIn) return { id, ready: true, detail: "installed; provider sign-ins aren't checked" };
-    const expiry = id === "claude" ? expiryWarning(stdout, now) : undefined;
-    return { id, ready: true, detail: expiry ?? "signed in" };
+    const expires = id === "claude" ? /"loginExpiresAt":\s*"([^"]+)"/.exec(stdout)?.[1] : undefined;
+    const days = expires ? daysLeft(expires, now) : Infinity;
+    const soon = days < 7 ? `signed in, but the login is listed as expiring in ${days} days` : "signed in";
+    return { id, ready: true, detail: soon, ...(days < Infinity ? { expires } : {}) };
   } catch (error) {
     const { code, killed } = error as { code?: unknown; killed?: boolean };
     if (code === "ENOENT") return { id, ready: false, detail: "not installed" };
@@ -34,8 +38,10 @@ export async function checkAgent(id: AgentId, now = Date.now()): Promise<Readine
   }
 }
 
-export function expiryWarning(status: string, now: number): string | undefined {
-  const at = Date.parse(/"loginExpiresAt":\s*"([^"]+)"/.exec(status)?.[1] ?? "");
-  const days = Math.floor((at - now) / 86_400_000);
-  return days < 7 ? `signed in, but the login is listed as expiring in ${Math.max(days, 0)} days` : undefined;
+/** Whole days until a date, and never less than 0. Infinite if it isn't a date. */
+export function daysLeft(date: string, now = Date.now()): number {
+  const days = Math.floor((Date.parse(date) - now) / 86_400_000);
+  return Number.isNaN(days) ? Infinity : Math.max(days, 0);
 }
+
+export const signInCommand = (id: string) => Object.entries(CHECKS).find(([known]) => known === id)?.[1].signIn;
