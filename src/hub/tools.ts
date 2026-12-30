@@ -73,6 +73,14 @@ export const TOOLS = {
     description: "Lists recent tasks, finished ones included, with their state, branch, Mac and thread.",
     input: z.object({}),
   },
+  read_task: {
+    description: "Reads the latest messages in a task's thread: what its agent reported, asked and was told. Works while it is running and after it has finished.",
+    input: z.object({ task: taskId }),
+  },
+  read_research: {
+    description: "Reads what finished research found, in full. Only when the user asks about those findings, never on your own initiative.",
+    input: z.object({ id: z.string().describe("The research's 6-character ID, from the list in <now>") }),
+  },
   waiting_on_user: {
     description: "Lists what needs the user: agents' questions, failed tasks, open draft pull requests and finished work they haven't gone on with. Can also take things off that list.",
     input: z.object({ clear: z.array(z.string()).optional().describe('Leave out to see the list. Task IDs to take off it, or ["all"], only when the user says they are done with them') }),

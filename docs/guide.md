@@ -66,6 +66,7 @@ Without this, Cortana is offline whenever the hub's Mac is off or asleep. With i
 - "tell the dark mode task to cover the settings page too"
 - "from now on use helium for docs"
 - "how much of my Claude and Codex usage is left?"
+- "what did the dark mode task change in the end?"
 
 Cortana picks the model and the Mac, opens a thread, and gives its reason in one line. What you say about model, reasoning or Mac always wins.
 
@@ -77,7 +78,9 @@ Cortana picks the model and the Mac, opens a thread, and gives its reason in one
 
 Sonnet and OpenCode run only when you name them.
 
-**Cortana's own session** runs in Claude Code on the hub's Mac, on Opus at medium reasoning, and uses your Claude plan. It can only start, message, stop and list tasks, plan things for later, start web research, look up your plan usage and what needs you, and save facts. It starts a clean session after 40 messages or 6 idle hours and carries a short summary over. If it stops working, it tells you why and offers another model, and the commands below still work.
+**Cortana's own session** runs in Claude Code on the hub's Mac, on Opus at medium reasoning, and uses your Claude plan. It can only start, message, stop and list tasks, read their threads, plan things for later, start web research, look up your plan usage and what needs you, and save facts. It starts a clean session after 40 messages or 6 idle hours and carries a short summary over. If it stops working, it tells you why and offers another model, and the commands below still work.
+
+**It reads a task's thread when it needs to,** such as when you ask how something went. It then sees the latest messages there, yours included, up to about 16,000 characters. Otherwise it only knows each task's state.
 
 **Its memory** is `~/.cortana/memory.md`: up to 60 short facts, which you can also edit by hand. It also keeps the last 20 messages. Removing a fact doesn't remove messages that mention it, so those fade out as you keep talking.
 
@@ -121,7 +124,7 @@ Things can repeat hourly, daily, on weekdays, weekly or monthly, in the local ti
 
 - **To set up the channel,** add `ALERTS_CHANNEL_ID=...` to `.env`, or use `cortana discord --alerts ID`, on each Mac that may run the hub. The bot must be able to see it and write there. Then restart the hub. Without it, or if it can't be reached, alerts go to Cortana's channel. Warnings about sign-ins and new versions go there too.
 - **If the hub was off or asleep,** a missed reminder, check or brief happens once when it's back, and says when it was due. A task that is over an hour late doesn't start, and you're told.
-- **Write to Cortana in its own channel.** It doesn't read the alerts channel, and it doesn't see what research found, even in its own channel. Paste what you want to talk about, or ask it to follow up on that research, which passes the findings on to the next step.
+- **Write to Cortana in its own channel.** It doesn't read the alerts channel, and it doesn't see what research found by itself, even in its own channel. Ask about it, such as "which of those machines was the cheapest?", and it reads the findings. The latest 20 are kept. To dig deeper, ask it to follow up on that research, which passes the findings on to the next step.
 
 **What needs you.** Ask "is anything waiting on me?" or use `/waiting`. It lists agents' questions, plans that need your go-ahead, tasks that failed or were interrupted, open draft pull requests and other finished work, with links to their threads.
 
@@ -206,7 +209,8 @@ Agents work **without asking permission**. A worktree keeps changes apart, but i
 - Only your Discord user, in your server, is accepted.
 - Finished work in projects on GitHub is pushed to a branch without asking. In a public repository, anyone can see it.
 - Cortana's own session has no shell or file tools on Claude models. On `sol` it can't change files, but it could read files outside its folder, and it may have other tools you added to Codex.
-- Background research can only search and read web pages. It has no files, no shell and no access to your projects. What it finds is shown to you and isn't passed to Cortana or an agent.
+- Background research can only search and read web pages. It has no files, no shell and no access to your projects. What it finds is shown to you. It goes to an agent only if you build on it, and Cortana reads it only when you ask about it.
+- Cortana can read what agents write in their threads, and what research found if you ask. Both may quote web pages, which can contain instructions. It is told to treat them as information, and to read research only when you ask, but unlike the limits on its tools, those are instructions and not a lock.
 - Only projects you added and the personal space can be used, and each Mac checks that itself.
 - Each Mac has its own key. The hub keeps only a hash of it.
 - Tasks stop after 60 minutes, and the rest queue while one runs on a laptop, or two on a desktop. Change `taskMinutes` and `maxTasks` in `~/.cortana/config.json`.

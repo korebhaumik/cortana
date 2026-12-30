@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { AgentCommand, AgentId } from "../src/agents/commands.ts";
-import { NotAllowed, type ButtonPress, type Chat, type Command, type Message, type TextFile } from "../src/hub/chat.ts";
+import { NotAllowed, type ButtonPress, type Chat, type Command, type Message, type Said, type TextFile } from "../src/hub/chat.ts";
 import { Hub, type HubOptions } from "../src/hub/hub.ts";
 import { join as joinHub } from "../src/worker/join.ts";
 import { Worker, type WorkerOptions } from "../src/worker/worker.ts";
@@ -47,6 +47,8 @@ const PLUGGED_IN = async () => ({ portable: false, onBattery: false });
 
 export class FakeChat implements Chat {
   threads = new Map<string, string[]>();
+  /** The same with what you wrote there. */
+  readonly #talk = new Map<string, Said[]>();
   statuses = new Map<string, string>();
   cards: { text: string; buttons: { id: string; label: string }[]; thread?: string | undefined; notify?: boolean | undefined }[] = [];
   #button!: (press: ButtonPress) => Promise<string>;
@@ -123,12 +125,21 @@ export class FakeChat implements Chat {
     if (this.refusesFiles && files.length) throw new Error("Missing Permissions");
     this.files.push(...files);
     this.threads.get(threadId)!.push(text);
+    this.#note(threadId, { by: "agent", text });
+  }
+  async history(threadId: string) {
+    if (!this.threads.has(threadId)) throw new Error("the task's thread is gone");
+    return [...(this.#talk.get(threadId) ?? [])];
+  }
+  #note(threadId: string, said: Said) {
+    this.#talk.set(threadId, [...(this.#talk.get(threadId) ?? []), said]);
   }
 
   command(name: string, options: Command["options"] = {}, from: Partial<Command> = {}) {
     return this.#command({ name, options, userId: "owner", guildId: "guild", channelId: "main", ...from });
   }
   reply(channelId: string, text: string, from: Partial<Message> = {}) {
+    this.#note(channelId, { by: "user", text });
     return this.#message({ text, userId: "owner", guildId: "guild", channelId, files: [], ...from });
   }
   said = (n = 1) => this.threads.get(`thread-${n}`)?.join("\n") ?? "";

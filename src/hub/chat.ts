@@ -5,6 +5,15 @@ export interface TextFile {
   text: string;
 }
 
+/** What a long answer is attached as. */
+export const LONG_ANSWER = "answer.md";
+
+/** One message in a task's thread. What the hub posts there counts as the agent's. */
+export interface Said {
+  by: "user" | "agent";
+  text: string;
+}
+
 /** The bot lacks the permission for this. */
 export class NotAllowed extends Error {}
 
@@ -19,6 +28,8 @@ export interface Chat {
   /** Edits the main channel post a thread hangs from. */
   editStatus(messageId: string, text: string): Promise<void>;
   send(threadId: string, text: string, files?: TextFile[]): Promise<void>;
+  /** The latest messages in a thread, oldest first, with long answers in full. Fails if the thread is gone. */
+  history(threadId: string): Promise<Said[]>;
   /** Posts in the main channel. */
   post(text: string): Promise<void>;
   /** Posts in the alerts channel, or the main one if there is none. It can notify you. */
