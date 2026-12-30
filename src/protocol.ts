@@ -209,6 +209,8 @@ export type PullState = z.infer<typeof pullState>;
 export const toHub = z.discriminatedUnion("type", [
   hello,
   condition,
+  /** Projects were added or removed since the hello. */
+  z.object({ type: z.literal("projects"), projects: z.array(z.string()) }),
   z.object({ type: z.literal("event"), taskId: z.string(), seq: z.number(), event: taskEvent }),
   z.object({ type: z.literal("usage"), id: z.string(), agents: z.array(agentUsage) }),
   survey,

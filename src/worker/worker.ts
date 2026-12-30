@@ -14,9 +14,12 @@ import { Runner } from "./runner.ts";
 
 const CHECK_AGENTS_MS = 10 * 60_000;
 const CHECK_POWER_MS = 30_000;
+const CHECK_PROJECTS_MS = 2000;
 
 export interface WorkerOptions {
   config: WorkerConfig;
+  /** Reads the projects again, so that adding or removing one needs no restart. */
+  projects?(): WorkerConfig["projects"];
   hubUrl: string;
   key: string;
   agents?: Record<AgentId, AgentCommand>;
@@ -46,11 +49,15 @@ export interface WorkerOptions {
 /** Keeps a connection to the hub. Tasks carry on without it, and their events are sent when it returns. */
 export class Worker {
   readonly #options: WorkerOptions;
+  /** Shared with the runner, which looks up a project each time it needs one. */
+  readonly #config: WorkerConfig;
   readonly #store: WorkerStore;
   readonly #runner: Runner;
   #socket: WebSocket | undefined;
   #welcomed = false;
   #condition: Condition | undefined;
+  /** Why the projects couldn't be read last time, so that the log says it once. */
+  #unread: string | undefined;
   readonly #checks: NodeJS.Timeout[];
   #retry: NodeJS.Timeout | undefined;
   /** Which of the places where the hub may be is tried. */
@@ -60,9 +67,10 @@ export class Worker {
 
   constructor(options: WorkerOptions) {
     this.#options = options;
+    this.#config = { ...options.config };
     this.#store = new WorkerStore(options.database);
     this.#runner = new Runner({
-      config: options.config,
+      config: this.#config,
       store: this.#store,
       agents: options.agents ?? AGENTS,
       check: options.check ?? checkAgent,
@@ -82,6 +90,7 @@ export class Worker {
     this.#checks = [
       setInterval(() => void this.#checkPower(), CHECK_POWER_MS),
       setInterval(() => void this.#checkAgents(), CHECK_AGENTS_MS),
+      setInterval(() => this.#checkProjects(), CHECK_PROJECTS_MS),
     ];
   }
 
@@ -106,7 +115,31 @@ export class Worker {
 
   async #checkPower(): Promise<void> {
     const { portable, onBattery } = await (this.#options.power ?? readPower)();
-    this.#update({ portable, savingPower: onBattery && !this.#options.config.workOnBattery });
+    this.#update({ portable, savingPower: onBattery && !this.#config.workOnBattery });
+  }
+
+  /** If the settings can't be read, such as halfway through an edit, the projects stay as they were. */
+  #checkProjects(): void {
+    const { projects: read, log } = this.#options;
+    if (!read) return;
+    try {
+      const projects = read();
+      this.#unread = undefined;
+      if (JSON.stringify(projects) === JSON.stringify(this.#config.projects)) return;
+      const before = this.#projects().join();
+      this.#config.projects = projects;
+      if (this.#projects().join() === before) return; // Only settings of a project, which the hub doesn't need.
+      log?.(`projects are now: ${Object.keys(projects).join(", ") || "none"}`);
+      this.#send({ type: "projects", projects: this.#projects() });
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : "unknown error";
+      if (reason !== this.#unread) log?.(`could not read the projects again, so they stay as they were: ${reason}`);
+      this.#unread = reason;
+    }
+  }
+
+  #projects(): string[] {
+    return [...Object.keys(this.#config.projects), PERSONAL];
   }
 
   /** Looked up only when you ask, since it starts each agent for a moment. */
@@ -151,7 +184,7 @@ export class Worker {
   }
 
   #connect(): void {
-    const { hubUrl, key, config, log, retryMs = 2000 } = this.#options;
+    const { hubUrl, key, log, retryMs = 2000 } = this.#options;
     const { port } = new URL(hubUrl);
     const places = [...new Set([hubUrl, ...this.#store.hub().hubs.map((hub) => urlOf(hub, Number(port)))])];
     const place = places[this.#attempt % places.length]!;
@@ -165,8 +198,7 @@ export class Worker {
     }, 15_000);
     socket.on("pong", () => (alive = true));
     socket.on("open", () => {
-      const { projects, maxTasks } = config;
-      this.#send({ type: "hello", protocol: PROTOCOL, projects: [...Object.keys(projects), PERSONAL], maxTasks, tasks: this.#store.report() });
+      this.#send({ type: "hello", protocol: PROTOCOL, projects: this.#projects(), maxTasks: this.#config.maxTasks, tasks: this.#store.report() });
     });
     socket.on("message", (data) => {
       let message: ToWorker;
