@@ -1,6 +1,7 @@
 import { WebSocket } from "ws";
 import { AGENTS, type AgentCommand, type AgentId } from "../agents/commands.ts";
 import { checkAgent } from "../agents/readiness.ts";
+import { PLAN_AGENTS, readUsage } from "../agents/usage.ts";
 import type { Awake } from "../awake.ts";
 import type { WorkerConfig } from "../config.ts";
 import { PROTOCOL, toWorker, type Condition, type TaskEvent, type ToHub, type ToWorker } from "../protocol.ts";
@@ -19,6 +20,7 @@ export interface WorkerOptions {
   key: string;
   agents?: Record<AgentId, AgentCommand>;
   check?: typeof checkAgent;
+  usage?: typeof readUsage;
   power?: typeof readPower;
   database: string;
   worktrees: string;
@@ -97,6 +99,18 @@ export class Worker {
   async #checkPower(): Promise<void> {
     const { portable, onBattery } = await (this.#options.power ?? readPower)();
     this.#update({ portable, savingPower: onBattery && !this.#options.config.workOnBattery });
+  }
+
+  /** Looked up only when you ask, since it starts each agent for a moment. */
+  async #reportUsage(id: string): Promise<void> {
+    const { usage = readUsage, log } = this.#options;
+    const agents = await Promise.all(
+      PLAN_AGENTS.map(async (agent) => {
+        const known = this.#condition?.agents?.find((each) => each.id === agent);
+        return known && !known.ready ? { id: agent, limits: [], problem: known.detail } : usage(agent, log);
+      }),
+    );
+    this.#send({ type: "usage", id, agents });
   }
 
   #update(change: Partial<Condition>): void {
@@ -194,6 +208,9 @@ export class Worker {
         break;
       case "ack":
         this.#store.confirm(message.taskId, message.seq);
+        break;
+      case "usage":
+        void this.#reportUsage(message.id);
         break;
     }
   }

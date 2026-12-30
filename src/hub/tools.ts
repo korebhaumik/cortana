@@ -30,6 +30,10 @@ export const TOOLS = {
     description: "Lists recent tasks, finished ones included, with their state, branch, Mac and thread.",
     input: z.object({}),
   },
+  plan_usage: {
+    description: "Looks up how much of the user's Claude, Codex and Antigravity plans is used on each Mac, and when each limit resets. Takes up to a minute. Discord turns times like <t:1767225600:R> into words, so pass them on exactly as they are.",
+    input: z.object({}),
+  },
   stop_task: { description: "Stops a queued or running task.", input: z.object({ task: taskId }) },
   archive_tasks: {
     description: "Closes the Discord threads of finished tasks. Branches and work are kept, and writing in a thread opens it again. Only when the user asks for it.",

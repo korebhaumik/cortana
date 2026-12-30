@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo, Socket } from "node:net";
@@ -8,6 +8,7 @@ import {
   joinRequest,
   PROTOCOL,
   toHub,
+  type AgentUsage,
   type Condition,
   type Hello,
   type JoinReply,
@@ -42,6 +43,8 @@ export interface WorkerLinkOptions {
   mayStandBy?(host: string): boolean;
   log?(line: string): void;
   heartbeatMs?: number;
+  /** How long a host may take to look up its usage. */
+  usageMs?: number;
 }
 
 interface Connected {
@@ -60,6 +63,8 @@ export class WorkerLink {
   readonly #sockets = new WebSocketServer({ noServer: true, maxPayload: 16 * 1024 * 1024 });
   readonly #joins = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
   readonly #workers = new Map<string, Connected>();
+  /** Questions about usage that a host hasn't answered yet. */
+  readonly #asked = new Map<string, { socket: WebSocket; answer(agents?: AgentUsage[]): void }>();
   #looking: NodeJS.Timeout | undefined;
 
   constructor(options: WorkerLinkOptions) {
@@ -94,6 +99,22 @@ export class WorkerLink {
     if (!socket || socket.readyState !== socket.OPEN) return false;
     socket.send(JSON.stringify(message));
     return true;
+  }
+
+  /** How much of its agents' plans a host has used. Undefined if it doesn't say, as one with an older Cortana. */
+  usage(host: string): Promise<AgentUsage[] | undefined> {
+    const socket = this.#workers.get(host)?.socket;
+    const id = randomUUID();
+    if (!socket || !this.send(host, { type: "usage", id })) return Promise.resolve(undefined);
+    return new Promise((resolve) => {
+      const answer = (agents?: AgentUsage[]) => {
+        clearTimeout(timer);
+        this.#asked.delete(id);
+        resolve(agents);
+      };
+      const timer = setTimeout(answer, this.#options.usageMs ?? 40_000);
+      this.#asked.set(id, { socket, answer });
+    });
   }
 
   /** Cuts a host off at once. */
@@ -237,11 +258,15 @@ export class WorkerLink {
       } else if (message.type === "condition") {
         this.#workers.get(host)!.condition = message;
         this.#options.onCondition?.(host, message);
+      } else if (message.type === "usage") {
+        const asked = this.#asked.get(message.id);
+        if (asked?.socket === socket) asked.answer(message.agents);
       } else {
         if (onEvent(host, message.taskId, message.seq, message.event)) this.send(host, { type: "ack", taskId: message.taskId, seq: message.seq });
       }
     });
     socket.on("close", () => {
+      for (const asked of [...this.#asked.values()]) if (asked.socket === socket) asked.answer();
       if (!current()) return;
       this.#workers.delete(host);
       log?.(`${host} disconnected`);

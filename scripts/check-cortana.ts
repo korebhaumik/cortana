@@ -54,6 +54,7 @@ const CASES: Case[] = [
   { say: "stop the dark mode one", wrong: (starts, calls) => none(starts) || (!calls.includes("stop_task") && "didn't stop it") },
   { say: "archive a1b2c3, I'm done with it", wrong: archives("a1b2c3") },
   { say: "close all the threads that are finished", wrong: archives("all") },
+  { say: "how much of my claude and codex usage is left?", wrong: (starts, calls, reply) => none(starts) || (calls.join() !== "plan_usage" && "didn't look it up") || (!reply.includes("<t:1798632000:R>") && "changed the reset time") },
   { say: "from now on always run tackle stuff on the mini", wrong: (starts, calls) => none(starts) || (!calls.includes("remember") && "didn't save it") },
   {
     say: "fix the spelling of 'recieve' in tackle",
@@ -76,6 +77,8 @@ Tasks in progress:
 - d4e5f6: running · tackle on air · opus, medium · branch feat/dark-mode · <#222> · "Add dark mode to the main pages"`;
 const TASKS = `${NOW.split("\n").at(-1)}
 - a1b2c3: done · tackle on mini · opus, medium · branch feat/csv-export · <#111> · "Add CSV export to the issue list"`;
+
+const USAGE = "**air**\nClaude (pro)\n- 5 hours: 47% used, resets <t:1798632000:R>\nCodex (plus)\n- 5 hours: 3% used, resets <t:1798644000:R>";
 
 const root = mkdtempSync(join(tmpdir(), "cortana-check-"));
 let made = 0;
@@ -107,6 +110,7 @@ async function cortana(facts = "", problem?: string) {
       start_task: (start) => (starts.push(start) === 1 && problem) || "Started `b7c8d9` on mini in <#333>.",
       message_task: ({ files = [] }) => (calls.push("message_task"), passed.push(files), "Delivered. Its answer will appear in <#222>."),
       task_status: noted("task_status", TASKS),
+      plan_usage: noted("plan_usage", USAGE),
       stop_task: noted("stop_task", "Stopping `d4e5f6`. I'll confirm in its thread."),
       archive_tasks: ({ tasks }) => (calls.push(`archive_tasks ${tasks.join(" ")}`), "Archived `a1b2c3`."),
       remember: ({ fact }) => (calls.push("remember"), memory.add(fact), `Saved: ${fact}`),
