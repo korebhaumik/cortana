@@ -5,8 +5,11 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, it, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
+import * as acp from "@agentclientprotocol/sdk";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { AGENTS } from "../src/agents/commands.ts";
+import { startAgentProcess } from "../src/agents/process.ts";
 import { Build, runsCompiled } from "../src/compiled.ts";
 import { Home } from "../src/config.ts";
 import { checkBackground } from "../src/doctor.ts";
@@ -14,6 +17,8 @@ import { ToolLink } from "../src/hub/tool-link.ts";
 import { TOOLS } from "../src/hub/tools.ts";
 import { withBun } from "../src/runtime.ts";
 import { nextPort, until } from "./helpers.ts";
+
+const ADAPTER = "node_modules/@agentclientprotocol/claude-agent-acp/dist/index.js";
 
 function folder(t: TestContext): string {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "cortana-aot-")));
@@ -49,6 +54,7 @@ if (process.argv[2] === "wait") setTimeout(async () => console.log((await import
     "src/word.ts": 'export const word = "one";\n',
     "src/late.ts": 'export const late = "late one";\n',
     "src/hub/tool-server.ts": 'console.log("tools");\n',
+    [ADAPTER]: 'console.log("adapter");\n',
   });
   const bun = join(dir, "bun");
   writeFileSync(bun, `#!/bin/sh\nexec "${process.execPath}" "$@"\n`);
@@ -67,6 +73,13 @@ describe("compiled programs", () => {
     assert.deepEqual(build.start("main", "hub"), build.command("main", "hub"));
     assert.equal(output(build.command("main", "hub")!, project(t)), "one nothing hub\n");
     assert.equal(output(build.command("tool-server")!, project(t)), "tools\n");
+
+    const agents = build.agents();
+    assert.deepEqual([agents.claude.id, output(agents.claude, project(t))], ["claude", "adapter\n"]);
+    assert.equal(agents.claude.args[0], "--aot-program-file");
+    assert.deepEqual(agents.codex, AGENTS.codex);
+    write(root, { [ADAPTER]: 'console.log("updated");\n' });
+    assert.deepEqual(agents.claude, { id: "claude", ...withBun(join(root, ADAPTER)) }); // The same object, asked again.
   });
 
   it("are never used after the code, a package, Bun or the program itself changed", async (t) => {
@@ -108,7 +121,7 @@ describe("compiled programs", () => {
     assert.equal(await ended, 0);
     assert.equal(said, "one nothing wait\nlate one\n");
     assert.equal(output(build.command("main")!, root), "two nothing \n");
-    assert.deepEqual(readdirSync(dir).sort(), ["main.aot", "main.json", "tool-server.aot", "tool-server.json"]);
+    assert.deepEqual(readdirSync(dir).sort(), ["claude-adapter.aot", "claude-adapter.json", "main.aot", "main.json", "tool-server.aot", "tool-server.json"]);
   });
 
   it("give way to plain Bun if they can't be built or don't start", async (t) => {
@@ -127,7 +140,7 @@ describe("compiled programs", () => {
   });
 });
 
-it("runs the real worker and tool server compiled, and plain after a change", async (t) => {
+it("runs the real worker, tool server and Claude adapter compiled, and plain after a change", async (t) => {
   const dir = folder(t);
   const home = new Home(join(dir, "home"));
   home.init();
@@ -164,6 +177,14 @@ it("runs the real worker and tool server compiled, and plain after a change", as
   await client.connect(new StdioClientTransport({ command, args, cwd: project(t), env: Object.fromEntries(env.map(({ name, value }) => [name, value])) }));
   t.after(() => client.close());
   assert.deepEqual((await client.listTools()).tools.map(({ name }) => name), Object.keys(TOOLS));
+
+  const { claude } = build.agents();
+  assert.equal(claude.args[0], "--aot-program-file");
+  const adapter = startAgentProcess(claude, project(t));
+  t.after(() => adapter.stop());
+  const { agent } = acp.client({ name: "test" }).connect(adapter.stream);
+  const { agentCapabilities } = await adapter.during(agent.request(acp.methods.agent.initialize, { protocolVersion: acp.PROTOCOL_VERSION, clientCapabilities: {} }));
+  assert.ok(agentCapabilities?.sessionCapabilities?.resume);
 
   // As after an update: what it was made from is no longer what is there.
   const stamp = home.path("build", "main.json");

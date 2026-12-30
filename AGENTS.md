@@ -20,7 +20,7 @@ These checks use real agents and spend the user's plan, so ask before running th
 | Command | Run it after changing |
 |---|---|
 | `bun run check:cortana` | `src/hub/instructions.ts`. Checks what Cortana chooses for 24 requests, without starting anything. |
-| `bun run check:agents` | How agents are started or configured. Add model names to limit it. |
+| `bun run check:agents` | How agents are started or configured. Add model names to limit it, and `--compiled` to compile Claude's adapter first. |
 | `bun run check:relay` | Questions, files, reviews or pull requests. Discord and GitHub are stand-ins. |
 
 `bun run check:handover` freezes and cuts off two hubs at random, to check that an outdated one never acts. Run it after changing `src/hub/lease.ts` or `src/hub/keeper.ts`.

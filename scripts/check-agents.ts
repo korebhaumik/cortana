@@ -1,16 +1,23 @@
 /**
  * Gives real agents the same task through the hub and worker, with only Discord faked. Uses some quota.
- * Usage: bun run check:agents [MODEL...]    MODEL is a /task model name.
+ * Usage: bun run check:agents [--compiled] [MODEL...]    MODEL is a /task model name.
+ * With --compiled, Claude's adapter is compiled first, as `cortana install` does.
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Build } from "../src/compiled.ts";
 import { setUp, until, type FakeChat } from "../test/helpers.ts";
 
-const only = process.argv.slice(2);
+const only = process.argv.slice(2).filter((arg) => arg !== "--compiled");
+const build = process.argv.includes("--compiled") ? new Build({ dir: mkdtempSync(join(tmpdir(), "cortana-build-")) }) : undefined;
+await build?.make();
 const models = only.length ? only : ["haiku", "sol", "helium", "opencode"];
 const cleanups: (() => Promise<void>)[] = [];
 const start = () =>
-  setUp({ after: (clean) => cleanups.push(clean) }, { taskMinutes: 3, opencodeModel: "opencode/deepseek-v4.1-flash-free" }, {});
+  setUp({ after: (clean) => cleanups.push(clean) }, { taskMinutes: 3, opencodeModel: "opencode/deepseek-v4.1-flash-free" }, build ? { agents: build.agents() } : {});
 const seconds = (since: number) => `${((Date.now() - since) / 1000).toFixed(1)} s`;
 
 /** Waits for the nth result, and stops early if the task failed. */
@@ -84,4 +91,5 @@ async function report(name: string, work: Promise<string>): Promise<void> {
 await Promise.all(models.map((model) => report(`${model} change`, change(model))));
 await Promise.all(models.map((model, n) => report(`${model} stop`, stop(model, n))));
 for (const clean of cleanups) await clean();
+build?.remove();
 process.exit(failed ? 1 : 0);

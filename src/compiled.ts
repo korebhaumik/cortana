@@ -5,11 +5,17 @@ import { cpus } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { AGENTS, type AgentCommand, type AgentId } from "./agents/commands.ts";
 import { withBun } from "./runtime.ts";
 
 const run = promisify(execFile);
 const RUN = "--aot-program-file";
-const PROGRAMS = { main: "src/main.ts", "tool-server": "src/hub/tool-server.ts" } as const;
+const PROGRAMS = {
+  main: "src/main.ts",
+  "tool-server": "src/hub/tool-server.ts",
+  // Starts Claude Code for each of its sessions.
+  "claude-adapter": "node_modules/@agentclientprotocol/claude-agent-acp/dist/index.js",
+} as const;
 export type Program = keyof typeof PROGRAMS;
 
 /** What a program was made from. It must all be the same when the program is used. */
@@ -87,6 +93,17 @@ export class Build {
     return this.command(name, ...args) ?? withBun(join(this.#root, PROGRAMS[name]), ...args);
   }
 
+  /** The agents, with Claude's adapter compiled. It is checked for each session, because an update can change it. */
+  agents(): Record<AgentId, AgentCommand> {
+    const claude = () => ({ ...AGENTS.claude, ...this.start("claude-adapter") });
+    return {
+      ...AGENTS,
+      get claude() {
+        return claude();
+      },
+    };
+  }
+
   #file = (name: Program) => join(this.#dir, `${name}.aot`);
   #stamp = (name: Program) => join(this.#dir, `${name}.json`);
 
@@ -106,7 +123,7 @@ export class Build {
       `--metafile=${list}`,
       `--outfile=${file}`,
     ]);
-    // Without arguments or input, both programs load everything and stop.
+    // Without arguments or input, each program loads everything and stops.
     await this.#run([RUN, file]);
     const { inputs } = JSON.parse(readFileSync(list, "utf8")) as { inputs: Record<string, unknown> };
     const files = [...Object.keys(inputs).map((path) => relative(this.#root, resolve(this.#root, path))), "package.json", "bun.lock", "tsconfig.json"].sort();
