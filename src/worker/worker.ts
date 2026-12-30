@@ -1,6 +1,7 @@
 import { WebSocket } from "ws";
 import { AGENTS, type AgentCommand, type AgentId } from "../agents/commands.ts";
 import { checkAgent } from "../agents/readiness.ts";
+import type { Awake } from "../awake.ts";
 import type { WorkerConfig } from "../config.ts";
 import { PROTOCOL, toWorker, type Condition, type TaskEvent, type ToHub, type ToWorker } from "../protocol.ts";
 import { WorkerStore } from "../store/worker-store.ts";
@@ -30,6 +31,8 @@ export interface WorkerOptions {
   fetch?: Fetch;
   /** The GitHub command-line tool. */
   gh?: string;
+  /** Keeps this Mac awake during tasks. */
+  awake?: Pick<Awake, "hold">;
 }
 
 /** Keeps a connection to the hub. Tasks carry on without it, and their events are sent when it returns. */
@@ -57,6 +60,7 @@ export class Worker {
       attachments: options.attachments,
       ...(options.fetch ? { fetch: options.fetch } : {}),
       ...(options.gh ? { gh: options.gh } : {}),
+      ...(options.awake ? { awake: options.awake } : {}),
       answerMs: options.answerMs ?? 12 * 3_600_000,
       emit: (taskId, event) => this.#emit(taskId, event),
     });

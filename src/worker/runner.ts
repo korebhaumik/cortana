@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import type { Hold } from "../awake.ts";
 import { join } from "node:path";
 import type { AgentCommand, AgentId } from "../agents/commands.ts";
 import { profileFor, reviewProfileFor } from "../agents/profiles.ts";
@@ -69,6 +70,8 @@ export interface RunnerOptions {
   gh?: string;
   answerMs: number;
   emit(taskId: string, event: TaskEvent): void;
+  /** Keeps this Mac awake for as long as it's needed. */
+  awake?: { hold(wanted: Hold | undefined): void };
 }
 
 /** Runs tasks on this host. A task keeps its worktree and conversation, so a later message can continue it. */
@@ -86,7 +89,7 @@ export class Runner {
   constructor(options: RunnerOptions) {
     this.#options = options;
     for (const task of options.store.inState("running")) {
-      this.#finish(task.id, "interrupted", "The worker restarted while this was running. Reply here to continue.");
+      this.#finish(task.id, "interrupted", "The worker restarted while this was running.");
     }
     this.#startNext();
   }
@@ -175,11 +178,13 @@ export class Runner {
       const settle = (answer: Answer, how: string) => {
         clearTimeout(timer);
         delete run.question;
+        this.#keepAwake();
         emit(taskId, { kind: "answered", id, text: how });
         resolve(answer);
       };
       const timer = setTimeout(() => settle(undefined, "Nobody answered, so the agent went on without"), answerMs);
       run.question = { id, settle };
+      this.#keepAwake();
       const options = question.options.map(({ label, description }) => ({ label, ...(description ? { description } : {}) }));
       emit(taskId, { kind: "question", id, text: question.text, options, several: question.several });
     });
@@ -197,7 +202,7 @@ export class Runner {
   async close(): Promise<void> {
     this.#closing = true;
     for (const id of this.#runs.keys()) {
-      this.#end(id, { state: "interrupted", reason: "The worker shut down. Reply here to continue." });
+      this.#end(id, { state: "interrupted", reason: "The worker shut down while this was running." });
     }
     await Promise.all(this.#work);
   }
@@ -230,12 +235,20 @@ export class Runner {
       const run: Run = { waiting: [] };
       this.#runs.set(task.id, run);
       store.setState(task.id, "running");
+      this.#keepAwake();
       const work = this.#execute(task.id, run).finally(() => {
         this.#work.delete(work);
         this.#startNext();
+        this.#keepAwake();
       });
       this.#work.add(work);
     }
+  }
+
+  /** A laptop on battery may sleep while the only thing left is to wait for you. */
+  #keepAwake(): void {
+    const runs = [...this.#runs.values()];
+    this.#options.awake?.hold(runs.some((run) => !run.question) ? "always" : runs.length ? "plugged in" : undefined);
   }
 
   /** Makes the worktree if this is the first run, and returns what to tell the agent. */

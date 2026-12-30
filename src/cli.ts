@@ -4,9 +4,12 @@ import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { z } from "zod";
 import { checkAgent } from "./agents/readiness.ts";
+import { Awake } from "./awake.ts";
 import { configSchema, discordFrom, Home } from "./config.ts";
 import { DiscordChat } from "./hub/discord.ts";
 import { Hub } from "./hub/hub.ts";
+import { isLocked, lock } from "./lock.ts";
+import { ROLES, Services, trimLog, type Role } from "./service.ts";
 import { hubUrl, tailscaleAddress } from "./network.ts";
 import { join } from "./worker/join.ts";
 import { readPower } from "./worker/power.ts";
@@ -20,7 +23,10 @@ cortana discord [--server ID] [--channel ID] [--owner ID]
 cortana project NAME FOLDER [--base BRANCH]      let tasks use a git repository
 cortana hub                                      run the Discord side
 cortana worker                                   run tasks on this Mac
-cortana worker join HUB CODE                     let a hub on another Mac use this one`;
+cortana worker join HUB CODE                     let a hub on another Mac use this one
+cortana install [hub] [worker]                   run in the background from login on
+cortana restart                                  restart what is installed, after a change
+cortana uninstall [hub] [worker]                 stop running in the background`;
 
 const { positionals, values } = parseArgs({
   allowPositionals: true,
@@ -32,7 +38,12 @@ const { positionals, values } = parseArgs({
   },
 });
 const home = new Home();
-const log = (line: string) => console.log(`${new Date().toLocaleTimeString()} ${line}`);
+const services = new Services(home);
+const log = (line: string) => {
+  const now = new Date();
+  // A log file covers many days.
+  console.log(`${process.stdout.isTTY ? now.toLocaleTimeString() : now.toLocaleString("sv")} ${line}`);
+};
 
 async function main([command, ...args]: string[]): Promise<void> {
   switch (command) {
@@ -75,6 +86,7 @@ async function main([command, ...args]: string[]): Promise<void> {
       const { discordToken, workerKey } = home.secrets();
       const discord = discordFrom(hub.discord);
       if (!discord || !discordToken) throw new Error('Discord is not set up. Run "cortana discord" first.');
+      const unlock = await only("hub");
       const running = await Hub.start({
         chat: new DiscordChat(discordToken, discord, log),
         owner: discord,
@@ -88,7 +100,9 @@ async function main([command, ...args]: string[]): Promise<void> {
         log,
       });
       log(`hub ready on port ${running.port}`);
-      return closeOnSignal(() => running.close());
+      // A desktop that runs the hub is meant to be there for you.
+      if (!(await readPower()).portable) new Awake().hold("plugged in");
+      return closeOnSignal(() => running.close().finally(unlock));
     }
     case "worker": {
       if (args[0] === "join") return joinHub(args[1], args[2]);
@@ -96,6 +110,7 @@ async function main([command, ...args]: string[]): Promise<void> {
       for (const [name, { path }] of Object.entries(worker.projects)) {
         if (!existsSync(path)) throw new Error(`Project ${name} points to ${path}, which doesn't exist.`);
       }
+      const unlock = await only("worker");
       const running = new Worker({
         config: worker,
         hubUrl: hubUrl(worker.hub ?? "127.0.0.1", hub.port),
@@ -103,15 +118,66 @@ async function main([command, ...args]: string[]): Promise<void> {
         database: home.path("worker.db"),
         worktrees: home.path("worktrees"),
         attachments: home.path("attachments"),
+        awake: new Awake(),
         log,
       });
       log(`worker ${worker.name} started`);
-      return closeOnSignal(() => running.close());
+      return closeOnSignal(() => running.close().finally(unlock));
     }
+    case "install":
+      return install(rolesFrom(args));
+    case "restart": {
+      const states = await Promise.all(ROLES.map(async (role) => ({ role, ...(await services.state(role)) })));
+      const loaded = states.filter((state) => state.loaded);
+      if (!loaded.length) throw new Error("Nothing runs in the background. Start it with: cortana install");
+      for (const { role } of loaded) {
+        await services.restart(role);
+        console.log(`Restarted the ${role}.`);
+      }
+      return;
+    }
+    case "uninstall":
+      for (const role of rolesFrom(args) ?? ROLES) {
+        console.log((await services.uninstall(role)) ? `The ${role} is stopped and no longer starts at login.` : `The ${role} wasn't installed.`);
+      }
+      return;
     default:
       console.log(USAGE);
       if (command) process.exitCode = 1;
   }
+}
+
+function rolesFrom(args: string[]): Role[] | undefined {
+  if (!args.every((arg): arg is Role => ROLES.some((role) => role === arg))) throw new Error(USAGE);
+  return args.length ? args : undefined;
+}
+
+async function install(asked?: Role[]): Promise<void> {
+  const { hub } = home.config();
+  const connected = !!home.secrets().discordToken && !!discordFrom(hub.discord);
+  if (asked?.includes("hub") && !connected) throw new Error('Discord is not set up. Run "cortana discord" first.');
+  const roles = asked ?? (connected ? ROLES : (["worker"] as const));
+  // One in a terminal would fight with one in the background.
+  for (const role of roles) {
+    if (!(await services.state(role)).loaded && (await isLocked(home.path(`${role}.lock`)))) {
+      throw new Error(`The ${role} is running in a terminal. Stop it there with Ctrl+C, then run this again.`);
+    }
+  }
+  for (const role of roles) {
+    await services.install(role);
+    console.log(`The ${role} now runs in the background and starts at login. Its log: ${services.log(role)}`);
+  }
+}
+
+/** Refuses to run twice. Two workers with one key would keep cutting each other off. */
+async function only(role: Role): Promise<() => Promise<void>> {
+  trimLog(services.log(role));
+  setInterval(() => trimLog(services.log(role)), 24 * 3_600_000).unref();
+  return lock(home.path(`${role}.lock`)).catch(async (error: Error) => {
+    if (!(await isLocked(home.path(`${role}.lock`)))) throw error;
+    const { loaded } = await services.state(role);
+    throw new Error(`The ${role} is already running${loaded ? ' in the background. To run it here instead, first run "cortana uninstall"' : " in another terminal"}.`);
+  });
 }
 
 /** A laptop runs one task at a time, and a desktop two. */
