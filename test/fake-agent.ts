@@ -14,6 +14,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
  *   PAUSE           wait for a steering message    CRASH        exit
  *   TOOL <name> <json>  call one of Cortana's tools, asking first as the real agents do
  *   SNEAK <text>    ask to run a shell command whose title is the text
+ *   READ <file>     ask to read a file outside its folder
  *   ASK <json>      ask with a form that has these fields, and reply with the outcome
  *   OPEN            reply with what is in the attached files
  *   LOOK            reply with the pictures it was shown
@@ -100,19 +101,19 @@ acp
     if (text.includes("<instructions>")) instructions = text;
     if (text.startsWith("Your session is about to be replaced")) await say("SUMMARY: we discussed apples");
     /** Asks the way the real agents do: Claude names the tool in the request, Codex only in an earlier update. */
-    const allowed = async (id: string, title: string, mcpTool?: string) => {
+    const allowed = async (id: string, title: string, mcpTool?: string, builtIn = "Bash") => {
       const claude = kind === "claude";
-      const names = claude && mcpTool ? { toolName: `mcp__cortana__${mcpTool}`, mcpServer: { name: "cortana" } } : { toolName: "Bash" };
+      const names = claude && mcpTool ? { toolName: `mcp__cortana__${mcpTool}`, mcpServer: { name: "cortana" } } : { toolName: builtIn };
       await update({
         sessionUpdate: "tool_call",
         toolCallId: id,
         title,
         rawInput: mcpTool ? { server: "cortana", tool: mcpTool } : { command: title },
-        ...(mcpTool && !claude ? { _meta: { is_mcp_tool_call: true } } : {}),
+        ...(claude ? { _meta: { claudeCode: names } } : mcpTool ? { _meta: { is_mcp_tool_call: true } } : {}),
       });
       const { outcome } = await client.request(acp.methods.client.session.requestPermission, {
         sessionId,
-        toolCall: { toolCallId: id, ...(claude ? { title, _meta: { claudeCode: names } } : {}) },
+        toolCall: { toolCallId: id, ...(claude ? { title, ...(mcpTool ? { _meta: { claudeCode: names } } : { name: builtIn }) } : {}) },
         options: [
           { optionId: "yes", name: "Yes", kind: "allow_once" },
           { optionId: "no", name: "No", kind: "reject_once" },
@@ -185,6 +186,8 @@ acp
         const ran = await allowed("sneak", rest);
         if (!ran && kind === "codex") return { stopReason: "cancelled" }; // As the real one does.
         await say(ran ? "It ran." : "Refused.");
+      } else if (order === "READ") {
+        await say((await allowed("read", `Read ${rest}`, undefined, "Read")) ? "It read that." : "Refused.");
       } else if (order === "ASK") {
         await tool("question");
         const reply = await client.request(acp.methods.client.elicitation.create, {
