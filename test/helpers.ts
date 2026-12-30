@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { AgentCommand, AgentId } from "../src/agents/commands.ts";
-import type { ButtonPress, Chat, Command, Message } from "../src/hub/chat.ts";
+import type { ButtonPress, Chat, Command, Message, TextFile } from "../src/hub/chat.ts";
 import { Hub, type HubOptions } from "../src/hub/hub.ts";
 import { join as joinHub } from "../src/worker/join.ts";
 import { Worker, type WorkerOptions } from "../src/worker/worker.ts";
@@ -72,13 +72,17 @@ export class FakeChat implements Chat {
   async editStatus(messageId: string, text: string) {
     this.statuses.set(messageId, text);
   }
+  refusesFiles = false;
   /** What Cortana said in the main channel. */
   posts: string[] = [];
   async post(text: string) {
     this.posts.push(text);
   }
   async typing() {}
-  async send(threadId: string, text: string) {
+  files: TextFile[] = [];
+  async send(threadId: string, text: string, files: TextFile[] = []) {
+    if (this.refusesFiles && files.length) throw new Error("Missing Permissions");
+    this.files.push(...files);
     this.threads.get(threadId)!.push(text);
   }
 
@@ -86,7 +90,7 @@ export class FakeChat implements Chat {
     return this.#command({ name, options, userId: "owner", guildId: "guild", channelId: "main", ...from });
   }
   reply(channelId: string, text: string, from: Partial<Message> = {}) {
-    return this.#message({ text, userId: "owner", guildId: "guild", channelId, hasAttachments: false, ...from });
+    return this.#message({ text, userId: "owner", guildId: "guild", channelId, files: [], ...from });
   }
   said = (n = 1) => this.threads.get(`thread-${n}`)?.join("\n") ?? "";
   status = (n = 1) => this.statuses.get(`status-${n}`) ?? "";
@@ -140,6 +144,7 @@ export async function setUp(
         config: { name, maxTasks: 1, workOnBattery: false, taskMinutes: 1, opencodeModel: "free/model", projects: { demo: { path: copy } }, ...config },
         database: join(home, "worker.db"),
         worktrees: join(home, "worktrees"),
+        attachments: join(home, "attachments"),
         ...more,
       });
       others.push(worker);
@@ -168,6 +173,7 @@ export async function setUp(
       key: KEY,
       database: join(dir, "worker.db"),
       worktrees: join(dir, "worktrees"),
+      attachments: join(dir, "attachments"),
       retryMs: 50,
       ...options,
       ...extra,

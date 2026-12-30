@@ -60,6 +60,12 @@ export interface WorkSummary {
   uncommitted: number;
 }
 
+/** The branch's changes as text, unless they are too large to send. */
+export async function diffOf({ path, branch, base }: Worktree, max = 1_000_000): Promise<string | undefined> {
+  const diff = await git(path, "diff", "--no-color", "--no-ext-diff", `${base}...refs/heads/${branch}`).catch(() => "");
+  return diff && diff.length <= max ? `${diff}\n` : undefined;
+}
+
 export async function summarize({ path, branch, base }: Worktree): Promise<WorkSummary> {
   const ref = `refs/heads/${branch}`;
   const lines = (text: string) => text.split("\n").filter(Boolean);

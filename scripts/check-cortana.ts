@@ -109,7 +109,7 @@ async function cortana(facts = "", problem?: string) {
   const ask = async (text: string) => {
     const reply = new Promise<string>((resolve) => (answered = resolve));
     const from = Date.now();
-    brain.hear(text);
+    brain.hear({ text, files: [] });
     return { reply: await reply, seconds: (Date.now() - from) / 1000 };
   };
   return { brain, ask, starts, calls, dir, close: async () => (await brain.close(), store.close()) };

@@ -9,10 +9,10 @@ type Test = Parameters<typeof setUp>[0];
 type BrainSettings = Partial<NonNullable<HubOptions["brain"]>>;
 
 /** A hub with Cortana's session, run by the fake agent through the real tool server. */
-async function withBrain(t: Test, brain: BrainSettings = {}) {
+async function withBrain(t: Test, brain: BrainSettings = {}, worker: Parameters<typeof setUp>[4] = {}) {
   const options: Partial<HubOptions> = {};
   // The folder is only known once setUp has made it, so the hub starts again with it.
-  const env = await setUp(t, {}, undefined, options);
+  const env = await setUp(t, {}, undefined, options, worker);
   const port = env.hub.port;
   await env.hub.close();
   options.brain = { dir: join(env.dir, "brain"), socket: join(env.dir, "c.sock"), agents: FAKE_AGENTS, ...brain };
@@ -111,6 +111,15 @@ describe("Cortana", { concurrency: 4 }, () => {
     await ask(chat, review({}));
     await until(() => chat.said(3).includes("claude saw: chore: start"), "the review of the project");
     assert.doesNotMatch(chat.said(3), /Branch/);
+  });
+
+  it("passes attachments on with the task they came with", async (t) => {
+    const { chat } = await withBrain(t, {}, { fetch: async (url: string) => new Response(`<${url.split("/").at(-1)}>`) });
+    const files = [{ name: "a.png", url: "https://cdn.discordapp.com/attachments/a.png" }];
+    await chat.reply("main", start({ prompt: "OPEN" }), { files });
+    await until(() => chat.said().includes("Opened: <a.png>"), "the file");
+    await ask(chat, start({ prompt: "OPEN" }));
+    await until(() => chat.said(2).includes("Opened: nothing"), "a task without the earlier file");
   });
 
   it("remembers across restarts, model changes and hand edits", async (t) => {

@@ -33,9 +33,19 @@ export const taskEvent = z.discriminatedUnion("kind", [
     commits: z.number().default(0),
     files: z.array(z.string()).default([]),
     uncommitted: z.number().default(0),
+    /** Everything the branch changes. Missing if that is nothing, or too much to send. */
+    diff: z.string().optional(),
   }),
 ]);
 export type TaskEvent = z.infer<typeof taskEvent>;
+
+/** Something you attached in Discord. The host that needs it downloads it, and only from Discord. */
+const fileLink = z.object({
+  name: z.string(),
+  url: z.string().refine((url) => /^https:\/\/(cdn\.discordapp\.com|media\.discordapp\.net)\//.test(url), "must be a Discord attachment"),
+});
+export type FileLink = z.infer<typeof fileLink>;
+const files = z.array(fileLink).max(10).default([]);
 
 export const taskStart = z.object({
   type: z.literal("start"),
@@ -47,8 +57,9 @@ export const taskStart = z.object({
   reasoning: z.string(),
   /** Look but don't touch. Without a task or branch, it looks at the project as it is. */
   review: z.object({ task: z.string().optional(), branch: z.string().optional() }).optional(),
+  files,
 });
-export type TaskStart = z.infer<typeof taskStart>;
+export type TaskStart = z.input<typeof taskStart>;
 
 /** Without an option or text, you chose not to answer. */
 const answer = z.object({
@@ -63,12 +74,12 @@ export type AnswerMessage = z.infer<typeof answer>;
 export const toWorker = z.discriminatedUnion("type", [
   z.object({ type: z.literal("welcome") }),
   taskStart,
-  z.object({ type: z.literal("message"), taskId: z.string(), text: z.string() }),
+  z.object({ type: z.literal("message"), taskId: z.string(), text: z.string(), files }),
   z.object({ type: z.literal("stop"), taskId: z.string() }),
   answer,
   z.object({ type: z.literal("ack"), taskId: z.string(), seq: z.number() }),
 ]);
-export type ToWorker = z.infer<typeof toWorker>;
+export type ToWorker = z.input<typeof toWorker>;
 
 export const hello = z.object({
   type: z.literal("hello"),

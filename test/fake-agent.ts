@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from "node:child_process";
-import { appendFileSync, existsSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Readable, Writable } from "node:stream";
 import * as acp from "@agentclientprotocol/sdk";
@@ -15,6 +15,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
  *   TOOL <name> <json>  call one of Cortana's tools, asking first as the real agents do
  *   SNEAK <text>    ask to run a shell command whose title is the text
  *   ASK <json>      ask with a form that has these fields, and reply with the outcome
+ *   OPEN            reply with what is in the attached files
  *   RECALL          reply with the instructions this session was given
  */
 const select = (id: string, category: string, values: string[]) => ({
@@ -183,6 +184,9 @@ acp
           requestedSchema: { type: "object", properties: JSON.parse(rest) },
         });
         await say(`Got ${JSON.stringify(reply)}`);
+      } else if (order === "OPEN") {
+        const paths = [...text.matchAll(/^- (\/.+)$/gm)].map((match) => match[1]!);
+        await say(`Opened: ${paths.map((path) => readFileSync(path, "utf8")).join(", ") || "nothing"}`);
       } else if (order === "RECALL") {
         await say(instructions);
       } else if (order === "CRASH") {

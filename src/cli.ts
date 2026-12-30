@@ -101,6 +101,7 @@ async function main([command, ...args]: string[]): Promise<void> {
         key: home.secrets().workerKey,
         database: home.path("worker.db"),
         worktrees: home.path("worktrees"),
+        attachments: home.path("attachments"),
         log,
       });
       log(`worker ${worker.name} started`);

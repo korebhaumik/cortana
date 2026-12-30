@@ -4,6 +4,7 @@ import { checkAgent } from "../agents/readiness.ts";
 import type { WorkerConfig } from "../config.ts";
 import { PROTOCOL, toWorker, type Condition, type TaskEvent, type ToHub, type ToWorker } from "../protocol.ts";
 import { WorkerStore } from "../store/worker-store.ts";
+import type { Fetch } from "./files.ts";
 import { readPower } from "./power.ts";
 import { Runner } from "./runner.ts";
 
@@ -19,10 +20,14 @@ export interface WorkerOptions {
   power?: typeof readPower;
   database: string;
   worktrees: string;
+  /** Where files you attach are saved. */
+  attachments: string;
   log?(line: string): void;
   retryMs?: number;
   /** How long a question may wait before the agent goes on without an answer. */
   answerMs?: number;
+  /** Downloads attachments. */
+  fetch?: Fetch;
 }
 
 /** Keeps a connection to the hub. Tasks carry on without it, and their events are sent when it returns. */
@@ -47,6 +52,8 @@ export class Worker {
       agents: options.agents ?? AGENTS,
       check: options.check ?? checkAgent,
       worktrees: options.worktrees,
+      attachments: options.attachments,
+      ...(options.fetch ? { fetch: options.fetch } : {}),
       answerMs: options.answerMs ?? 12 * 3_600_000,
       emit: (taskId, event) => this.#emit(taskId, event),
     });
@@ -155,7 +162,7 @@ export class Worker {
         this.#runner.start(message);
         break;
       case "message":
-        void this.#runner.message(message.taskId, message.text);
+        void this.#runner.message(message.taskId, message.text, message.files);
         break;
       case "answer":
         this.#runner.answer(message);
