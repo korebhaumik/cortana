@@ -26,7 +26,7 @@ bun run cortana doctor
 
 Cortana also warns you in Discord, once a day, when a Mac's Claude login has less than a week left.
 
-**New versions of Claude's adapter.** The adapter comes with Claude Code, so updating it is how Cortana gets a new Claude Code. The hub looks for one when it starts and once a day. When there is one, Cortana tells you in Discord, and again each week until you install it. `doctor` shows it too. Nothing updates by itself, because agents work without asking and a bad version should fail a test first:
+**New versions of Claude's adapter.** The adapter comes with Claude Code, so updating it is how Cortana gets a new Claude Code. The hub looks for one when it starts and once a day. When there is one, Cortana tells you in Discord, at most once a week, because there are often several in a week. `doctor` shows it too. Nothing updates by itself, because agents work without asking and a bad version should fail a test first:
 
 1. In Cortana's folder, run `bun update --latest @agentclientprotocol/claude-agent-acp`. Without `--latest`, larger updates are skipped.
 2. Run `bun run test`, and `bun run check:agents haiku` if you want to try it with a real agent. That uses a little of your plan.

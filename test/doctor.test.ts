@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { describe, it } from "node:test";
 import { PermissionFlagsBits as P, type REST } from "discord.js";
 import { adapterVersions, isNewer } from "../src/agents/updates.ts";
@@ -110,7 +111,7 @@ describe("new versions of Claude's adapter", () => {
     assert.match((await checkAdapter(async () => { throw new Error("offline"); })).text, /Can't check.*offline/);
   });
 
-  it("are announced once each, and only by the hub that is active", async (t) => {
+  it("are announced at most once a week, and only by the hub that is active", async (t) => {
     let latest = "0.9.1";
     let active = true;
     let checks = 0;
@@ -121,7 +122,7 @@ describe("new versions of Claude's adapter", () => {
       return { installed: "0.9.1", latest, outdated: latest !== "0.9.1" };
     };
     const more = async () => { const seen = checks; await until(() => checks > seen + 2, "more checks"); };
-    const { chat } = await setUp(t, {}, undefined, { adapter, checkAdapterMs: 20, mayAct: () => active, log: (line) => lines.push(line) });
+    const { chat, dir } = await setUp(t, {}, undefined, { adapter, checkAdapterMs: 20, mayAct: () => active, log: (line) => lines.push(line) });
     await more();
     active = false;
     latest = "0.10.0";
@@ -133,7 +134,17 @@ describe("new versions of Claude's adapter", () => {
     await more();
     assert.equal(chat.posts.length, 1);
     latest = "0.11.0";
-    await until(() => chat.posts.length === 2, "the next version");
+    await more();
+    assert.equal(chat.posts.length, 1);
+    const database = new DatabaseSync(join(dir, "hub.db"));
+    const daysAgo = (days: number) => database.prepare("UPDATE warnings SET at = ? WHERE name = 'claude adapter'").run(Date.now() - days * 86_400_000);
+    daysAgo(6);
+    await more();
+    assert.equal(chat.posts.length, 1);
+    daysAgo(8);
+    database.close();
+    await until(() => chat.posts.length === 2, "the notice a week later");
+    assert.match(chat.posts[1]!, /Version 0\.11\.0/);
     latest = "offline";
     await until(() => lines.some((line) => /could not check for a new Claude adapter: offline/.test(line)), "the reason in the log");
     assert.equal(chat.posts.length, 2);
