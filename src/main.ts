@@ -29,6 +29,7 @@ cortana discord [--server ID] [--channel ID] [--owner ID] [--alerts ID]
 cortana project NAME FOLDER [--base BRANCH] [--setup COMMAND]
                                                  let tasks use a git repository. The command
                                                  prepares each new copy, such as "bun install"
+cortana project NAME --remove                    stop using it for tasks; its files stay
 cortana hub                                      run the Discord side
 cortana worker                                   run tasks on this Mac
 cortana worker join HUB CODE                     let a hub on another Mac use this one
@@ -36,6 +37,8 @@ cortana doctor                                   check this Mac's setup
 cortana install [hub] [worker]                   run in the background from login on
 cortana restart                                  restart what is installed, after a change
 cortana uninstall [hub] [worker]                 stop running in the background`;
+
+const NOTICED = "A running worker notices within a few seconds.";
 
 const { positionals, values } = parseArgs({
   allowPositionals: true,
@@ -46,6 +49,7 @@ const { positionals, values } = parseArgs({
     alerts: { type: "string" },
     base: { type: "string" },
     setup: { type: "string" },
+    remove: { type: "boolean" },
   },
 });
 const home = new Home();
@@ -83,6 +87,14 @@ async function main([command, ...args]: string[]): Promise<void> {
     }
     case "project": {
       const [name, folder] = args;
+      if (values.remove) {
+        if (!name || folder) throw new Error(USAGE);
+        const config = home.config();
+        if (!Object.hasOwn(config.worker.projects, name)) throw new Error(`There is no project called "${name}".`);
+        delete config.worker.projects[name];
+        home.saveConfig(config);
+        return console.log(`Removed ${name}. Its folder and branches are untouched. ${NOTICED}`);
+      }
       if (!name || !folder) throw new Error(USAGE);
       if (name === PERSONAL) throw new Error(`"${PERSONAL}" is the name of Cortana's own space for work outside projects. Choose another name.`);
       const path = await git(resolve(folder), "rev-parse", "--show-toplevel").catch(() => {
@@ -93,7 +105,7 @@ async function main([command, ...args]: string[]): Promise<void> {
       const setup = values.setup ?? known; // An empty one removes it.
       config.worker.projects[name] = { path, pullRequests, ...(values.base ? { base: values.base } : {}), ...(setup?.trim() ? { setup } : {}) };
       home.saveConfig(configSchema.parse(config));
-      return console.log(`Added ${name}: ${path}. Restart the worker to use it.`);
+      return console.log(`Added ${name}: ${path}. ${NOTICED}`);
     }
     case "hub": {
       const { hub, worker } = home.config();
@@ -146,6 +158,7 @@ async function main([command, ...args]: string[]): Promise<void> {
       const unlock = await only("worker");
       const running = new Worker({
         config: worker,
+        projects: () => home.config().worker.projects,
         hubUrl: hubUrl(worker.hub ?? "127.0.0.1", hub.port),
         key: home.secrets().workerKey,
         database: home.path("worker.db"),

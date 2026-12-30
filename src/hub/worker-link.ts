@@ -289,6 +289,8 @@ export class WorkerLink {
       } else if (message.type === "condition") {
         this.#workers.get(host)!.condition = message;
         this.#options.onCondition?.(host, message);
+      } else if (message.type === "projects") {
+        this.#workers.get(host)!.hello.projects = message.projects;
       } else if (message.type !== "event") {
         const asked = this.#asked.get(message.id);
         if (asked?.socket === socket) asked.answer(message);

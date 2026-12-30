@@ -75,6 +75,8 @@ Work for the project `personal` skips steps 4 and 6. It runs in `~/.cortana/pers
 
 **Plan usage is looked up when you ask,** or when a limit came without a reset time. For `/usage`, the hub sends `usage` to each worker, which asks the agents' own programs, without calling a model. The answer isn't kept, so a worker that is gone or doesn't reply in time is simply reported as silent.
 
+**Projects can change at any time.** The worker reads them from `config.json` every 2 seconds, and sends `projects` when one was added or removed. If the file can't be read, they stay as they were. Other settings need a restart.
+
 **Versions must match.** Both sides send `PROTOCOL` when they connect, and a mismatch is refused.
 
 ## Cortana's own session

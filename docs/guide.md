@@ -10,7 +10,7 @@ Once Cortana works in the terminal, stop the hub and worker with Ctrl+C and let 
 bun run cortana install
 ```
 
-- After an update or a change in `config.json`, run `bun run cortana restart`. A running task is interrupted by that, and gets a **Resume** button.
+- After an update or a change in `config.json`, run `bun run cortana restart`. Projects are the exception: the worker notices those by itself within a few seconds. A running task is interrupted by that, and gets a **Resume** button.
 - `install` and `restart` first compile Cortana and its Claude adapter for this Mac, which takes a few seconds, so that it starts faster and uses less memory. Bun calls this experimental. If it fails, or if Cortana or Bun has changed since, Cortana runs with plain Bun and works the same. `bun run cortana doctor` says which of the two is running.
 - If Cortana still ran on Node before an update, run `bun install` and then `bun run cortana install` instead, on each Mac. `restart` would start it with Node again.
 - `bun run cortana uninstall` stops both and removes them from login.
@@ -31,6 +31,20 @@ Cortana also warns you in Discord, once a day, when a Mac's Claude login has les
 1. In Cortana's folder, run `bun update --latest @agentclientprotocol/claude-agent-acp`. Without `--latest`, larger updates are skipped.
 2. Run `bun run test`, and `bun run check:agents haiku` if you want to try it with a real agent. That uses a little of your plan.
 3. Run `bun run cortana restart`. Bring the changed `package.json` and `bun.lock` to your other Macs, and run `bun install` and the restart there too.
+
+## Add or remove a project
+
+Each Mac has its own list of projects. Changes count within a few seconds, without a restart, and running tasks carry on.
+
+```bash
+bun run cortana project scratch ~/dev/projects/scratch
+```
+
+```bash
+bun run cortana project scratch --remove
+```
+
+Removing a project only takes it off the list. Its folder, branches and threads stay. Queued tasks for it fail, and a running one finishes without a pull request.
 
 ## Add another Mac
 
@@ -144,7 +158,7 @@ Things can repeat hourly, daily, on weekdays, weekly or monthly, in the local ti
 
 **The latest code.** A new task first fetches the project's main branch, or the base you set for it, from `origin` and starts from there. Your own branch and files aren't touched. If your local branch has commits that aren't on `origin`, the task starts from your branch instead. If `origin` can't be reached, the task uses what the Mac already has and says so.
 
-**A setup command.** New worktrees don't have installed dependencies. To prepare them before the agent starts, give the project a command, then restart the worker. Each Mac has its own setting.
+**A setup command.** New worktrees don't have installed dependencies. To prepare them before the agent starts, give the project a command. Each Mac has its own setting.
 
 ```bash
 bun run cortana project scratch ~/dev/projects/scratch --setup "bun install"
