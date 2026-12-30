@@ -301,7 +301,9 @@ describe("schedules in the hub", { concurrency: 4 }, () => {
     await until(() => chat.said().includes("✅"), "the task");
     await ask("remind", { text: "Renew the passport", at: writeTime(new Date(Date.now() + 60 * MINUTE)) });
     await ask("remind", { text: "Much later", at: later() });
-    assert.match(await ask("brief", {}), /in the background/);
+    await ask("brief", {});
+    // The brief needs no model, so it can be there before the answer is.
+    await until(() => chat.posts.some((post) => post.includes("in the background")), "the answer");
     const brief = () => chat.posts.find((post) => post.startsWith("☀️")) ?? "";
     await until(() => !!brief(), "the brief");
     assert.match(
