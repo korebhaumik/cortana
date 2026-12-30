@@ -11,6 +11,8 @@ export interface WaitingOptions {
   /** What became of pull requests that a host opened. Undefined if it doesn't say. */
   pulls(host: string, urls: string[]): Promise<PullState[] | undefined>;
   alert(text: string, notify?: boolean): Promise<void>;
+  /** A regular brief shows the list anyway, so only questions need a reminder. */
+  hasBrief?(): boolean;
   redact(text: string): string;
   mayAct(): boolean;
   /** Runs something that a move of the hub should wait for. */
@@ -50,14 +52,15 @@ export class Waiting {
     await this.#checking;
   }
 
-  async list(): Promise<string> {
+  /** Without the hint about what to do with it, if that is enough. */
+  async list(hint = true): Promise<string> {
     const { tasks, unsure } = await this.#settle(this.#options.store.waitingOnYou());
     if (!tasks.length) return "Nothing is waiting on you.";
     return [
       `**Waiting on you: ${tasks.length}**`,
       this.#show(tasks),
       ...(unsure.size ? ["I couldn't check every pull request, so some may already be merged or closed."] : []),
-      "Reply in a thread to go on with it. To take something off this list, use `/waiting clear`.",
+      ...(hint ? ["Reply in a thread to go on with it. To take something off this list, use `/waiting clear`."] : []),
     ].join("\n");
   }
 
@@ -98,6 +101,7 @@ export class Waiting {
       await alert(`⏳ Still waiting for your answer:\n${this.#show(questions, false)}`, true);
       for (const { id } of questions) store.setNudged(id);
     }
+    if (this.#options.hasBrief?.()) return;
     const { tasks, unsure } = await this.#settle(old.filter((task) => !task.question));
     const rest = tasks.filter(({ id }) => !unsure.has(id)); // It may be merged. Its Mac can say so later.
     if (!rest.length || !mayAct()) return;

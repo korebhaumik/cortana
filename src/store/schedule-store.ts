@@ -10,7 +10,8 @@ export type PostTo = "here" | "alerts" | "ping";
 export type Work =
   | { kind: "reminder"; text: string }
   | { kind: "research"; prompt: string; model: ToolInput<"research">["model"]; onlyIfNew: boolean; postTo?: PostTo }
-  | { kind: "task"; start: TaskRequest };
+  | { kind: "task"; start: TaskRequest }
+  | { kind: "brief"; postTo: PostTo };
 
 export interface Schedule {
   id: string;
@@ -20,9 +21,9 @@ export interface Schedule {
   first: string;
   repeat: Repeat | null;
   due: number;
-  /** Findings that are not posted yet. */
+  /** Findings or a brief that are not posted yet. */
   result: string | null;
-  /** The findings posted before, so that the next run can tell what is new. */
+  /** The findings posted before, so that the next run can tell what is new. For a brief, when the last one was. */
   last: string | null;
 }
 

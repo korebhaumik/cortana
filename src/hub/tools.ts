@@ -48,8 +48,12 @@ export const TOOLS = {
       only_if_new: z.boolean().optional().describe("True if the user only wants to hear when something has changed or happened"),
     }),
   },
+  brief: {
+    description: "Posts a brief: which tasks ended, what needs the user, what is running and planned, and plan usage. Without a time it comes now, in this channel. With one it goes to the alerts channel.",
+    input: z.object({ at: at.optional().describe("Leave out for one now. Otherwise the user's local time, like 2026-12-31T08:00. For a repeated one, the first time"), repeat }),
+  },
   cancel_schedule: {
-    description: "Cancels a reminder, research or a scheduled task, repeats included. To change one, cancel it and make a new one.",
+    description: "Cancels a reminder, research, a brief or a scheduled task, repeats included. To change one, cancel it and make a new one.",
     input: z.object({ id: z.string().describe("Its ID, from the list in <now>") }),
   },
   message_task: {

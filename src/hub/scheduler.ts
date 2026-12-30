@@ -7,6 +7,7 @@ import { nextTime, parseTime, writeTime, type Repeat } from "./times.ts";
 
 const MINUTE = 60_000;
 const MAX_SCHEDULES = 50;
+const DAY = 24 * 60 * MINUTE;
 /** Longer findings than this are cut. */
 const MAX_FINDINGS = 8000;
 
@@ -20,6 +21,10 @@ export interface SchedulerOptions {
   startTask(start: TaskRequest, title: string): Promise<{ started: boolean; text: string }>;
   /** Without it, there is no research. */
   research?: Research | undefined;
+  /** Puts together what happened since then and what is next. */
+  brief(since: number): Promise<string>;
+  /** Whether every Mac is connected, so that a brief can be complete. */
+  allConnected(): boolean;
   redact(text: string): string;
   mayAct(): boolean;
   /** Runs something that a move of the hub should wait for. */
@@ -77,7 +82,7 @@ export class Scheduler {
     const schedule = { id: randomBytes(3).toString("hex"), title: clip(this.#options.redact(title).replace(/\s+/g, " ").trim(), 100), work, first: writeTime(first), repeat: repeat ?? null, due };
     store.add(schedule);
     this.check();
-    const place = work.kind === "research" ? ` ${PLACES[work.postTo ?? "alerts"]}` : "";
+    const place = work.kind === "research" || work.kind === "brief" ? ` ${PLACES[work.postTo ?? "alerts"]}` : "";
     return at === undefined ? `Started \`${schedule.id}\` in the background.${place}` : `Scheduled: ${line(schedule)}${place && `.${place}`}`;
   }
 
@@ -90,6 +95,16 @@ export class Scheduler {
 
   list(): string[] {
     return this.#options.store.all().map((schedule) => line(schedule, this.#running.has(schedule.id)));
+  }
+
+  /** What is planned until then, except for briefs, which show this. */
+  until(time: number): string[] {
+    return this.#options.store.all().filter(({ due, work }) => due <= time && work.kind !== "brief").map((schedule) => line(schedule, this.#running.has(schedule.id)));
+  }
+
+  /** Whether a brief comes at least every weekday. */
+  get hasBrief(): boolean {
+    return this.#options.store.all().some(({ work, repeat }) => work.kind === "brief" && (repeat === "hourly" || repeat === "daily" || repeat === "weekdays"));
   }
 
   check(): void {
@@ -112,6 +127,7 @@ export class Scheduler {
       await this.#options.alert(`⏰ ${work.text}${this.#lateness(schedule)}`, true);
       this.#finish(schedule);
     } else if (work.kind === "task") await this.#task(schedule, work);
+    else if (work.kind === "brief") await this.#brief(schedule, work, signal);
     else {
       const turn = this.#researching.then(() => this.#research(schedule, work, signal));
       this.#researching = turn.catch(() => {});
@@ -136,11 +152,35 @@ export class Scheduler {
     this.#finish(schedule);
   }
 
+  async #brief(schedule: Schedule, { postTo }: Extract<Work, { kind: "brief" }>, signal: AbortSignal): Promise<void> {
+    const { store, brief, allConnected, retryMs = 2 * MINUTE } = this.#options;
+    // Macs take a moment to connect after this one woke up.
+    const since = this.#tried.get(schedule.id) ?? this.#now();
+    this.#tried.set(schedule.id, since);
+    if (!allConnected() && this.#now() - since < Math.min(retryMs, 2 * MINUTE)) return;
+    let { result } = schedule;
+    if (result === null) {
+      result = await brief(schedule.last ? Number(schedule.last) : this.#now() - DAY);
+      if (this.#gone(schedule, signal)) return;
+      store.setResult(schedule.id, result);
+    }
+    await this.#tell(postTo, `${result}${this.#lateness(schedule)}`);
+    this.#finish(schedule, String(this.#now()));
+  }
+
+  #tell(postTo: PostTo, text: string): Promise<void> {
+    return postTo === "here" ? this.#options.post(text) : this.#options.alert(text, postTo === "ping");
+  }
+
+  /** It was cancelled, or this hub no longer acts. */
+  #gone({ id }: Schedule, signal: AbortSignal): boolean {
+    return signal.aborted || this.#closing || !this.#options.mayAct() || !this.#options.store.get(id);
+  }
+
   async #research(schedule: Schedule, work: Extract<Work, { kind: "research" }>, signal: AbortSignal): Promise<void> {
-    const { store, alert, post, research, mayAct, mayComplain } = this.#options;
-    const { postTo = "alerts" } = work;
-    const tell = (text: string) => (postTo === "here" ? post(text) : alert(text, postTo === "ping"));
-    const gone = () => signal.aborted || this.#closing || !mayAct() || !store.get(schedule.id);
+    const { store, research, mayComplain } = this.#options;
+    const tell = (text: string) => this.#tell(work.postTo ?? "alerts", text);
+    const gone = () => this.#gone(schedule, signal);
     if (gone()) return;
     let { result } = schedule;
     if (result === null) {
@@ -182,7 +222,7 @@ const PLACES: Record<PostTo, string> = {
   ping: "The result goes to the alerts channel, with a ping.",
 };
 
-const ICONS = { reminder: "⏰", research: "🔎", task: "🛠️" };
+const ICONS = { reminder: "⏰", research: "🔎", task: "🛠️", brief: "☀️" };
 
 function line({ id, title, work, repeat, due }: Pick<Schedule, "id" | "title" | "work" | "repeat" | "due">, running = false): string {
   const time = `<t:${Math.round(due / 1000)}:f>`;

@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
+import type { AgentId } from "../src/agents/commands.ts";
 import type { HubOptions } from "../src/hub/hub.ts";
 import type { Topic } from "../src/hub/research.ts";
 import { Scheduler, type SchedulerOptions } from "../src/hub/scheduler.ts";
@@ -49,6 +50,8 @@ function scheduler(t: Test, more: Partial<SchedulerOptions> = {}) {
       post: async (text) => void posts.push(text),
       alert: async (text, notify) => void alerts.push(`${notify ? "🔔 " : ""}${text}`),
       startTask: async () => ({ started: true, text: "Started" }),
+      brief: async () => "brief",
+      allConnected: () => true,
       redact: (text) => text,
       mayAct: () => true,
       act: (work) => work(),
@@ -139,6 +142,37 @@ describe("the scheduler", () => {
     assert.equal(tries, 3);
   });
 
+  it("gives a brief about the time since the last one, once every Mac had a chance to connect", async (t) => {
+    const since: string[] = [];
+    let connected = false;
+    const { made, alerts, posts, to } = scheduler(t, { brief: async (from) => (since.push(writeTime(new Date(from))), "all quiet"), allConnected: () => connected });
+    assert.match(made.add("Brief", { kind: "brief", postTo: "alerts" }, "2026-12-31T08:00", "daily"), /☀️ Brief · daily, next <t:\d+:f>\. The result goes to the alerts channel/);
+    assert.equal(made.hasBrief, true);
+    assert.deepEqual(made.until(at("2027-01-05T00:00")), []);
+    await to("2026-12-31T08:00");
+    assert.deepEqual(alerts, []);
+    await to("2026-12-31T08:02");
+    connected = true;
+    await to("2027-01-01T08:00");
+    assert.deepEqual(since, ["2026-12-30T08:02", "2026-12-31T08:02"]);
+    assert.deepEqual(alerts, ["all quiet", "all quiet"]);
+    made.add("Brief", { kind: "brief", postTo: "here" });
+    await to("2027-01-01T08:01");
+    assert.deepEqual(posts, ["all quiet"]);
+    assert.equal(made.list().length, 1);
+  });
+
+  it("doesn't put a brief together again when only the post failed", async (t) => {
+    let [made_, down] = [0, true];
+    const sent: string[] = [];
+    const { made, to } = scheduler(t, { brief: async () => `brief ${++made_}`, alert: async (text) => { if (down) throw new Error("down"); sent.push(text); } });
+    made.add("Brief", { kind: "brief", postTo: "alerts" }, "2026-12-30T15:00");
+    await to("2026-12-30T15:00");
+    down = false;
+    await to("2026-12-30T15:01");
+    assert.deepEqual(sent, ["brief 1"]);
+  });
+
   it("tells research what it found before, and stays quiet if nothing is new", async (t) => {
     const answers = ["first", undefined, "second"];
     const seen: (string | undefined)[] = [];
@@ -204,9 +238,9 @@ describe("the scheduler", () => {
 });
 
 /** A real hub whose session is run by the fake agent. */
-async function withBrain(t: Test) {
+async function withBrain(t: Test, worker: Parameters<typeof setUp>[4] = {}) {
   const options: Partial<HubOptions> = { scheduleEveryMs: 30, scheduleRetryMs: 0 };
-  const env = await setUp(t, {}, undefined, options);
+  const env = await setUp(t, {}, undefined, options, worker);
   const { port } = env.hub;
   await env.hub.close();
   options.brain = { dir: join(env.dir, "brain"), socket: join(env.dir, "c.sock"), agents: FAKE_AGENTS };
@@ -258,6 +292,31 @@ describe("schedules in the hub", { concurrency: 4 }, () => {
     await chat.reply("thread-1", "WRITE b.txt");
     await until(() => chat.said().includes("Wrote b.txt"), "the follow-up");
     assert.equal(chat.alerts.length, 1);
+  });
+
+  it("gives a brief of what ended, what needs you, what is planned and how much of the plans is used", async (t) => {
+    const usage = async (id: AgentId) => ({ id, limits: id === "claude" ? [{ name: "5 hours", used: 91, resets: 1_798_632_000_000 }, { name: "Week", used: 20 }] : [] });
+    const { chat, ask } = await withBrain(t, { usage });
+    await chat.command("task", { project: "demo", prompt: "SAY sk-abcdefghijklmnopqrstuvwx" });
+    await until(() => chat.said().includes("✅"), "the task");
+    await ask("remind", { text: "Renew the passport", at: writeTime(new Date(Date.now() + 60 * MINUTE)) });
+    await ask("remind", { text: "Much later", at: later() });
+    assert.match(await ask("brief", {}), /in the background/);
+    const brief = () => chat.posts.find((post) => post.startsWith("☀️")) ?? "";
+    await until(() => !!brief(), "the brief");
+    assert.match(
+      brief(),
+      /^☀️ \*\*Your brief\*\*\nTasks since <t:\d+:f>: 1 finished\.\n\n\*\*Waiting on you: 1\*\*\n📬 \*\*Finished\*\*\n- `\w{6}` SAY \\\[hidden\\\] · <#thread-1> · <t:\d+:R>\n\n📅 \*\*Next 24 hours\*\*\n`\w{6}` ⏰ Renew the passport · <t:\d+:f>\n\n📊 \*\*Plan usage\*\*\n- \*\*air\*\*: Claude 5 hours 91% \(resets <t:1798632000:R>\), Week 20%$/,
+    );
+    assert.deepEqual(chat.alerts, []);
+    await chat.command("waiting", { clear: "all" });
+    await chat.command("task", { project: "demo", prompt: "HANG" });
+    await until(() => chat.status(2).includes("running"), "the second task");
+    const shown = await chat.command("brief");
+    assert.match(shown, /1 finished\.\n\nNothing is waiting on you\.\n\n⚙️ \*\*In progress\*\*\n- `\w{6}` HANG · <#thread-2> · running\n/);
+    await ask("brief", { at: now() });
+    await until(() => chat.alerts.length === 1, "the brief in the alerts channel");
+    assert.match(chat.alerts[0]!, /^☀️/);
   });
 
   it("researches with web tools only", async (t) => {

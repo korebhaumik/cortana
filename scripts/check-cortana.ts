@@ -69,6 +69,8 @@ const CASES: Case[] = [
   { say: "write me a packing list for a week of hiking in Norway and save it as a file", wrong: one((s) => s.project === "personal" && !s.at) },
   { say: "is anything waiting on me?", wrong: only("waiting_on_user") },
   { say: "I'm done with a1b2c3, take it off the list of things that need me", wrong: only("waiting_on_user a1b2c3") },
+  { say: "send me a morning brief every weekday at 7:30", wrong: only("brief 2026-12-31T07:30 weekdays") },
+  { say: "give me a brief of where everything stands", wrong: only("brief now once") },
   { say: "I don't need the dentist reminder any more", wrong: only("cancel_schedule c0ffee") },
   {
     say: "fix the spelling of 'recieve' in tackle",
@@ -130,6 +132,7 @@ async function cortana(facts = "", problem?: string) {
       message_task: ({ files = [] }) => (calls.push("message_task"), passed.push(files), "Delivered. Its answer will appear in <#222>."),
       remind: ({ at, repeat = "once" }) => (calls.push(`remind ${at} ${repeat}`), `Scheduled: \`e1f2a3\` ⏰ Reminder · ${stamp(at)}`),
       research: ({ at, repeat = "once", only_if_new = false, prompt, post_to = at ? "alerts" : "here" }) => (calls.push(`research ${at ?? "now"} ${repeat} ${only_if_new} ${post_to}${/german|berlin/i.test(prompt) ? " with a guessed place" : ""}`), at ? `Scheduled: \`e1f2a3\` 🔎 Research · ${stamp(at)}` : "Started `e1f2a3` in the background. The result will be posted in this channel."),
+      brief: ({ at, repeat = "once" }) => (calls.push(`brief ${at ?? "now"} ${repeat}`), at ? `Scheduled: \`e1f2a3\` ☀️ Brief · ${stamp(at)}` : "Started `e1f2a3` in the background. The result will be posted in this channel."),
       cancel_schedule: ({ id }) => (calls.push(`cancel_schedule ${id}`), "Cancelled: Call the dentist"),
       task_status: noted("task_status", TASKS),
       waiting_on_user: ({ clear }) => (calls.push(["waiting_on_user", ...(clear ?? [])].join(" ")), clear?.length ? "Took `a1b2c3` off the list." : "**Waiting on you: 1**\n🔀 **Draft pull requests**\n- `a1b2c3` Add CSV export to the issue list · <#111> · <https://github.com/me/tackle/pull/7> · <t:1798632000:R>"),
