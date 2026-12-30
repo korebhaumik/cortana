@@ -24,6 +24,8 @@ export interface Chat {
   sendCard(text: string, buttons: { id: string; label: string }[], threadId?: string, notify?: boolean): Promise<string>;
   /** Replaces the message's text and removes its buttons. */
   closeCard(messageId: string, text: string, threadId?: string): Promise<void>;
+  /** Closes a thread. Writing in it opens it again. False if the thread is gone. */
+  archive(threadId: string): Promise<boolean>;
   onButton(handler: (press: ButtonPress) => Promise<string>): void;
 }
 

@@ -271,6 +271,17 @@ export class Hub {
         return this.#hosts(command.options);
       case "hub":
         return this.#hub(command.options);
+      case "archive": {
+        const here = this.#store.byThread(command.channelId);
+        const asked = command.options.task?.split(/[\s,&]+/).filter(Boolean) ?? [];
+        if (asked.length) return this.#archive(asked);
+        if (!here) return "Say which tasks, or `all`, or use this in a task's thread.";
+        const problem = this.#busyWith(here);
+        if (problem) return problem;
+        // Answering would open the thread again, so the answer goes first.
+        setTimeout(() => void this.#archive([here.id]).then((result) => result.startsWith("Archived") || this.announce(result)), 2000);
+        return "Archiving this thread. Write in it to open it again.";
+      }
       case "stop":
         return this.#stop(command);
       case "brain":
@@ -577,6 +588,41 @@ export class Hub {
     if (this.#store.hostFor(keyHash) !== name) this.#store.addHost(name, keyHash);
   }
 
+  /** Why a task's thread has to stay open. */
+  #busyWith(task: HubTask): string | undefined {
+    if (task.state === "running" || task.state === "queued") return `\`${task.id}\` is still ${task.state}, so its thread stays open.`;
+    return this.#store.reviewsOf(task.id).length ? `\`${task.id}\` is still being reviewed, so its thread stays open.` : undefined;
+  }
+
+  /** Takes task IDs, or "all" for everything that is finished. */
+  async #archive(ids: string[]): Promise<string> {
+    const all = ids.some((id) => id.toLowerCase() === "all");
+    const lines: string[] = [];
+    const tasks = new Map<string, HubTask>();
+    for (const task of all ? this.#store.withOpenThread() : []) if (!this.#busyWith(task)) tasks.set(task.id, task);
+    for (const id of all ? [] : ids) {
+      const named = this.#store.get(id.toLowerCase());
+      // A review speaks in the thread of the task it reviews.
+      const task = named?.review_of ? this.#store.get(named.review_of) : named;
+      const problem = !task ? `There's no task \`${plain(id)}\`.` : this.#busyWith(task);
+      if (problem) lines.push(problem);
+      else tasks.set(task!.id, task!);
+    }
+    const done: string[] = [];
+    for (const task of tasks.values()) {
+      this.#retireOffers(task, "Archived");
+      try {
+        if (await this.#relay.archive(task)) done.push(task.id);
+        else lines.push(`The thread of \`${task.id}\` no longer exists, so there was nothing to archive.`);
+        this.#store.setArchived(task.id, true);
+      } catch (error) {
+        lines.push(`Discord didn't let me archive \`${task.id}\`: ${plain(error instanceof Error ? error.message : "unknown error")}`);
+      }
+    }
+    if (done.length) lines.unshift(`Archived ${code(done)}.`);
+    return lines.join("\n") || "There are no finished threads to archive.";
+  }
+
   #stop({ options, channelId }: Command): string {
     const running = this.#store.active();
     const id = options.task?.trim();
@@ -682,6 +728,7 @@ export class Hub {
         }),
       task_status: () => this.#store.recent(12).map(describe).join("\n") || "No tasks yet.",
       stop_task: ({ task: id }) => withTask(id, (task) => this.#stopTask(task)),
+      archive_tasks: ({ tasks }) => this.#archive(tasks),
       remember: ({ fact }) => {
         const result = this.#memory.add(fact);
         return "saved" in result ? `Saved: ${result.saved}` : result.problem;
@@ -759,6 +806,7 @@ export class Hub {
       if (message.text.trim() || message.files.length) this.#brain.hear({ text: message.text, files: message.files });
       return;
     }
+    this.#store.setArchived(task.review_of ?? task.id, false); // Writing in a thread opens it again.
     if (!message.text.trim() && !message.files.length) return;
     if (!this.#link.send(task.host, { type: "message", taskId: task.id, text: message.text, files: message.files })) {
       this.#relay.say(task, `${task.host} isn't connected, so that message wasn't delivered. Send it again later.`);
@@ -777,6 +825,7 @@ export class Hub {
     if (event.kind === "running") {
       this.#store.setState(taskId, "running", event.branch);
       this.#retireOffers(this.#store.get(taskId)!);
+      this.#store.setArchived(this.#store.get(taskId)!.review_of ?? taskId, false); // Its first message opens the thread again.
     }
     if (event.kind === "question") this.#store.setQuestion(taskId, event.id);
     if (event.kind === "answered") {
@@ -873,6 +922,7 @@ const describe = (task: HubTask) =>
     `<#${threadOf(task)}>`,
     ...(task.pr ? [`draft pull request <${task.pr}>`] : []),
     ...(task.review_of ? [`review of ${task.review_of}`] : []),
+    ...(task.archived ? ["thread archived"] : []),
     JSON.stringify(clip(task.prompt.replace(/\s+/g, " "), 160)),
   ].join(" · ");
 

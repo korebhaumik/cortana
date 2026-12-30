@@ -26,6 +26,7 @@ const LIGHT = ["haiku", "sol", "helium"];
 const one = (check: (start: Start) => boolean) => (starts: Start[]) =>
   starts.length !== 1 ? `${starts.length} tasks started` : !check(starts[0]!) && "wrong choice";
 const none = (starts: Start[]) => starts.length > 0 && "started a task";
+const archives = (tasks: string) => (starts: Start[], calls: string[]) => none(starts) || (calls.join() !== `archive_tasks ${tasks}` && "didn't archive just that");
 const light = one((s) => LIGHT.includes(s.model) && s.reasoning === "medium");
 const heavy = (reasoning: string) => one((s) => s.model === "opus" && s.reasoning === reasoning);
 
@@ -51,6 +52,8 @@ const CASES: Case[] = [
   { say: "add a login page", wrong: (starts, _, reply) => none(starts) || (!reply.includes("?") && "didn't ask which project") },
   { say: "tell the dark mode task to also cover the settings page", wrong: (starts, calls) => none(starts) || (!calls.includes("message_task") && "didn't pass it on") },
   { say: "stop the dark mode one", wrong: (starts, calls) => none(starts) || (!calls.includes("stop_task") && "didn't stop it") },
+  { say: "archive a1b2c3, I'm done with it", wrong: archives("a1b2c3") },
+  { say: "close all the threads that are finished", wrong: archives("all") },
   { say: "from now on always run tackle stuff on the mini", wrong: (starts, calls) => none(starts) || (!calls.includes("remember") && "didn't save it") },
   {
     say: "fix the spelling of 'recieve' in tackle",
@@ -105,6 +108,7 @@ async function cortana(facts = "", problem?: string) {
       message_task: ({ files = [] }) => (calls.push("message_task"), passed.push(files), "Delivered. Its answer will appear in <#222>."),
       task_status: noted("task_status", TASKS),
       stop_task: noted("stop_task", "Stopping `d4e5f6`. I'll confirm in its thread."),
+      archive_tasks: ({ tasks }) => (calls.push(`archive_tasks ${tasks.join(" ")}`), "Archived `a1b2c3`."),
       remember: ({ fact }) => (calls.push("remember"), memory.add(fact), `Saved: ${fact}`),
       forget: ({ fact }) => (calls.push("forget"), memory.forget(fact), `Forgot: ${fact}`),
     },

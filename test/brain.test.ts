@@ -65,6 +65,47 @@ describe("Cortana", { concurrency: 4 }, () => {
     await until(() => chat.said(2).includes("⏹️"), "the stop");
   });
 
+  it("archives finished threads when asked, but not running ones", async (t) => {
+    const { chat } = await withBrain(t);
+    const idOf = (n: number) => /`(\w{6})`/.exec(chat.status(n))![1]!;
+    await ask(chat, start({ kind: "heavy", model: "opus" }));
+    await until(() => chat.cards.some(({ buttons }) => buttons.some(({ label }) => label === "Review")), "the Review button");
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    await ask(chat, start({ title: "Wait", prompt: "SLEEP 97602", model: "sol" }));
+    await until(() => chat.status(2).includes("Now:"), "the second task to run");
+    const [done, running] = [idOf(1), idOf(2)];
+
+    const answer = await ask(chat, `TOOL archive_tasks {"tasks":["${done}","${running}","nope"]}`);
+    assert.match(answer, new RegExp(`Archived \`${done}\``));
+    assert.match(answer, new RegExp(`\`${running}\` is still running`));
+    assert.match(answer, /There's no task `nope`/);
+    assert.deepEqual(chat.archived, ["thread-1"]);
+    assert.ok(chat.cards.every(({ buttons }) => !buttons.length)); // Its Review button is gone.
+    assert.match(await chat.command("archive", { task: "all" }), /no finished threads/);
+    assert.match(await chat.command("archive"), /Say which tasks/);
+
+    assert.match(await chat.command("stop", { task: running }), /Stopping/);
+    await until(() => chat.said(2).includes("⏹️"), "the stop");
+    // Writing in it opens it again, so it can be archived again.
+    await chat.reply("thread-1", "WRITE b.txt");
+    await until(() => chat.said().includes("Wrote b.txt"), "the follow-up");
+    await until(() => chat.status().includes("· done"), "the end");
+    chat.threads.delete("thread-2"); // As if you had deleted it.
+    const all = await chat.command("archive", { task: "all" });
+    assert.match(all, new RegExp(`Archived \`${done}\`\\.[^]*\`${running}\` no longer exists`));
+    assert.deepEqual(chat.archived, ["thread-1", "thread-1"]);
+  });
+
+  it("archives a thread from inside it, after answering", async (t) => {
+    const { chat } = await withBrain(t);
+    await ask(chat, start());
+    await until(() => chat.said().includes("Branch"), "the task to finish");
+    await until(() => chat.status().includes("· done"), "the end");
+    assert.match(await chat.command("archive", {}, { channelId: "thread-1" }), /Archiving this thread/);
+    assert.deepEqual(chat.archived, []);
+    await until(() => chat.archived.length === 1, "the archiving");
+  });
+
   it("answers only you, and only in its channel", async (t) => {
     const { chat } = await withBrain(t);
     await chat.reply("main", "SAY hello", { userId: "stranger" });

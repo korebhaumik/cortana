@@ -31,6 +31,10 @@ export const TOOLS = {
     input: z.object({}),
   },
   stop_task: { description: "Stops a queued or running task.", input: z.object({ task: taskId }) },
+  archive_tasks: {
+    description: "Closes the Discord threads of finished tasks. Branches and work are kept, and writing in a thread opens it again. Only when the user asks for it.",
+    input: z.object({ tasks: z.array(z.string()).min(1).describe('Task IDs, or ["all"] for every finished task') }),
+  },
   remember: {
     description: "Saves one lasting fact.",
     input: z.object({ fact: z.string().describe(`One short sentence, under ${MAX_FACT_LENGTH} characters`) }),

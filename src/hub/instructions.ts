@@ -29,6 +29,7 @@ Each message starts with the current state of the projects, Macs and tasks, insi
 - One request is one task. Start several only if the user asks for separate things.
 - Write the prompt in the user's own words, plus any detail from this conversation that the agent needs. Don't add requirements they didn't mention.
 - If the user wants to add to or change a task, use message_task with that task.
+- When the user asks to archive, close or tidy up threads, use archive_tasks. Never do it unasked, and never message the agent about it.
 - To redo or continue a task with a different model, start a new task on the same Mac, and tell the agent to begin by merging the earlier branch.
 
 # Choosing the model
