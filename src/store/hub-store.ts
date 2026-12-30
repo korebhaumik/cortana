@@ -34,6 +34,8 @@ export interface HubTask {
   waits: number | null;
   /** You were reminded of that. */
   nudged: number;
+  /** When it last ended by itself, in milliseconds. */
+  ended: number | null;
 }
 
 export type TaskKind = "light" | "heavy" | "review";
@@ -87,6 +89,7 @@ const ADDED: [string, string, string][] = [
   ["tasks", "resumes", "INTEGER"],
   ["tasks", "waits", "INTEGER"],
   ["tasks", "nudged", "INTEGER NOT NULL DEFAULT 0"],
+  ["tasks", "ended", "INTEGER"],
   ["hosts", "standby", "INTEGER NOT NULL DEFAULT 0"],
   ["hosts", "address", "TEXT"],
 ];
@@ -97,7 +100,7 @@ export class HubStore {
     this.#db = openDatabase(path, SCHEMA, ADDED);
   }
 
-  add(task: Omit<HubTask, "state" | "branch" | "last_seq" | "created_at" | "stopping" | "question" | "pr" | "archived" | "scheduled" | "resumes" | "waits" | "nudged"> & { scheduled?: string | undefined }): void {
+  add(task: Omit<HubTask, "state" | "branch" | "last_seq" | "created_at" | "stopping" | "question" | "pr" | "archived" | "scheduled" | "resumes" | "waits" | "nudged" | "ended"> & { scheduled?: string | undefined }): void {
     this.#db
       .prepare(
         `INSERT INTO tasks (id, project, host, prompt, model, reasoning, state, thread_id, status_id, created_at, kind, review_of, scheduled)
@@ -165,6 +168,11 @@ export class HubStore {
 
   setNudged(id: string): void {
     this.#db.prepare("UPDATE tasks SET nudged = 1 WHERE id = ?").run(id);
+  }
+
+  /** Tasks that ended since then and didn't go on. Reviews belong to the task they are about. */
+  endedSince(time: number): HubTask[] {
+    return this.#db.prepare("SELECT * FROM tasks WHERE ended >= ? AND review_of IS NULL ORDER BY ended").all(time) as unknown as HubTask[];
   }
 
   /** What waits for you, the longest first. A review speaks through the task it is about, except for its questions. */
@@ -246,12 +254,12 @@ export class HubStore {
   /** One that ended waits for you, unless you stopped it yourself. */
   setState(id: string, state: TaskState, branch?: string): void {
     const waits = state === "done" || state === "failed" || state === "interrupted" ? Date.now() : null;
-    this.#db.prepare("UPDATE tasks SET state = ?, branch = coalesce(?, branch), waits = ?, nudged = 0 WHERE id = ?").run(state, branch ?? null, waits, id);
+    this.#db.prepare("UPDATE tasks SET state = ?1, branch = coalesce(?2, branch), waits = ?3, ended = ?3, nudged = 0 WHERE id = ?4").run(state, branch ?? null, waits, id);
   }
 
   /** Waits until then, in milliseconds. */
   setWaiting(id: string, until: number): void {
-    this.#db.prepare("UPDATE tasks SET state = 'waiting', resumes = ?, waits = NULL WHERE id = ?").run(until, id);
+    this.#db.prepare("UPDATE tasks SET state = 'waiting', resumes = ?, waits = NULL, ended = NULL WHERE id = ?").run(until, id);
   }
 
   hosts(): Host[] {

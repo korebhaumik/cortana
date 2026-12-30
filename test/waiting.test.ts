@@ -1,5 +1,10 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, it } from "node:test";
+import { Waiting } from "../src/hub/waiting.ts";
+import { HubStore } from "../src/store/hub-store.ts";
 import { onGitHub, PR_URL } from "./github.ts";
 import { setUp, until, type FakeChat } from "./helpers.ts";
 
@@ -82,6 +87,26 @@ describe("what waits on you", { concurrency: 5 }, () => {
     await chat.choose(1, "Red");
     await until(() => chat.alerts.length === 2, "the reminder about the result");
     assert.match(chat.alerts[1]!, /^⏳ These have been waiting/);
+  });
+
+  it("leaves the rest to a regular brief, but still reminds you of a question", async (t) => {
+    const dir = mkdtempSync(join(tmpdir(), "cortana-waiting-"));
+    const store = new HubStore(join(dir, "hub.db"));
+    const alerts: string[] = [];
+    const list = new Waiting({ store, pulls: async () => [], alert: async (text) => void alerts.push(text), hasBrief: () => true, redact: (text) => text, mayAct: () => true, act: (work) => work(), log: () => {}, everyMs: 20, questionMs: 0, restMs: 0 });
+    t.after(async () => {
+      await list.close();
+      store.close();
+      rmSync(dir, { recursive: true });
+    });
+    for (const id of ["aaaaaa", "bbbbbb"]) store.add({ id, project: "demo", host: "air", prompt: id, model: "haiku", reasoning: "medium", kind: "light", review_of: null, thread_id: id, status_id: id });
+    store.setState("aaaaaa", "done");
+    store.setQuestion("bbbbbb", "q");
+    list.start();
+    await until(() => alerts.length > 0, "the reminder");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.equal(alerts.length, 1);
+    assert.match(alerts[0]!, /bbbbbb/);
   });
 
   it("asks you about a review, and is done when you leave it at that", async (t) => {

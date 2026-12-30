@@ -87,6 +87,7 @@ Sonnet and OpenCode run only when you name them.
 | `/brain [model] [reasoning]` | Shows or changes the model Cortana itself runs on. `reset` goes back to Opus, medium. |
 | `/schedules [cancel]` | Shows planned reminders, research and tasks, or cancels one by its ID |
 | `/waiting [clear]` | Shows what needs you, or takes tasks off that list by their IDs, or `all` |
+| `/brief` | Shows the last 24 hours, what needs you and what is next |
 | `/memory` | Shows what Cortana remembers |
 | `/forget fact` | Removes a fact, by its number or some of its words |
 | `/status` | Shows connected hosts and recent tasks |
@@ -114,16 +115,18 @@ Sonnet and OpenCode run only when you name them.
 - "check every morning if a new Bun version is out, only tell me if there is one" stays quiet until there's news. If it keeps failing, you hear so once a day.
 - "every weekday night, update the scratch dependencies" starts a normal task, with its own thread and draft pull request, and says in the alerts channel how it ended.
 
+- "send me a brief every weekday at 8" posts how many tasks ended since the last one, what needs you, what is running and planned, and how much of your plans is used. "Give me a brief" shows it now, in Cortana's channel. It is put together without a model, so it uses none of your plan. It doesn't cover news, email or a calendar.
+
 Things can repeat hourly, daily, on weekdays, weekly or monthly, in the local time of the Mac that runs the hub. "Tonight" means 02:00 unless you say otherwise. Each research run and task uses your plan, so don't repeat them more often than you need.
 
 - **To set up the channel,** add `ALERTS_CHANNEL_ID=...` to `.env`, or use `cortana discord --alerts ID`, on each Mac that may run the hub. The bot must be able to see it and write there. Then restart the hub. Without it, or if it can't be reached, alerts go to Cortana's channel. Warnings about sign-ins and new versions go there too.
-- **If the hub was off or asleep,** a missed reminder or check happens once when it's back, and says when it was due. A task that is over an hour late doesn't start, and you're told.
+- **If the hub was off or asleep,** a missed reminder, check or brief happens once when it's back, and says when it was due. A task that is over an hour late doesn't start, and you're told.
 - **Write to Cortana in its own channel.** It doesn't read the alerts channel, and it doesn't see what research found, even in its own channel. Paste what you want to talk about, or ask it to research your follow-up question.
 
 **What needs you.** Ask "is anything waiting on me?" or use `/waiting`. It lists agents' questions, tasks that failed or were interrupted, open draft pull requests and other finished work, with links to their threads.
 
 - **Something leaves the list** when you go on with it in its thread, merge or close its pull request, archive it, or use `/waiting clear`. Discord doesn't tell Cortana what you have read. Questions stay until you answer or dismiss them.
-- **You are reminded once** in the alerts channel: with a ping after 2 hours for a question, and without one after 2 days for the rest.
+- **You are reminded once** in the alerts channel: with a ping after 2 hours for a question, and without one after 2 days for the rest. If you get a regular brief, that already shows the rest, so only questions are repeated.
 - **Pull requests** are checked by the Mac that opened them, so it must be connected. If GitHub can't be asked, the list says so.
 - Work that finished before this was added isn't listed.
 

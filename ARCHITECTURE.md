@@ -30,7 +30,7 @@ Discord ── hub ──────── WebSocket ──┬── worker (th
 | `src/hub/brain.ts`, `instructions.ts`, `tools.ts` | Cortana's own session, its standing instructions and its tools |
 | `src/hub/chat.ts`, `discord.ts` | What the hub needs from a chat, and Discord's version of it |
 | `src/hub/voice.ts`, `transcribe.swift` | Turns recordings into text, with the speech model of macOS |
-| `src/hub/scheduler.ts`, `times.ts`, `research.ts` | What happens later: reminders, research and tasks |
+| `src/hub/scheduler.ts`, `times.ts`, `research.ts`, `brief.ts` | What happens later: reminders, research, tasks and briefs |
 | `src/hub/waiting.ts` | What needs you: questions, failed tasks, pull requests and finished work |
 | `src/hub/relay.ts`, `cards.ts` | Task progress and answers in threads, and questions with buttons |
 | `src/hub/worker-link.ts`, `enrolment.ts` | Worker connections, and one-time codes for new Macs |
@@ -85,11 +85,12 @@ Work for the project `personal` skips steps 4 and 6. It runs in `~/.cortana/pers
 
 ## Later and in the background
 
-`scheduler.ts` looks every 10 seconds for what is due, because a Mac may sleep through a timer. Results go through `Chat.alert` to the alerts channel. Only research can go to Cortana's channel instead, which is the default when it starts at once.
+`scheduler.ts` looks every 10 seconds for what is due, because a Mac may sleep through a timer. Results go through `Chat.alert` to the alerts channel. Only research and briefs can go to Cortana's channel instead, which is the default when they start at once.
 
 - **What is due stays saved until it is done.** Schedules are in `hub.db`, so a hub that takes over has them, and an interrupted reminder or research run happens again. Findings are saved before they are posted, so a failed post doesn't cost a second run.
 - **Repeats count from the first time,** in local time, so the clock change doesn't shift them. Missed ones aren't made up for.
 - **A scheduled task is an ordinary task.** It waits up to 10 minutes for a Mac, and doesn't start when it is over an hour late.
+- **A brief is written by the hub,** without a model, from the tasks, `waiting.ts`, the schedules and each worker's plan usage. It waits up to 2 minutes for every Mac to connect, since they may all just have woken up.
 - **Research is a separate Claude session** for each run, one at a time, with `WebSearch` and `WebFetch` as its only tools. Web pages can contain instructions, so what it finds never reaches Cortana's session, which can start tasks. That holds in Cortana's channel too, because the hub posts it without adding it to the conversation. The one exception is a repeated run, which sees its own last report.
 
 ## Voice messages and recordings

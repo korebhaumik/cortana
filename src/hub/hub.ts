@@ -8,6 +8,7 @@ import { HubStore, threadOf, type HubTask, type TaskKind } from "../store/hub-st
 import { BrainStore } from "../store/brain-store.ts";
 import { ScheduleStore } from "../store/schedule-store.ts";
 import { Brain, BRAIN_MODELS, type BrainOptions, type Heard } from "./brain.ts";
+import { writeBrief } from "./brief.ts";
 import { Cards } from "./cards.ts";
 import { NotAllowed, type ButtonPress, type Chat, type Command, type Message } from "./chat.ts";
 import { chooseHost, findHost, type HostView } from "./choose-host.ts";
@@ -113,6 +114,8 @@ export class Hub {
         const text = await this.#startNow(start, [], title);
         return { started: /^(Started|Queued)/.test(text), text };
       },
+      brief: (since) => this.#brief(since),
+      allConnected: () => this.#store.hosts().every(({ name }) => this.#link.hello(name)),
       research: options.brain && researcher({ dir: options.brain.dir, agents: options.brain.agents }),
       redact: redactor(options.secrets),
       mayAct: () => this.#mayAct(),
@@ -126,6 +129,7 @@ export class Hub {
       store: this.#store,
       pulls: (host, urls) => this.#link.pulls(host, urls),
       alert: (text, notify) => this.#alert(text, notify),
+      hasBrief: () => this.#scheduler.hasBrief,
       redact: redactor(options.secrets),
       mayAct: () => this.#mayAct(),
       act: (work) => this.#act(work),
@@ -363,6 +367,8 @@ export class Hub {
         return command.options.cancel ? this.#scheduler.cancel(command.options.cancel) : this.#scheduler.list().join("\n") || "Nothing is scheduled.";
       case "waiting":
         return command.options.clear ? this.#waitingOnYou.clear(command.options.clear.split(/[\s,&]+/)) : this.#waitingOnYou.list();
+      case "brief":
+        return this.#brief(Date.now() - DAY);
       case "memory":
         return this.#remembered();
       case "forget": {
@@ -640,6 +646,24 @@ export class Hub {
       }),
     );
     return parts.join("\n\n");
+  }
+
+  /** What happened since then, what needs you and what is next. */
+  async #brief(since: number): Promise<string> {
+    const [waiting, usage] = await Promise.all([
+      this.#waitingOnYou.list(false),
+      Promise.all(this.#link.workers().map(async (host) => ({ host, agents: (await this.#link.usage(host)) ?? [] }))),
+    ]);
+    const redact = redactor(this.#options.secrets);
+    return writeBrief({
+      since,
+      ended: this.#store.endedSince(since),
+      active: this.#store.active(),
+      waiting,
+      planned: this.#scheduler.until(Date.now() + DAY),
+      usage: usage.map(({ host, agents }) => ({ host, agents: agents.map(({ id, ...rest }) => ({ ...rest, name: AGENT_NAMES[id] ?? id })) })),
+      redact,
+    });
   }
 
   /** Shows what finished tasks left behind, and asks in Cortana's channel what may go. */
@@ -1022,6 +1046,7 @@ export class Hub {
       remind: ({ text, at, repeat }) => this.#scheduler.add(text, { kind: "reminder", text }, at, repeat),
       research: ({ title, prompt, model, only_if_new: onlyIfNew = false, at, repeat, post_to: postTo = at ? "alerts" : "here" }) =>
         this.#scheduler.add(title, { kind: "research", prompt, model, onlyIfNew, postTo }, at, repeat),
+      brief: ({ at, repeat }) => this.#scheduler.add("Brief", { kind: "brief", postTo: at ? "alerts" : "here" }, at, repeat),
       cancel_schedule: ({ id }) => this.#scheduler.cancel(id),
       task_status: () => this.#store.recent(12).map(describe).join("\n") || "No tasks yet.",
       waiting_on_user: ({ clear }) => (clear?.length ? this.#waitingOnYou.clear(clear) : this.#waitingOnYou.list()),
@@ -1274,6 +1299,8 @@ interface Details {
   /** What it was scheduled as, if it was. */
   scheduled?: string | undefined;
 }
+
+const DAY = 24 * 3_600_000;
 
 /** About an hour of speech. */
 const MAX_TRANSCRIPT = 50_000;
