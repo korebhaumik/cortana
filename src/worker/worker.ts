@@ -9,6 +9,7 @@ import { WorkerStore } from "../store/worker-store.ts";
 import type { Fetch } from "./files.ts";
 import { hubUrl as urlOf } from "../network.ts";
 import { readPower } from "./power.ts";
+import { pullStates } from "./pull-request.ts";
 import { Runner } from "./runner.ts";
 
 const CHECK_AGENTS_MS = 10 * 60_000;
@@ -236,6 +237,9 @@ export class Worker {
         break;
       case "clean":
         void this.#reply(message.id, async () => ({ type: "cleaned", id: message.id, ...(await this.#runner.clean(message.survey, message.what)) }));
+        break;
+      case "pulls":
+        void this.#reply(message.id, async () => ({ type: "pulls", id: message.id, states: await pullStates(message.urls, this.#options.gh) }));
         break;
       case "usage":
         void this.#reportUsage(message.id);

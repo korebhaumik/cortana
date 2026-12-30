@@ -30,6 +30,10 @@ export interface HubTask {
   scheduled: string | null;
   /** When it goes on, in milliseconds, while it waits for a plan's limit. */
   resumes: number | null;
+  /** Since when it waits for you, in milliseconds. */
+  waits: number | null;
+  /** You were reminded of that. */
+  nudged: number;
 }
 
 export type TaskKind = "light" | "heavy" | "review";
@@ -81,6 +85,8 @@ const ADDED: [string, string, string][] = [
   ["tasks", "archived", "INTEGER NOT NULL DEFAULT 0"],
   ["tasks", "scheduled", "TEXT"],
   ["tasks", "resumes", "INTEGER"],
+  ["tasks", "waits", "INTEGER"],
+  ["tasks", "nudged", "INTEGER NOT NULL DEFAULT 0"],
   ["hosts", "standby", "INTEGER NOT NULL DEFAULT 0"],
   ["hosts", "address", "TEXT"],
 ];
@@ -91,7 +97,7 @@ export class HubStore {
     this.#db = openDatabase(path, SCHEMA, ADDED);
   }
 
-  add(task: Omit<HubTask, "state" | "branch" | "last_seq" | "created_at" | "stopping" | "question" | "pr" | "archived" | "scheduled" | "resumes"> & { scheduled?: string | undefined }): void {
+  add(task: Omit<HubTask, "state" | "branch" | "last_seq" | "created_at" | "stopping" | "question" | "pr" | "archived" | "scheduled" | "resumes" | "waits" | "nudged"> & { scheduled?: string | undefined }): void {
     this.#db
       .prepare(
         `INSERT INTO tasks (id, project, host, prompt, model, reasoning, state, thread_id, status_id, created_at, kind, review_of, scheduled)
@@ -139,7 +145,37 @@ export class HubStore {
   }
 
   setQuestion(id: string, question: string | null): void {
-    this.#db.prepare("UPDATE tasks SET question = ? WHERE id = ?").run(question, id);
+    this.#db
+      .prepare(
+        `UPDATE tasks SET question = ?1, nudged = CASE WHEN ?1 IS NULL THEN nudged ELSE 0 END,
+           waits = CASE WHEN ?1 IS NOT NULL THEN ?2 WHEN state IN ('queued', 'running', 'waiting') THEN NULL ELSE waits END WHERE id = ?3`,
+      )
+      .run(question, Date.now(), id);
+  }
+
+  /** From now on it waits for you. */
+  setWaitsForYou(id: string): void {
+    this.#db.prepare("UPDATE tasks SET waits = ?, nudged = 0 WHERE id = ?").run(Date.now(), id);
+  }
+
+  /** You dealt with it, unless it went on and waits again since then. */
+  stopWaiting(id: string, since: number): void {
+    this.#db.prepare("UPDATE tasks SET waits = NULL WHERE id = ? AND waits = ?").run(id, since);
+  }
+
+  setNudged(id: string): void {
+    this.#db.prepare("UPDATE tasks SET nudged = 1 WHERE id = ?").run(id);
+  }
+
+  /** What waits for you, the longest first. A review speaks through the task it is about, except for its questions. */
+  waitingOnYou(): HubTask[] {
+    return this.#db
+      .prepare(
+        `SELECT * FROM tasks AS task WHERE waits IS NOT NULL AND archived = 0 AND (review_of IS NULL OR question IS NOT NULL)
+           AND NOT EXISTS (SELECT 1 FROM tasks WHERE review_of = task.id AND state IN ('queued', 'running', 'waiting'))
+         ORDER BY waits, rowid`,
+      )
+      .all() as unknown as HubTask[];
   }
 
   /** Keeps an answer until the host confirms it, in case the link is down. */
@@ -207,13 +243,15 @@ export class HubStore {
       .all(limit) as unknown as HubTask[];
   }
 
+  /** One that ended waits for you, unless you stopped it yourself. */
   setState(id: string, state: TaskState, branch?: string): void {
-    this.#db.prepare("UPDATE tasks SET state = ?, branch = coalesce(?, branch) WHERE id = ?").run(state, branch ?? null, id);
+    const waits = state === "done" || state === "failed" || state === "interrupted" ? Date.now() : null;
+    this.#db.prepare("UPDATE tasks SET state = ?, branch = coalesce(?, branch), waits = ?, nudged = 0 WHERE id = ?").run(state, branch ?? null, waits, id);
   }
 
   /** Waits until then, in milliseconds. */
   setWaiting(id: string, until: number): void {
-    this.#db.prepare("UPDATE tasks SET state = 'waiting', resumes = ? WHERE id = ?").run(until, id);
+    this.#db.prepare("UPDATE tasks SET state = 'waiting', resumes = ?, waits = NULL WHERE id = ?").run(until, id);
   }
 
   hosts(): Host[] {

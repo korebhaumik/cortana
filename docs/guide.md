@@ -77,7 +77,7 @@ Cortana picks the model and the Mac, opens a thread, and gives its reason in one
 
 Sonnet and OpenCode run only when you name them.
 
-**Cortana's own session** runs in Claude Code on the hub's Mac, on Opus at medium reasoning, and uses your Claude plan. It can only start, message, stop and list tasks, plan things for later, start web research, look up your plan usage, and save facts. It starts a clean session after 40 messages or 6 idle hours and carries a short summary over. If it stops working, it tells you why and offers another model, and the commands below still work.
+**Cortana's own session** runs in Claude Code on the hub's Mac, on Opus at medium reasoning, and uses your Claude plan. It can only start, message, stop and list tasks, plan things for later, start web research, look up your plan usage and what needs you, and save facts. It starts a clean session after 40 messages or 6 idle hours and carries a short summary over. If it stops working, it tells you why and offers another model, and the commands below still work.
 
 **Its memory** is `~/.cortana/memory.md`: up to 60 short facts, which you can also edit by hand. It also keeps the last 20 messages. Removing a fact doesn't remove messages that mention it, so those fade out as you keep talking.
 
@@ -86,6 +86,7 @@ Sonnet and OpenCode run only when you name them.
 | `/task project prompt [model] [reasoning] [host]` | Starts a task and opens a thread. Defaults to Opus at medium reasoning. Part of a host's name is enough, such as `mini`. |
 | `/brain [model] [reasoning]` | Shows or changes the model Cortana itself runs on. `reset` goes back to Opus, medium. |
 | `/schedules [cancel]` | Shows planned reminders, research and tasks, or cancels one by its ID |
+| `/waiting [clear]` | Shows what needs you, or takes tasks off that list by their IDs, or `all` |
 | `/memory` | Shows what Cortana remembers |
 | `/forget fact` | Removes a fact, by its number or some of its words |
 | `/status` | Shows connected hosts and recent tasks |
@@ -118,6 +119,13 @@ Things can repeat hourly, daily, on weekdays, weekly or monthly, in the local ti
 - **To set up the channel,** add `ALERTS_CHANNEL_ID=...` to `.env`, or use `cortana discord --alerts ID`, on each Mac that may run the hub. The bot must be able to see it and write there. Then restart the hub. Without it, or if it can't be reached, alerts go to Cortana's channel. Warnings about sign-ins and new versions go there too.
 - **If the hub was off or asleep,** a missed reminder or check happens once when it's back, and says when it was due. A task that is over an hour late doesn't start, and you're told.
 - **Write to Cortana in its own channel.** It doesn't read the alerts channel, and it doesn't see what research found, even in its own channel. Paste what you want to talk about, or ask it to research your follow-up question.
+
+**What needs you.** Ask "is anything waiting on me?" or use `/waiting`. It lists agents' questions, tasks that failed or were interrupted, open draft pull requests and other finished work, with links to their threads.
+
+- **Something leaves the list** when you go on with it in its thread, merge or close its pull request, archive it, or use `/waiting clear`. Discord doesn't tell Cortana what you have read. Questions stay until you answer or dismiss them.
+- **You are reminded once** in the alerts channel: with a ping after 2 hours for a question, and without one after 2 days for the rest.
+- **Pull requests** are checked by the Mac that opened them, so it must be connected. If GitHub can't be asked, the list says so.
+- Work that finished before this was added isn't listed.
 
 **Voice messages.** Send one in Cortana's channel or in a task's thread, and it counts as if you had typed it. The reply starts with what was heard, so you can correct it. Speech is turned into text on the Mac that runs the hub, by macOS itself, so the recording isn't sent to any other service.
 

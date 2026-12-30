@@ -21,6 +21,7 @@ import { State } from "./state.ts";
 import { clip, plain, redactor, space, split, withoutLocalLinks } from "./text.ts";
 import { writeTime } from "./times.ts";
 import type { TaskRequest, ToolHandlers, ToolInput } from "./tools.ts";
+import { Waiting } from "./waiting.ts";
 import { isRecording, type Transcribe } from "./voice.ts";
 import { hashKey, WorkerLink } from "./worker-link.ts";
 
@@ -42,6 +43,8 @@ export interface HubOptions {
   scheduleEveryMs?: number;
   /** How long a scheduled task waits for a Mac to connect. */
   scheduleRetryMs?: number;
+  /** How often to look for what has waited for you too long, and how long that is for questions and the rest. */
+  nudges?: { everyMs: number; questionMs: number; restMs: number };
   /** Writes down what is said in a recording. Without it, Cortana can't listen to any. */
   transcribe?: Transcribe;
   /** Looks for a new version of Claude's adapter. Without it, nobody is told. */
@@ -72,6 +75,7 @@ export class Hub {
   readonly #memory: Memory;
   readonly #schedules: ScheduleStore;
   readonly #scheduler: Scheduler;
+  readonly #waitingOnYou: Waiting;
   readonly #enrolment = new Enrolment();
   #link!: WorkerLink;
   #brain: Brain | undefined;
@@ -118,6 +122,16 @@ export class Hub {
       everyMs: options.scheduleEveryMs,
       retryMs: options.scheduleRetryMs,
     });
+    this.#waitingOnYou = new Waiting({
+      store: this.#store,
+      pulls: (host, urls) => this.#link.pulls(host, urls),
+      alert: (text, notify) => this.#alert(text, notify),
+      redact: redactor(options.secrets),
+      mayAct: () => this.#mayAct(),
+      act: (work) => this.#act(work),
+      log: options.log ?? (() => {}),
+      ...options.nudges,
+    });
     this.#state = new State(options.database, options.memory);
     this.standbys = new Standbys(this.#state, options.copyEveryMs ?? 2000, (host, address) => {
       this.#store.setAddress(host, address);
@@ -156,6 +170,7 @@ export class Hub {
     for (const { name } of hub.#store.hosts()) hub.#lost(name); // Until each one connects.
     if (options.brain) await hub.#startBrain(options.brain);
     hub.#scheduler.start();
+    hub.#waitingOnYou.start();
     if (options.adapter) {
       void hub.#checkAdapter();
       hub.#looking = setInterval(() => void hub.#checkAdapter(), options.checkAdapterMs ?? 24 * 3_600_000);
@@ -193,6 +208,7 @@ export class Hub {
     for (const timer of this.#missing.values()) clearTimeout(timer);
     this.#link.pause();
     await this.#scheduler.close();
+    await this.#waitingOnYou.close();
     await this.#brain?.close();
     await this.#relay.settle();
     await this.#options.chat.stop();
@@ -345,6 +361,8 @@ export class Hub {
         return this.#changeBrain(command.options);
       case "schedules":
         return command.options.cancel ? this.#scheduler.cancel(command.options.cancel) : this.#scheduler.list().join("\n") || "Nothing is scheduled.";
+      case "waiting":
+        return command.options.clear ? this.#waitingOnYou.clear(command.options.clear.split(/[\s,&]+/)) : this.#waitingOnYou.list();
       case "memory":
         return this.#remembered();
       case "forget": {
@@ -460,6 +478,10 @@ export class Hub {
         }
         return "Handing it over.";
       }
+      case "close":
+        // You have seen its result and its review. A pull request still needs you.
+        if (!task.pr && task.waits) this.#store.stopWaiting(task.id, task.waits);
+        return "Closed.";
       case "stop":
         return this.#stopTask(task);
       default:
@@ -784,6 +806,7 @@ export class Hub {
         if (await this.#relay.archive(task)) done.push(task.id);
         else lines.push(`The thread of \`${task.id}\` no longer exists, so there was nothing to archive.`);
         this.#store.setArchived(task.id, true);
+        if (task.waits) this.#store.stopWaiting(task.id, task.waits);
       } catch (error) {
         lines.push(`Discord didn't let me archive \`${task.id}\`: ${plain(error instanceof Error ? error.message : "unknown error")}`);
       }
@@ -1001,6 +1024,7 @@ export class Hub {
         this.#scheduler.add(title, { kind: "research", prompt, model, onlyIfNew, postTo }, at, repeat),
       cancel_schedule: ({ id }) => this.#scheduler.cancel(id),
       task_status: () => this.#store.recent(12).map(describe).join("\n") || "No tasks yet.",
+      waiting_on_user: ({ clear }) => (clear?.length ? this.#waitingOnYou.clear(clear) : this.#waitingOnYou.list()),
       plan_usage: () => this.#usage(),
       stop_task: ({ task: id }) => withTask(id, (task) => this.#stopTask(task)),
       archive_tasks: ({ tasks }) => this.#archive(tasks),
@@ -1195,7 +1219,9 @@ export class Hub {
       this.#offerReview(task);
     }
     const author = task.review_of ? this.#store.get(task.review_of) : undefined;
-    if (author) this.#offerRevision(author, event.text);
+    if (!author) return;
+    if (!isActive(author.state)) this.#store.setWaitsForYou(author.id); // You decide what happens with the review.
+    this.#offerRevision(author, event.text);
   }
 
   /** Sorts out what this hub and the worker know differently, after a dropped link or a move of the hub. */

@@ -109,6 +109,8 @@ export const toWorker = z.discriminatedUnion("type", [
   z.object({ type: z.literal("survey"), id: z.string() }),
   /** Removes what that survey found, except for what has changed since. */
   z.object({ type: z.literal("clean"), id: z.string(), survey: z.string(), what: leftover }),
+  /** Asks what became of pull requests that this host opened. */
+  z.object({ type: z.literal("pulls"), id: z.string(), urls: z.array(z.string().regex(/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/)) }),
 ]);
 export type ToWorker = z.input<typeof toWorker>;
 
@@ -189,6 +191,13 @@ export type Survey = Omit<z.infer<typeof survey>, "type" | "id">;
 const cleaned = z.object({ type: z.literal("cleaned"), id: z.string(), removed: z.number(), kept });
 export type Cleaned = Omit<z.infer<typeof cleaned>, "type" | "id">;
 
+const pullState = z.object({
+  url: z.string(),
+  /** When it was merged or closed, in milliseconds. Missing while it is open. */
+  ended: z.number().optional(),
+});
+export type PullState = z.infer<typeof pullState>;
+
 export const toHub = z.discriminatedUnion("type", [
   hello,
   condition,
@@ -196,6 +205,8 @@ export const toHub = z.discriminatedUnion("type", [
   z.object({ type: z.literal("usage"), id: z.string(), agents: z.array(agentUsage) }),
   survey,
   cleaned,
+  /** Only those that GitHub answered for. */
+  z.object({ type: z.literal("pulls"), id: z.string(), states: z.array(pullState) }),
 ]);
 export type ToHub = z.infer<typeof toHub>;
 

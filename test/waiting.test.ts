@@ -1,0 +1,96 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { onGitHub, PR_URL } from "./github.ts";
+import { setUp, until, type FakeChat } from "./helpers.ts";
+
+const ASK = `ASK ${JSON.stringify({ question_0: { type: "string", title: "Color", oneOf: [{ const: "Red", title: "Red" }] } })}`;
+const idOf = (chat: FakeChat, n = 1) => /`(\w{6})`/.exec(chat.status(n))![1]!;
+const waiting = (chat: FakeChat, clear?: string) => chat.command("waiting", clear ? { clear } : {});
+const NOTHING = "Nothing is waiting on you.";
+const soon = { everyMs: 50, questionMs: 100, restMs: 100 };
+
+describe("what waits on you", { concurrency: 5 }, () => {
+  it("lists a question until you answer it, and doesn't let you clear it", async (t) => {
+    const { chat } = await setUp(t);
+    assert.equal(await waiting(chat), NOTHING);
+    await chat.command("task", { project: "demo", prompt: ASK });
+    await until(() => chat.cards.length === 1, "the question");
+    assert.match(await waiting(chat), /^\*\*Waiting on you: 1\*\*\n❓ \*\*Questions\*\*\n- `\w{6}` ASK .* · <#thread-1> · <t:\d+:R>/);
+    assert.match(await waiting(chat, "all"), /needs an answer in <#thread-1>/);
+    await chat.choose(1, "Red");
+    await until(() => chat.said().includes("Got {"), "the answer");
+    assert.match(await waiting(chat), /Waiting on you: 1\*\*\n📬 \*\*Finished\*\*/);
+  });
+
+  it("lists finished work until you go on with it, archive it or clear it, but not what you stopped", async (t) => {
+    const { chat } = await setUp(t);
+    for (const n of [1, 2, 3]) {
+      await chat.command("task", { project: "demo", prompt: `SAY hi ${n}` });
+      await until(() => chat.said(n).includes("✅"), `task ${n}`);
+    }
+    assert.match(await waiting(chat), /Waiting on you: 3/);
+    assert.match(await waiting(chat, `${idOf(chat, 1)}, nope`), new RegExp(`Took \`${idOf(chat, 1)}\` off the list\\.\\n\`nope\` isn't on the list`));
+    await chat.command("archive", { task: idOf(chat, 2) });
+    const left = await waiting(chat);
+    assert.match(left, /Waiting on you: 1/);
+    assert.ok(left.includes(idOf(chat, 3)));
+
+    await chat.reply("thread-3", "HANG");
+    await until(() => chat.status(3).includes("running"), "the task to go on");
+    assert.equal(await waiting(chat), NOTHING);
+    await chat.command("stop", { task: idOf(chat, 3) });
+    await until(() => chat.status(3).includes("stopped"), "the stop");
+    assert.equal(await waiting(chat), NOTHING);
+  });
+
+  it("lists a draft pull request until it is merged", async (t) => {
+    const { chat, set, task } = await onGitHub(t);
+    await task("WRITE a.txt");
+    await until(() => chat.said().includes("Draft pull request"), "the pull request");
+    const shown = await waiting(chat);
+    assert.match(shown, /🔀 \*\*Draft pull requests\*\*/);
+    assert.ok(shown.includes(`<${PR_URL}>`), shown);
+    assert.doesNotMatch(shown, /couldn't check/);
+    set({ pr: "MERGED", closedAt: "2020-01-01T00:00:00Z" }); // Work that came after that was never published.
+    assert.match(await waiting(chat), /📬 \*\*Finished\*\*/);
+    set({ pr: "MERGED" });
+    assert.equal(await waiting(chat), NOTHING);
+    set({});
+    assert.equal(await waiting(chat), NOTHING);
+  });
+
+  it("says so when GitHub can't be asked, and only reminds you once it can", async (t) => {
+    const { chat, set, task } = await onGitHub(t, {}, undefined, { nudges: { ...soon, restMs: 1000 } });
+    await task("WRITE a.txt");
+    await until(() => chat.said().includes("Draft pull request"), "the pull request");
+    set({ down: true });
+    assert.match(await waiting(chat), /🔀 [^]*couldn't check every pull request/);
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    assert.deepEqual(chat.alerts, []);
+    set({});
+    await until(() => chat.alerts.length === 1, "the reminder");
+    assert.match(chat.alerts[0]!, /^⏳ These have been waiting/);
+  });
+
+  it("reminds you once, and pings only for a question", async (t) => {
+    const { chat } = await setUp(t, {}, undefined, { nudges: soon });
+    await chat.command("task", { project: "demo", prompt: ASK });
+    await until(() => chat.alerts.length === 1, "the reminder about the question");
+    assert.match(chat.alerts[0]!, /^🔔 ⏳ Still waiting for your answer:\n- `\w{6}`/);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    assert.equal(chat.alerts.length, 1);
+    await chat.choose(1, "Red");
+    await until(() => chat.alerts.length === 2, "the reminder about the result");
+    assert.match(chat.alerts[1]!, /^⏳ These have been waiting/);
+  });
+
+  it("asks you about a review, and is done when you leave it at that", async (t) => {
+    const { chat } = await setUp(t);
+    await chat.command("task", { project: "demo", prompt: "WRITE a.txt" });
+    await chat.choose(1, "Review");
+    await until(() => chat.cards.some(({ buttons }) => buttons.some(({ label }) => label === "Not now")), "the review");
+    assert.match(await waiting(chat), /Waiting on you: 1/);
+    await chat.choose(chat.cards.length, "Not now");
+    assert.equal(await waiting(chat), NOTHING);
+  });
+});

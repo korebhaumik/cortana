@@ -1,0 +1,157 @@
+import type { PullState } from "../protocol.ts";
+import { threadOf, type HubStore, type HubTask } from "../store/hub-store.ts";
+import { clip, plain } from "./text.ts";
+
+const HOUR = 3_600_000;
+/** More than this in one group is only counted. */
+const MAX_SHOWN = 10;
+
+export interface WaitingOptions {
+  store: HubStore;
+  /** What became of pull requests that a host opened. Undefined if it doesn't say. */
+  pulls(host: string, urls: string[]): Promise<PullState[] | undefined>;
+  alert(text: string, notify?: boolean): Promise<void>;
+  redact(text: string): string;
+  mayAct(): boolean;
+  /** Runs something that a move of the hub should wait for. */
+  act(work: () => Promise<void>): Promise<void>;
+  log(line: string): void;
+  /** How often to look for what has waited too long, and how long that is. */
+  everyMs?: number | undefined;
+  questionMs?: number | undefined;
+  restMs?: number | undefined;
+}
+
+type Kind = "question" | "broken" | "pull" | "finished";
+
+const GROUPS: Record<Kind, string> = {
+  question: "❓ **Questions**",
+  broken: "⚠️ **Failed or interrupted**",
+  pull: "🔀 **Draft pull requests**",
+  finished: "📬 **Finished**",
+};
+
+/** What needs you: questions, and finished work until you go on with it, merge it, archive it or clear it. */
+export class Waiting {
+  readonly #options: WaitingOptions;
+  #timer: NodeJS.Timeout | undefined;
+  #checking: Promise<void> | undefined;
+
+  constructor(options: WaitingOptions) {
+    this.#options = options;
+  }
+
+  start(): void {
+    this.#timer = setInterval(() => this.#check(), this.#options.everyMs ?? 10 * 60_000);
+  }
+
+  async close(): Promise<void> {
+    clearInterval(this.#timer);
+    await this.#checking;
+  }
+
+  async list(): Promise<string> {
+    const { tasks, unsure } = await this.#settle(this.#options.store.waitingOnYou());
+    if (!tasks.length) return "Nothing is waiting on you.";
+    return [
+      `**Waiting on you: ${tasks.length}**`,
+      this.#show(tasks),
+      ...(unsure.size ? ["I couldn't check every pull request, so some may already be merged or closed."] : []),
+      "Reply in a thread to go on with it. To take something off this list, use `/waiting clear`.",
+    ].join("\n");
+  }
+
+  /** Takes task IDs, or "all". A question stays, because its agent is still waiting. */
+  clear(ids: string[]): string {
+    const { store } = this.#options;
+    const wanted = ids.map((id) => id.trim().toLowerCase()).filter(Boolean);
+    const all = wanted.includes("all");
+    const known = store.waitingOnYou();
+    const cleared: string[] = [];
+    const problems: string[] = [];
+    for (const id of all ? known.map((task) => task.id) : new Set(wanted)) {
+      const task = known.find((each) => each.id === id);
+      if (!task) problems.push(`\`${id.replaceAll("`", "")}\` isn't on the list.`);
+      else if (task.question) problems.push(`\`${id}\` needs an answer in <#${threadOf(task)}>. Press **Dismiss** there if you don't want to give one.`);
+      else {
+        store.stopWaiting(id, task.waits!);
+        cleared.push(`\`${id}\``);
+      }
+    }
+    return [...(cleared.length ? [`Took ${cleared.join(", ")} off the list.`] : []), ...problems].join("\n") || "Nothing is waiting on you.";
+  }
+
+  #check(): void {
+    if (this.#checking || !this.#options.mayAct()) return;
+    this.#checking = this.#options
+      .act(() => this.#nudge())
+      .catch((error: unknown) => this.#options.log(`could not say what is waiting: ${error instanceof Error ? error.message : "unknown error"}`)) // Tried again next time.
+      .finally(() => (this.#checking = undefined));
+  }
+
+  /** Says once that something has waited for long. An agent can do nothing without its answer, so that pings you. */
+  async #nudge(): Promise<void> {
+    const { store, alert, mayAct, questionMs = 2 * HOUR, restMs = 48 * HOUR } = this.#options;
+    const old = store.waitingOnYou().filter((task) => !task.nudged && Date.now() - task.waits! >= (task.question ? questionMs : restMs));
+    const questions = old.filter((task) => task.question);
+    if (questions.length) {
+      await alert(`⏳ Still waiting for your answer:\n${this.#show(questions, false)}`, true);
+      for (const { id } of questions) store.setNudged(id);
+    }
+    const { tasks, unsure } = await this.#settle(old.filter((task) => !task.question));
+    const rest = tasks.filter(({ id }) => !unsure.has(id)); // It may be merged. Its Mac can say so later.
+    if (!rest.length || !mayAct()) return;
+    await alert(`⏳ These have been waiting on you for a while:\n${this.#show(rest)}\nTo take one off the list, use \`/waiting clear\`.`);
+    for (const { id } of rest) store.setNudged(id);
+  }
+
+  /** Drops tasks whose pull request you merged or closed. Those that couldn't be checked are `unsure`. */
+  async #settle(tasks: HubTask[]): Promise<{ tasks: HubTask[]; unsure: Set<string> }> {
+    const { store, pulls, mayAct } = this.#options;
+    const open = tasks.filter((task) => task.pr && !task.question);
+    const states = new Map<string, PullState>();
+    await Promise.all(
+      [...new Set(open.map(({ host }) => host))].map(async (host) => {
+        const urls = open.filter((task) => task.host === host).map(({ pr }) => pr!);
+        for (const state of (await pulls(host, urls)) ?? []) states.set(state.url, state);
+      }),
+    );
+    const unsure = new Set<string>();
+    for (const { id, pr, waits } of open) {
+      const state = states.get(pr!);
+      if (!state) unsure.add(id);
+      // What it did after that was never published, so it still needs you.
+      else if (state.ended && state.ended >= waits! && mayAct()) store.stopWaiting(id, waits!);
+    }
+    // Something may have changed while GitHub was asked.
+    const now = new Map(store.waitingOnYou().map((task) => [task.id, task]));
+    const left = tasks.flatMap(({ id }) => now.get(id) ?? []);
+    return { tasks: left.map((task) => (states.get(task.pr ?? "")?.ended ? { ...task, pr: null } : task)), unsure };
+  }
+
+  #show(tasks: HubTask[], titled = true): string {
+    return (Object.keys(GROUPS) as Kind[])
+      .flatMap((kind) => {
+        const group = tasks.filter((task) => kindOf(task) === kind);
+        if (!group.length) return [];
+        const more = group.length - MAX_SHOWN;
+        return [...(titled ? [GROUPS[kind]] : []), ...group.slice(0, MAX_SHOWN).map((task) => this.#line(task)), ...(more > 0 ? [`- and ${more} more`] : [])];
+      })
+      .join("\n");
+  }
+
+  #line(task: HubTask): string {
+    return [
+      `- \`${task.id}\` ${plain(clip(this.#options.redact(task.prompt), 80))}`,
+      `<#${threadOf(task)}>`,
+      ...(task.pr && !task.question ? [`<${task.pr}>`] : []),
+      `<t:${Math.round(task.waits! / 1000)}:R>`,
+    ].join(" · ");
+  }
+}
+
+function kindOf({ question, state, pr }: HubTask): Kind {
+  if (question) return "question";
+  if (state !== "done") return "broken";
+  return pr ? "pull" : "finished";
+}
