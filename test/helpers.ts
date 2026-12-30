@@ -107,7 +107,7 @@ export async function setUp(
 
   const chat = new FakeChat();
   const startHub = (port = 0) =>
-    Hub.start({ chat, owner: OWNER, port, local: { name: "air", key: KEY }, address: () => "127.0.0.1", secrets: [KEY], database: join(dir, "hub.db"), statusEveryMs: 10, ...hubOptions });
+    Hub.start({ chat, owner: OWNER, port, local: { name: "air", key: KEY }, address: () => "127.0.0.1", secrets: [KEY], database: join(dir, "hub.db"), memory: join(dir, "memory.md"), statusEveryMs: 10, ...hubOptions });
   const env = { chat, dir, repo, git, hub: await startHub(), startHub, worker: undefined as unknown as Worker, startWorker, secondMac };
   const others: Worker[] = [];
   /** A second Mac: its own folder, repository copy and key. It has not joined yet. */

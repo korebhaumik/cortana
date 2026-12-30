@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "node:test";
@@ -8,7 +8,8 @@ import { newest } from "../src/agents/profiles.ts";
 import { expiryWarning } from "../src/agents/readiness.ts";
 import { branchName } from "../src/branch-name.ts";
 import { discordFrom, Home } from "../src/config.ts";
-import { split } from "../src/hub/text.ts";
+import { Memory } from "../src/hub/memory.ts";
+import { redactor, split } from "../src/hub/text.ts";
 import { taskStart } from "../src/protocol.ts";
 
 it("names branches by the kind of change", () => {
@@ -75,6 +76,37 @@ it("takes Discord IDs from .env before saved ones", (t) => {
   assert.throws(() => discordFrom(undefined, file), /not valid/); // Only one of three is known.
   writeFileSync(file, "USER_ID=me\n");
   assert.throws(() => discordFrom(saved, file), /must be a Discord ID/);
+});
+
+it("keeps a short memory that you can edit", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "cortana-memory-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, "memory.md");
+  const secret = "k".repeat(64);
+  const memory = new Memory(file, redactor([secret]));
+  assert.deepEqual(memory.facts(), []);
+  assert.deepEqual(memory.add("- The board\n means tackle"), { saved: "The board means tackle" });
+  assert.match(JSON.stringify(memory.add("the board means TACKLE")), /already saved/);
+  assert.match(JSON.stringify(memory.add("x".repeat(201))), /too long/);
+  memory.add(`The key is ${secret}`);
+  assert.doesNotMatch(readFileSync(file, "utf8"), /kkkk/);
+  assert.equal(statSync(file).mode & 0o777, 0o600);
+
+  // Your own headings survive, and hand edits count at once.
+  writeFileSync(file, "# Mine\n\n- one apple\n## More\n* two apples\nthree pears\n");
+  assert.deepEqual(memory.facts(), ["one apple", "two apples", "three pears"]);
+  assert.match(JSON.stringify(memory.forget("apple")), /Several/);
+  assert.match(JSON.stringify(memory.forget("9")), /No saved fact/);
+  assert.deepEqual(memory.forget("2"), { forgot: "two apples" });
+  assert.deepEqual(memory.forget("PEARS"), { forgot: "three pears" });
+  assert.equal(readFileSync(file, "utf8"), "# Mine\n\n- one apple\n## More\n");
+
+  while ("saved" in memory.add(`fact ${memory.facts().length}`));
+  assert.equal(memory.facts().length, 60);
+  assert.match(JSON.stringify(memory.add("one more")), /full/);
+  writeFileSync(file, Array.from({ length: 80 }, (_, n) => `- ${n} ${"y".repeat(300)}`).join("\n"));
+  assert.equal(memory.forPrompt().split("\n").length, 60);
+  assert.ok(memory.forPrompt().length <= 60 * 203);
 });
 
 it("keeps settings private and does not overwrite them", (t) => {

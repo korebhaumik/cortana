@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { connected, disconnected, setUp, until } from "./helpers.ts";
@@ -224,6 +224,16 @@ describe("tasks", { concurrency: 4 }, () => {
     await until(() => chat.said().includes("⚠️ The worker shut down"), "the interruption");
     await chat.reply("thread-1", "WRITE after.txt");
     await until(() => chat.said().includes("Wrote after.txt"), "the task to continue");
+  });
+
+  it("shows and forgets what it remembers, only for you", async (t) => {
+    const { chat, dir } = await setUp(t);
+    assert.match(await chat.command("memory"), /haven't saved anything/);
+    writeFileSync(join(dir, "memory.md"), "- The board means tackle\n- Use helium for docs\n");
+    assert.match(await chat.command("memory"), /2 of 60[^]*1\. The board means tackle\n2\. Use helium/);
+    assert.match(await chat.command("forget", { fact: "1" }, { userId: "stranger" }), /someone else/);
+    assert.equal(await chat.command("forget", { fact: "board" }), "Forgot: The board means tackle");
+    assert.doesNotMatch(await chat.command("memory"), /board/);
   });
 
   it("refuses a worker with the wrong key", async (t) => {

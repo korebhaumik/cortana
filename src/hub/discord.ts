@@ -16,7 +16,7 @@ import {
 } from "discord.js";
 import { MODEL_NAMES } from "../agents/profiles.ts";
 import type { ButtonPress, Chat, Command, Message } from "./chat.ts";
-import { DISCORD_LIMIT, clip } from "./text.ts";
+import { DISCORD_LIMIT, clip, split } from "./text.ts";
 
 const REASONING = ["low", "medium", "high"];
 const choices = (values: string[]) => values.map((value) => ({ name: value, value }));
@@ -54,6 +54,11 @@ export const COMMANDS = [
         .setDescription("Revoke a host's access at once")
         .addStringOption(hostOption),
     ),
+  new SlashCommandBuilder().setName("memory").setDescription("Show what Cortana remembers"),
+  new SlashCommandBuilder()
+    .setName("forget")
+    .setDescription("Remove something Cortana remembers")
+    .addStringOption((o) => o.setName("fact").setDescription("Its number in /memory, or some of its words").setRequired(true)),
   new SlashCommandBuilder()
     .setName("stop")
     .setDescription("Stop a task")
@@ -162,7 +167,9 @@ export class DiscordChat implements Chat {
   ): Promise<void> {
     try {
       await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-      await interaction.editReply(clip(await handler(), DISCORD_LIMIT));
+      const [first = "Done.", ...rest] = split(await handler());
+      await interaction.editReply(first);
+      for (const part of rest) await interaction.followUp({ content: part, flags: MessageFlags.Ephemeral });
     } catch (error) {
       this.#log(`could not answer ${interaction.isButton() ? "a button" : `/${interaction.commandName}`}: ${nameOf(error)}`);
       await interaction.editReply("Something went wrong. Check the hub's log.").catch(() => {});
