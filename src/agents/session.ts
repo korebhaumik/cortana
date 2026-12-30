@@ -1,6 +1,7 @@
 import * as acp from "@agentclientprotocol/sdk";
 import type { AgentCommand } from "./commands.ts";
 import { startAgentProcess, type AgentProcess } from "./process.ts";
+import { answerForm, type Answer, type Question } from "./questions.ts";
 import { configure, type Applied, type Settings } from "./settings.ts";
 
 export interface OpenSession {
@@ -9,6 +10,8 @@ export interface OpenSession {
   settings: Settings;
   resumeId?: string | undefined;
   onUpdate(update: acp.SessionUpdate): void;
+  /** Passes on its questions. Without this, it can only ask in what it writes. */
+  ask?: ((question: Question) => Promise<Answer>) | undefined;
   /** Lets it read files and run commands that change nothing. */
   readOnly?: boolean;
   /** Turns a coding agent into one that can only use the tools of one server. */
@@ -42,7 +45,7 @@ export class AgentSession {
     this.canSteer = canSteer;
   }
 
-  static async open({ agent, cwd, settings, resumeId, onUpdate, only, readOnly }: OpenSession): Promise<AgentSession> {
+  static async open({ agent, cwd, settings, resumeId, onUpdate, only, readOnly, ask }: OpenSession): Promise<AgentSession> {
     const child = startAgentProcess(agent, cwd);
     const calls = new Map<string, acp.ToolCall>();
     const refusals = { count: 0 };
@@ -63,6 +66,7 @@ export class AgentSession {
           ? { outcome: { outcome: "selected", optionId: option.optionId } }
           : { outcome: { outcome: "cancelled" } };
       })
+      .onRequest(acp.methods.client.elicitation.create, ({ params }) => (ask ? answerForm(params, ask) : { action: "decline" }))
       .onNotification(acp.methods.client.session.update, ({ params }) => {
         const { update } = params;
         if (only && update.sessionUpdate === "tool_call") calls.set(update.toolCallId, update);
@@ -79,7 +83,7 @@ export class AgentSession {
       const init = await ctx.request(acp.methods.agent.initialize, {
         protocolVersion: acp.PROTOCOL_VERSION,
         clientInfo: { name: "cortana", version: "0.0.0" },
-        clientCapabilities: {},
+        clientCapabilities: ask ? { elicitation: { form: {} } } : {},
       });
       let id = resumeId;
       let options: acp.SessionConfigOption[];

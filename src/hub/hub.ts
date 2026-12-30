@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { MODEL_NAMES, profileFor, REVIEW_MODELS } from "../agents/profiles.ts";
 import { branchName } from "../branch-name.ts";
-import { PROTOCOL, type FinalState, type Hello, type JoinReply, type JoinRequest, type TaskEvent, type TaskStart } from "../protocol.ts";
+import { PROTOCOL, type AnswerMessage, type FinalState, type Hello, type JoinReply, type JoinRequest, type TaskEvent, type TaskStart } from "../protocol.ts";
 import { HubStore, threadOf, type HubTask, type TaskKind } from "../store/hub-store.ts";
 import { BrainStore } from "../store/brain-store.ts";
 import { Brain, BRAIN_MODELS, type BrainOptions } from "./brain.ts";
@@ -191,9 +191,12 @@ export class Hub {
     const action = this.#store.action(press.id, press.messageId);
     if (!action) return this.#cards.press(press);
     const task = this.#store.get(action.task_id);
+    if (task && action.kind === "type") return "Type your answer in this thread.";
     if (!task || !this.#store.closeActions(press.messageId)) return "That question is already closed.";
     this.#relay.closeOffer(task, press.messageId, `${action.text}\n**${action.label}**`);
     switch (action.kind) {
+      case "answer":
+        return this.#answer({ type: "answer", taskId: task.id, ...(JSON.parse(action.data) as { questionId: string; option?: number }) });
       case "review": {
         const answer = await this.#review(task.id);
         if (!/^(Started|Queued)/.test(answer)) this.#offerReview(task); // Its Mac may be back later.
@@ -213,15 +216,39 @@ export class Hub {
     }
   }
 
-  #offer(task: HubTask, text: string, buttons: { label: string; kind: string; data?: string }[]): void {
+  #offer(task: HubTask, text: string, buttons: { label: string; kind: string; data?: string }[], notify = false): void {
     const full = buttons.map((button) => ({ data: "", ...button, task_id: task.id }));
-    this.#relay.offer(task, text, full, (messageId, shown, actions) => this.#store.addActions(messageId, shown, actions));
+    this.#relay.offer(task, text, full, (messageId, shown, actions) => {
+      this.#store.addActions(messageId, shown, actions);
+      const { question } = this.#store.get(task.id)!;
+      if (task.question && question !== task.question) this.#retireOffers(task, "No longer needed"); // It closed before this was posted.
+    }, notify);
   }
 
   /** A review that broke off can be started again, unless you stopped it yourself. */
   #retryReview(review: HubTask, state: FinalState): void {
     const author = review.review_of ? this.#store.get(review.review_of) : undefined;
     if (author && state !== "stopped") this.#offerReview(author);
+  }
+
+  /** Shows an agent's question. Typing in the thread answers it too. */
+  #question(task: HubTask, { id: questionId, text, options, several }: Extract<TaskEvent, { kind: "question" }>): void {
+    const shown = options.slice(0, 20);
+    const lines = shown.map(({ label, description }) => `- **${plain(label)}**${description ? `: ${plain(clip(description, 200))}` : ""}`);
+    const how = several ? "Several can apply. Press one, or type the ones you want here." : shown.length ? "" : "Type your answer here.";
+    const answer = (label: string, option?: number) => ({ label, kind: "answer", data: JSON.stringify({ questionId, option }) });
+    this.#offer(
+      task,
+      [`❓ ${clip(text, 900)}`, ...lines, ...(how ? [how] : [])].join("\n"),
+      [...shown.map(({ label }, n) => answer(label, n)), ...(shown.length ? [{ label: "Other", kind: "type" }] : []), answer("Dismiss")],
+      true,
+    );
+  }
+
+  #answer(answer: AnswerMessage): string {
+    const task = this.#store.get(answer.taskId)!;
+    this.#store.addAnswer(answer);
+    return this.#link.send(task.host, answer) ? "Got it." : `${plain(task.host)} isn't connected. It gets your answer when it's back.`;
   }
 
   #offerReview(task: HubTask): void {
@@ -236,10 +263,10 @@ export class Hub {
   }
 
   /** Buttons about earlier work no longer fit once a task goes on. */
-  #retireOffers(task: HubTask): void {
+  #retireOffers(task: HubTask, why = "The task has moved on"): void {
     for (const { message_id, text } of this.#store.openMessages(task.id)) {
       this.#store.closeActions(message_id);
-      this.#relay.closeOffer(task, message_id, `${text}\n*The task has moved on.*`);
+      this.#relay.closeOffer(task, message_id, `${text}\n*${why}.*`);
     }
   }
 
@@ -421,6 +448,7 @@ export class Hub {
     for (const task of tasks) {
       if (announced) this.#relay.say(task, `${host} is back.`);
       if (task.stopping) this.#link.send(host, { type: "stop", taskId: task.id });
+      for (const answer of this.#store.answersFor(task.id)) this.#link.send(host, answer);
     }
   }
 
@@ -555,13 +583,24 @@ export class Hub {
       this.#store.setState(taskId, "running", event.branch);
       this.#retireOffers(this.#store.get(taskId)!);
     }
+    if (event.kind === "question") this.#store.setQuestion(taskId, event.id);
+    if (event.kind === "answered") {
+      this.#store.removeAnswer(event.id);
+      if (this.#store.get(taskId)!.question === event.id) {
+        this.#store.setQuestion(taskId, null);
+        this.#retireOffers(this.#store.get(taskId)!, event.text);
+      }
+    }
     if (event.kind === "settings") this.#store.setSettings(taskId, event.model, event.reasoning);
     if (event.kind === "finished") {
       this.#store.setState(taskId, event.state, event.branch);
       this.#store.setStopping(taskId, false);
+      this.#store.setQuestion(taskId, null);
+      this.#retireOffers(this.#store.get(taskId)!);
     }
     const task = this.#store.get(taskId)!;
     this.#relay.show(task, event);
+    if (event.kind === "question") this.#question(task, event);
     if (event.kind !== "finished") return;
     if (event.state !== "done") return this.#retryReview(task, event.state);
     if (task.kind === "heavy" && event.commits) {
@@ -607,7 +646,7 @@ const MODELS_OF: Record<string, string> = { claude: "opus/sonnet/haiku", codex: 
 
 const describe = (task: HubTask) =>
   [
-    `- ${task.id}: ${task.state}${task.stopping ? ", stop pending" : ""}`,
+    `- ${task.id}: ${task.state}${task.stopping ? ", stop pending" : ""}${task.question ? ", waiting for the user to answer its question in the thread" : ""}`,
     `${task.project} on ${task.host}`,
     `${task.model}, ${task.reasoning}`,
     ...(task.branch ? [`branch ${task.branch}`] : []),

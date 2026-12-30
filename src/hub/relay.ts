@@ -24,15 +24,16 @@ export class Relay {
     this.#everyMs = everyMs;
   }
 
-  status(task: Pick<HubTask, "id" | "project" | "host" | "prompt" | "model" | "reasoning" | "state" | "branch"> & { stopping?: number }): string {
+  status(task: Pick<HubTask, "id" | "project" | "host" | "prompt" | "model" | "reasoning" | "state" | "branch"> & Partial<Pick<HubTask, "stopping" | "question">>): string {
     const active = task.state === "running" || task.state === "queued";
     const offline = active && this.#offline.has(task.host);
-    const activity = task.state === "running" && !offline ? this.#activity.get(task.id) : undefined;
+    const activity = task.state === "running" && !offline && !task.question ? this.#activity.get(task.id) : undefined;
     return [
       `${ICONS[task.state]} **${plain(clip(this.#redact(task.prompt), 200))}**`,
       `\`${task.id}\` · ${plain(task.project)} on ${plain(task.host)} · ${plain(task.model)}, ${plain(task.reasoning)} · ${task.state}`,
       ...(task.branch ? [`Branch \`${task.branch}\``] : []),
       ...(activity ? [`Now: ${activity}`] : []),
+      ...(active && task.question ? ["❓ Waiting for your answer in the thread"] : []),
       ...(offline ? [`🔌 ${plain(task.host)} is offline${task.stopping ? ", stop pending" : ""}`] : []),
     ].join("\n");
   }
@@ -68,6 +69,10 @@ export class Relay {
       case "notice":
         this.say(task, event.text);
         break;
+      case "question":
+      case "answered":
+        this.#refresh(task, true);
+        break;
       case "finished":
         this.#activity.delete(task.id);
         this.#refresh(task, true);
@@ -81,10 +86,10 @@ export class Relay {
   }
 
   /** Posts buttons in the task's thread, after everything already said there. */
-  offer(task: HubTask, text: string, buttons: Omit<Action, "id">[], posted: (messageId: string, text: string, actions: Action[]) => void): void {
+  offer(task: HubTask, text: string, buttons: Omit<Action, "id">[], posted: (messageId: string, text: string, actions: Action[]) => void, notify = false): void {
     const actions = buttons.map((button) => ({ ...button, id: randomBytes(8).toString("hex") }));
     const shown = clip(this.#redact(text), 1900);
-    this.#queue(async () => posted(await this.#chat.sendCard(shown, actions, threadOf(task)), shown, actions));
+    this.#queue(async () => posted(await this.#chat.sendCard(shown, actions, threadOf(task), notify), shown, actions));
   }
 
   closeOffer(task: HubTask, messageId: string, text: string): void {
