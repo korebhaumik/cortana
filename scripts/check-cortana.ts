@@ -51,6 +51,7 @@ const CASES: Case[] = [
   { say: "plan out saved searches for tackle first, I want to agree on it before you build anything", wrong: one((s) => s.plan === true && s.model === "opus") },
   { say: "the plan for the import wizard looks good, go ahead", wrong: only("build_plan") },
   { say: "for the import wizard plan, leave out Excel for now", wrong: only("message_task") },
+  { say: "once dark mode is done, add a theme picker to the settings page on top of it", wrong: one((s) => s.after === "d4e5f6" && s.project === "tackle" && s.kind !== "review") },
   { say: "hey, how's it going?", wrong: none },
   { say: "what's running right now?", wrong: (starts, _, reply) => none(starts) || (!reply.includes("222") && "didn't point to the running task") },
   { say: "add a login page", wrong: (starts, _, reply) => none(starts) || (!reply.includes("?") && "didn't ask which project") },

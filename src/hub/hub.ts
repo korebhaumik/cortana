@@ -6,10 +6,12 @@ import { branchName } from "../branch-name.ts";
 import { isActive, PERSONAL, PROTOCOL, type AnswerMessage, type Condition, type FileLink, type FinalState, type Hello, type JoinReply, type JoinRequest, type Leftover, type Survey, type TaskEvent, type TaskStart } from "../protocol.ts";
 import { HubStore, threadOf, type HubTask, type TaskKind } from "../store/hub-store.ts";
 import { BrainStore } from "../store/brain-store.ts";
+import { ChainStore, type Link, type NextWork } from "../store/chain-store.ts";
 import { ScheduleStore } from "../store/schedule-store.ts";
 import { Brain, BRAIN_MODELS, type BrainOptions, type Heard } from "./brain.ts";
 import { writeBrief } from "./brief.ts";
 import { Cards } from "./cards.ts";
+import { Chain, follow, type Before } from "./chain.ts";
 import { NotAllowed, type ButtonPress, type Chat, type Command, type Message } from "./chat.ts";
 import { chooseHost, findHost, type HostView } from "./choose-host.ts";
 import { Enrolment } from "./enrolment.ts";
@@ -77,6 +79,8 @@ export class Hub {
   readonly #schedules: ScheduleStore;
   readonly #scheduler: Scheduler;
   readonly #waitingOnYou: Waiting;
+  readonly #links: ChainStore;
+  readonly #chain: Chain;
   readonly #enrolment = new Enrolment();
   #link!: WorkerLink;
   #brain: Brain | undefined;
@@ -110,12 +114,17 @@ export class Hub {
       store: this.#schedules,
       post: (text) => this.#post(redactor(options.secrets)(text)),
       alert: (text, notify) => this.#alert(text, notify),
-      startTask: async (start, title) => {
-        const text = await this.#startNow(start, [], title);
+      startTask: async (start, title, id) => {
+        const text = await this.#startNow(start, [], { scheduled: title, id });
         return { started: /^(Started|Queued)/.test(text), text };
       },
       brief: (since) => this.#brief(since),
       allConnected: () => this.#store.hosts().every(({ name }) => this.#link.hello(name)),
+      ended: (id, title, found) => {
+        if (found === undefined) return this.#chain.drop(id, `**${plain(title)}** didn't work out`);
+        this.#links.addFinding({ id, title, text: found });
+        setImmediate(() => this.#chain.check()); // Its schedule is still being closed.
+      },
       research: options.brain && researcher({ dir: options.brain.dir, agents: options.brain.agents }),
       redact: redactor(options.secrets),
       mayAct: () => this.#mayAct(),
@@ -135,6 +144,26 @@ export class Hub {
       act: (work) => this.#act(work),
       log: options.log ?? (() => {}),
       ...options.nudges,
+    });
+    this.#links = new ChainStore(options.database);
+    this.#chain = new Chain({
+      store: this.#links,
+      task: (id) => this.#store.get(id),
+      schedule: (id) => this.#schedules.get(id),
+      start: async (link, before) => {
+        const text = await this.#startNext(link, before);
+        return { started: /^(Started|Queued)/.test(text), text };
+      },
+      tell: (id, text) => {
+        const task = this.#store.get(id);
+        if (task) return this.#relay.say(task, text);
+        this.#post(redactor(options.secrets)(text)).catch(() => options.log?.("could not say what comes next"));
+      },
+      redact: redactor(options.secrets),
+      mayAct: () => this.#mayAct(),
+      act: (work) => this.#act(work),
+      log: options.log ?? (() => {}),
+      everyMs: options.scheduleEveryMs,
     });
     this.#state = new State(options.database, options.memory);
     this.standbys = new Standbys(this.#state, options.copyEveryMs ?? 2000, (host, address) => {
@@ -175,6 +204,7 @@ export class Hub {
     if (options.brain) await hub.#startBrain(options.brain);
     hub.#scheduler.start();
     hub.#waitingOnYou.start();
+    hub.#chain.start();
     if (options.adapter) {
       void hub.#checkAdapter();
       hub.#looking = setInterval(() => void hub.#checkAdapter(), options.checkAdapterMs ?? 24 * 3_600_000);
@@ -197,6 +227,7 @@ export class Hub {
     this.#state.close();
     this.#store.close();
     this.#schedules.close();
+    this.#links.close();
     this.#brainStore?.close();
   }
 
@@ -213,6 +244,7 @@ export class Hub {
     this.#link.pause();
     await this.#scheduler.close();
     await this.#waitingOnYou.close();
+    await this.#chain.close();
     await this.#brain?.close();
     await this.#relay.settle();
     await this.#options.chat.stop();
@@ -332,8 +364,7 @@ export class Hub {
     }
     switch (command.name) {
       case "task":
-        // Opus is what heavy work runs on, so a task on it gets a Review button.
-        return this.#start(command.options, { kind: (command.options.model ?? "opus") === "opus" ? "heavy" : "light", plan: command.options.plan === "true" });
+        return this.#taskCommand(command.options);
       case "status":
         return this.#status();
       case "agents":
@@ -364,7 +395,7 @@ export class Hub {
       case "brain":
         return this.#changeBrain(command.options);
       case "schedules":
-        return command.options.cancel ? this.#scheduler.cancel(command.options.cancel) : this.#scheduler.list().join("\n") || "Nothing is scheduled.";
+        return command.options.cancel ? this.#cancel(command.options.cancel) : [...this.#scheduler.list(), ...this.#chain.list()].join("\n") || "Nothing is scheduled.";
       case "waiting":
         return command.options.clear ? this.#waitingOnYou.clear(command.options.clear.split(/[\s,&]+/)) : this.#waitingOnYou.list();
       case "brief":
@@ -380,8 +411,49 @@ export class Hub {
     }
   }
 
+  /** Opus is what heavy work runs on, so a task on it gets a Review button. */
+  #taskCommand({ plan, after, ...options }: Command["options"]): Promise<string> {
+    const { project = "", prompt = "", model = "opus", reasoning = "medium", host } = options;
+    const kind = model === "opus" ? "heavy" : "light";
+    if (!after) return this.#start(options, { kind, plan: plan === "true" });
+    const name = MODEL_NAMES.find((known) => known === model);
+    if (!name || !prompt.trim()) return this.#start(options, { kind });
+    const start = { project, prompt, title: prompt, kind, model: name, reasoning: reasoning as TaskRequest["reasoning"], host, plan: plan === "true" } as const;
+    return this.#chain.add(prompt, after, { kind: "task", start });
+  }
+
+  /** Starts work whose turn has come, and tells its agent what came before. */
+  #startNext({ id, title, work }: Link, before: Before, files: FileLink[] = []): string | Promise<string> {
+    const earlier = "task" in before ? before.task : undefined;
+    const about = "task" in before ? clip(before.task.prompt.replace(/\s+/g, " "), 200) : before.finding.title;
+    const report = "task" in before ? (before.task.report ?? "") : before.finding.text;
+    if (work.kind === "research") {
+      return this.#scheduler.add(title, { ...work, prompt: work.prompt + follow(about, report), onlyIfNew: false }, undefined, undefined, id);
+    }
+    const { start } = work;
+    if (start.kind === "review" && earlier && !start.branch) return this.#review(earlier.id, start);
+    const same = earlier?.project === start.project;
+    const where = !earlier
+      ? ""
+      : same && earlier.branch
+        ? ` Your branch starts from its branch ${earlier.branch}, so what it committed is already here.`
+        : same
+          ? " It ran in this same folder, so files it made may be here."
+          : ` It ran in ${earlier.project}${earlier.branch ? `, on the branch ${earlier.branch}` : ""}, which you may not have here.`;
+    // Its branch and files are only on that Mac.
+    return this.#startNow(same ? { ...start, host: earlier.host } : start, files, {
+      id,
+      note: follow(about, report, where),
+      ...(same && earlier.branch ? { on: earlier.id } : {}),
+    });
+  }
+
+  #cancel(id: string): string {
+    return this.#chain.cancel(id) ?? this.#scheduler.cancel(id);
+  }
+
   async #start({ project = "", prompt = "", model = "opus", reasoning = "medium", host: named }: Command["options"], more: Details): Promise<string> {
-    const { kind, title = prompt, note = "", review, files = [], scheduled, plan = false } = more;
+    const { kind, title = prompt, note = "", review, files = [], scheduled, plan = false, id = randomBytes(3).toString("hex"), on } = more;
     if (!this.#link.workers().length) return "No worker is connected. Start one with `cortana worker`.";
     const name = MODEL_NAMES.find((known) => known === model);
     if (!name) return `I don't know the model "${plain(model)}". Choose one of: ${MODEL_NAMES.join(", ")}.`;
@@ -400,7 +472,7 @@ export class Hub {
     const host = choice.host.name;
     const full = this.#store.places(host) >= this.#link.hello(host)!.maxTasks;
     const author = review?.task ? this.#store.get(review.task) : undefined;
-    const task = { id: randomBytes(3).toString("hex"), project, host, prompt, model, reasoning, kind, review_of: author?.id ?? null };
+    const task = { id, project, host, prompt, model, reasoning, kind, review_of: author?.id ?? null };
     // A review of a task speaks in that task's thread.
     const { threadId, messageId } = author
       ? { threadId: `${threadOf(author)}#${task.id}`, messageId: "" }
@@ -408,9 +480,9 @@ export class Hub {
           clip(redactor(this.#options.secrets)(title).replace(/\s+/g, " "), 90),
           this.#relay.status({ ...task, state: "queued", branch: null, planning: Number(plan) }),
         );
-    this.#store.add({ ...task, scheduled, planning: plan, thread_id: threadId, status_id: messageId });
+    this.#store.add({ ...task, scheduled, planning: plan, builds_on: on, thread_id: threadId, status_id: messageId });
     const { id: taskId } = task;
-    if (!this.#link.send(host, { type: "start", taskId, project, prompt: prompt + note + (kind === "heavy" && !plan ? HEADS_UP : ""), branch: branchName(title), model: name, reasoning, files, plan, ...(review ? { review } : {}) })) {
+    if (!this.#link.send(host, { type: "start", taskId, project, prompt: prompt + note + (kind === "heavy" && !plan ? HEADS_UP : ""), branch: branchName(title), model: name, reasoning, files, plan, ...(on ? { on } : {}), ...(review ? { review } : {}) })) {
       this.#fail(this.#store.get(taskId)!, "The worker disconnected before the task could start.");
     } else if (author) this.#relay.say(this.#store.get(taskId)!, `🔍 ${name} is reviewing this, at ${reasoning} reasoning. It can't change anything.`);
     return `${full ? "Queued" : "Started"} \`${taskId}\` on ${plain(host)} in <#${author ? threadOf(author) : threadId}>.`;
@@ -472,6 +544,16 @@ export class Hub {
         if (this.#build(task)) return "Building it.";
         this.#offerBuild(task);
         return `${plain(task.host)} isn't connected. Try again when it's back.`;
+      case "merge": {
+        const branch = this.#store.get(task.builds_on ?? "")?.branch;
+        if (!branch) return "The task this builds on is gone.";
+        if (!this.#link.send(task.host, { type: "message", taskId: task.id, text: bringIn(branch) })) {
+          this.#offerMerge(task);
+          return `${plain(task.host)} isn't connected. Try again when it's back.`;
+        }
+        this.#store.setBehind(task.id, false);
+        return "Asked its agent to bring them in.";
+      }
       case "resume":
         if (!this.#link.send(task.host, { type: "message", taskId: task.id, text: RESUME })) {
           this.#offerResume(task);
@@ -830,6 +912,7 @@ export class Hub {
   /** Why a task's thread has to stay open. */
   #busyWith(task: HubTask): string | undefined {
     if (isActive(task.state)) return `\`${task.id}\` is still ${task.state}, so its thread stays open.`;
+    if (this.#chain.waitingFor(task.id).length) return `Other work waits for \`${task.id}\`, so its thread stays open.`;
     return this.#store.reviewsOf(task.id).length ? `\`${task.id}\` is still being reviewed, so its thread stays open.` : undefined;
   }
 
@@ -1023,9 +1106,9 @@ export class Hub {
     for (const [n, part] of parts.entries()) await this.#options.chat.alert(part, notify && !n);
   }
 
-  #startNow({ title, kind, review_of, branch, plan, ...task }: TaskRequest, files: FileLink[], scheduled?: string): string | Promise<string> {
-    if (kind !== "review") return this.#start(task, { kind, title, files, scheduled, plan, note: kind === "light" && task.project !== PERSONAL ? KEEP_SMALL : "" });
-    return review_of ? this.#review(review_of, task) : this.#start(task, { kind, title, files, scheduled, review: branch ? { branch } : {} });
+  #startNow({ title, kind, review_of, branch, plan, ...task }: TaskRequest, files: FileLink[], { note = "", ...more }: Pick<Details, "scheduled" | "id" | "note" | "on"> = {}): string | Promise<string> {
+    if (kind !== "review") return this.#start(task, { kind, title, files, ...more, plan, note: note + (kind === "light" && task.project !== PERSONAL ? KEEP_SMALL : "") });
+    return review_of ? this.#review(review_of, task) : this.#start(task, { kind, title, files, ...more, note, review: branch ? { branch } : {} });
   }
 
   /** You weren't there when a scheduled task started, so you are told how it ended. */
@@ -1045,14 +1128,20 @@ export class Hub {
       return task ? use(task) : "There's no task with that ID. Use task_status to see them.";
     };
     return {
-      start_task: ({ files: ids, at, repeat, ...start }: ToolInput<"start_task">) => {
+      start_task: ({ files: ids, at, repeat, after, ...start }: ToolInput<"start_task">) => {
         const { review_of } = start;
         const picked = this.#brain!.pick(ids);
         if ("problem" in picked) return picked.problem;
         const { files } = picked;
+        if (after) {
+          if (at || repeat) return "Use either after or a time, not both.";
+          if (files.length && !this.#chain.ready(after)) return FILES_EXPIRE;
+          const next = async (link: Link, before: Before) => ({ started: true, text: await this.#startNext(link, before, files) });
+          return this.#chain.add(start.title, after, { kind: "task", start }, next);
+        }
         if (!at && !repeat) return this.#startNow(start, files);
         if (review_of) return "A review of a task can't be scheduled. Give the task's branch in `branch` instead.";
-        if (files.length) return "Files can't wait, because Discord's links to them expire. Describe what matters in the prompt, and attach them once it runs.";
+        if (files.length) return FILES_EXPIRE;
         // Better to hear about a wrong name now than in the middle of the night.
         if (!this.#hostViews().some(({ projects }) => projects.includes(start.project))) return `No connected Mac has a project called "${plain(start.project)}".`;
         return this.#scheduler.add(start.title, { kind: "task", start }, at, repeat);
@@ -1068,10 +1157,13 @@ export class Hub {
           return `Delivered. Its answer will appear in <#${threadOf(task)}>.`;
         }),
       remind: ({ text, at, repeat }) => this.#scheduler.add(text, { kind: "reminder", text }, at, repeat),
-      research: ({ title, prompt, model, only_if_new: onlyIfNew = false, at, repeat, post_to: postTo = at ? "alerts" : "here" }) =>
-        this.#scheduler.add(title, { kind: "research", prompt, model, onlyIfNew, postTo }, at, repeat),
+      research: ({ title, prompt, model, only_if_new: onlyIfNew = false, at, repeat, after, post_to: postTo = at ? "alerts" : "here" }) => {
+        if (after && (at || repeat)) return "Use either after or a time, not both.";
+        if (after) return this.#chain.add(title, after, { kind: "research", prompt, model, postTo });
+        return this.#scheduler.add(title, { kind: "research", prompt, model, onlyIfNew, postTo }, at, repeat);
+      },
       brief: ({ at, repeat }) => this.#scheduler.add("Brief", { kind: "brief", postTo: at ? "alerts" : "here" }, at, repeat),
-      cancel_schedule: ({ id }) => this.#scheduler.cancel(id),
+      cancel_schedule: ({ id }) => this.#cancel(id),
       build_plan: ({ task: id, text }) =>
         withTask(id, (task) => {
           if (this.#deleting.has(task.id)) return BEING_DELETED;
@@ -1083,7 +1175,7 @@ export class Hub {
       task_status: () => this.#store.recent(12).map(describe).join("\n") || "No tasks yet.",
       waiting_on_user: ({ clear }) => (clear?.length ? this.#waitingOnYou.clear(clear) : this.#waitingOnYou.list()),
       plan_usage: () => this.#usage(),
-      stop_task: ({ task: id }) => withTask(id, (task) => this.#stopTask(task)),
+      stop_task: ({ task: id }) => this.#chain.cancel(id) ?? withTask(id, (task) => this.#stopTask(task)),
       archive_tasks: ({ tasks }) => this.#archive(tasks),
       remember: ({ fact }) => {
         const result = this.#memory.add(fact);
@@ -1106,6 +1198,8 @@ export class Hub {
     const active = this.#store.active();
     const plans = this.#store.withOpenThread().filter(planReady);
     const scheduled = this.#scheduler.list();
+    const waiting = this.#chain.list();
+    const findings = this.#links.findings().slice(0, 8);
     return [
       `You run on: ${this.#options.local.name}`,
       `Time: ${new Date().toLocaleString("en-GB", { dateStyle: "full", timeStyle: "short" })} (${writeTime(new Date())})`,
@@ -1128,6 +1222,8 @@ export class Hub {
       ...(plans.length ? ["Plans that wait for the user's go-ahead:", ...plans.map(describe)] : []),
       "Scheduled:",
       ...(scheduled.length ? scheduled : ["nothing"]),
+      ...(waiting.length ? ["Waiting for other work:", ...waiting] : []),
+      ...(findings.length ? ["Finished research, which you can't see but can name in after:", ...findings.map(({ id, title }) => `- ${id}: ${plain(title)}`)] : []),
     ].join("\n");
   }
 
@@ -1234,6 +1330,28 @@ export class Hub {
     return { text, files, transcripts };
   }
 
+  /** Lets work that builds on this one start, or tells it about new commits. */
+  #goOn(task: HubTask, { state, text, commits, planned }: Extract<TaskEvent, { kind: "finished" }>): void {
+    if (task.review_of) return;
+    if (task.behind) this.#offerMerge(task);
+    if (state !== "done") return this.#chain.held(task.id, state);
+    if (planned) return;
+    // Discord's length doesn't matter here, but the next agent only needs the gist.
+    this.#store.setReport(task.id, clip(redactor(this.#options.secrets)(text), MAX_REPORT), commits);
+    if (commits && commits !== task.commits) {
+      for (const next of this.#store.builtOn(task.id)) {
+        if (next.archived || !next.branch) continue;
+        this.#store.setBehind(next.id, true);
+        if (!next.behind && !isActive(next.state)) this.#offerMerge(next);
+      }
+    }
+    this.#chain.check();
+  }
+
+  #offerMerge(task: HubTask): void {
+    this.#offer(task, `\`${task.builds_on}\`, which this builds on, has new commits.`, [{ label: "Bring them in", kind: "merge" }]);
+  }
+
   /** False if the worker should keep it for the next hub. */
   #event(host: string, taskId: string, seq: number, event: TaskEvent): boolean {
     if (!this.#mayAct()) return false;
@@ -1272,7 +1390,10 @@ export class Hub {
     }
     const task = this.#store.get(taskId)!;
     this.#relay.show(task, event);
-    if (event.kind === "finished") this.#report(task, event.state, event.text);
+    if (event.kind === "finished") {
+      this.#report(task, event.state, event.text);
+      this.#goOn(task, event);
+    }
     if (event.kind === "question") this.#question(task, event);
     if (event.kind === "waiting") this.#waiting(task, event);
     if (event.kind !== "finished") return;
@@ -1324,6 +1445,7 @@ export class Hub {
     this.#store.setState(task.id, state);
     this.#relay.show({ ...task, state }, { kind: "finished", state, text, commits: 0, files: [], uncommitted: 0, limited: false, planned: false });
     this.#report(task, state, text);
+    if (!task.review_of) this.#chain.held(task.id, state);
     this.#retryReview(task, state);
   }
 }
@@ -1340,6 +1462,10 @@ interface Details {
   plan?: boolean | undefined;
   /** What it was scheduled as, if it was. */
   scheduled?: string | undefined;
+  /** Known beforehand if other work already waits for it. */
+  id?: string | undefined;
+  /** The earlier task on whose branch it starts. */
+  on?: string | undefined;
 }
 
 const DAY = 24 * 3_600_000;
@@ -1367,6 +1493,14 @@ const MOVING = "I'm just moving to another Mac. Try again in a minute.";
 
 const RESUME =
   "You were interrupted because this Mac or its worker restarted. Check what is already done, then carry on from there and finish the task.";
+
+/** What a task reported, as far as the next one gets to see it. */
+const MAX_REPORT = 8000;
+
+const FILES_EXPIRE = "Files can't wait, because Discord's links to them expire. Describe what matters in the prompt, and attach them once it runs.";
+
+const bringIn = (branch: string) =>
+  `The branch ${branch}, which yours builds on, has new commits. Merge it into your branch with git merge, and don't rebase. If there are conflicts, solve them so that both changes keep working. Then run the relevant checks, commit, and say briefly what came in.`;
 
 const KEEP_SMALL =
   "\n\nThis is meant to be a small change. If it turns out to need much more than that, stop before making it and explain what it would take.";

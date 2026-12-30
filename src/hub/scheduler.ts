@@ -18,7 +18,7 @@ export interface SchedulerOptions {
   /** Posts in the alerts channel. It can notify you. */
   alert(text: string, notify?: boolean): Promise<void>;
   /** Starts a coding task now. */
-  startTask(start: TaskRequest, title: string): Promise<{ started: boolean; text: string }>;
+  startTask(start: TaskRequest, title: string, id?: string): Promise<{ started: boolean; text: string }>;
   /** Without it, there is no research. */
   research?: Research | undefined;
   /** Puts together what happened since then and what is next. */
@@ -31,6 +31,8 @@ export interface SchedulerOptions {
   act(work: () => Promise<void>): Promise<void>;
   /** Whether to report this failure, so that something that fails every hour doesn't say so each time. */
   mayComplain(id: string): boolean;
+  /** One-off work is over, or research found something. Without findings, whatever waits for it can't start. */
+  ended?(id: string, title: string, found?: string): void;
   log(line: string): void;
   everyMs?: number | undefined;
   /** How long a task may wait for a Mac to connect, for example just after waking up. */
@@ -68,7 +70,7 @@ export class Scheduler {
   }
 
   /** Without a time, it is due at once. */
-  add(title: string, work: Work, at?: string, repeat?: Repeat): string {
+  add(title: string, work: Work, at?: string, repeat?: Repeat, id = randomBytes(3).toString("hex")): string {
     const { store } = this.#options;
     if (work.kind === "research" && !this.#options.research) return "Research is off on this hub.";
     if (store.all().length >= MAX_SCHEDULES) return `There are already ${MAX_SCHEDULES} schedules. Cancel one first.`;
@@ -79,7 +81,7 @@ export class Scheduler {
     // "In a minute" may just have passed by the time Cortana has worked it out.
     if (!repeat && first.getTime() < now - 2 * MINUTE) return `That time has passed. It is ${writeTime(new Date(now))} now.`;
     const due = repeat ? nextTime(first, repeat, now - 2 * MINUTE) : first.getTime();
-    const schedule = { id: randomBytes(3).toString("hex"), title: clip(this.#options.redact(title).replace(/\s+/g, " ").trim(), 100), work, first: writeTime(first), repeat: repeat ?? null, due };
+    const schedule = { id, title: clip(this.#options.redact(title).replace(/\s+/g, " ").trim(), 100), work, first: writeTime(first), repeat: repeat ?? null, due };
     store.add(schedule);
     this.check();
     const place = work.kind === "research" || work.kind === "brief" ? ` ${PLACES[work.postTo ?? "alerts"]}` : "";
@@ -90,6 +92,7 @@ export class Scheduler {
     const schedule = this.#options.store.get(id.trim().toLowerCase());
     if (!schedule || !this.#options.store.remove(schedule.id)) return "There's no schedule with that ID.";
     this.#running.get(schedule.id)?.abort.abort();
+    if (!schedule.repeat) this.#options.ended?.(schedule.id, schedule.title);
     return `Cancelled: ${plain(schedule.title)}`;
   }
 
@@ -143,8 +146,8 @@ export class Scheduler {
       return this.#finish(schedule);
     }
     let broke = false; // Part of it may have happened, so it isn't tried again.
-    const { started, text } = await startTask(start, schedule.title).catch((error: unknown) => ((broke = true), { started: false, text: plain(reasonOf(error)) }));
-    if (started) return this.#finish(schedule);
+    const { started, text } = await startTask(start, schedule.title, schedule.repeat ? undefined : schedule.id).catch((error: unknown) => ((broke = true), { started: false, text: plain(reasonOf(error)) }));
+    if (started) return this.#finish(schedule, undefined, true);
     const since = this.#tried.get(schedule.id) ?? this.#now();
     this.#tried.set(schedule.id, since);
     if (!broke && this.#now() - since < retryMs) return;
@@ -201,10 +204,12 @@ export class Scheduler {
   }
 
   /** Repeats that were missed are not made up for. */
-  #finish({ id, first, repeat, last }: Schedule, found = last): void {
+  #finish({ id, title, work, first, repeat, last }: Schedule, found?: string, started = false): void {
     this.#tried.delete(id);
-    if (repeat) this.#options.store.advance(id, nextTime(parseTime(first)!, repeat, this.#now()), found);
+    if (repeat) this.#options.store.advance(id, nextTime(parseTime(first)!, repeat, this.#now()), found ?? last);
     else this.#options.store.remove(id);
+    const findings = work.kind === "research" ? found : undefined;
+    if (findings !== undefined || (!repeat && !started)) this.#options.ended?.(id, title, findings);
   }
 
   #lateness({ due }: Schedule): string {

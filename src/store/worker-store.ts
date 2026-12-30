@@ -36,6 +36,10 @@ export interface WorkerTask {
   phase: "plan" | "build" | null;
   /** The latest plan, for a model that takes over. */
   planned: string | null;
+  /** The earlier task it was asked to build on. */
+  follows: string | null;
+  /** The branch it really started on, if that wasn't in the base branch already. */
+  stands_on: string | null;
   /** Its latest event. */
   seq: number;
 }
@@ -65,14 +69,16 @@ export class WorkerStore {
       ["tasks", "removed_at", "TEXT"],
       ["tasks", "phase", "TEXT"],
       ["tasks", "planned", "TEXT"],
+      ["tasks", "follows", "TEXT"],
+      ["tasks", "stands_on", "TEXT"],
     ]);
   }
 
   /** Adds a task at the end of the queue. */
-  add(task: Pick<WorkerTask, "id" | "project" | "prompt" | "model" | "reasoning" | "wanted">, review?: TaskStart["review"], plan = false): void {
+  add(task: Pick<WorkerTask, "id" | "project" | "prompt" | "model" | "reasoning" | "wanted">, { review, plan, on }: Pick<TaskStart, "review" | "plan" | "on"> = {}): void {
     this.#db
-      .prepare("INSERT INTO tasks (id, project, prompt, model, reasoning, wanted, review, phase, state) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'queued')")
-      .run(task.id, task.project, task.prompt, task.model, task.reasoning, task.wanted, review ? JSON.stringify(review) : null, plan ? "plan" : null);
+      .prepare("INSERT INTO tasks (id, project, prompt, model, reasoning, wanted, review, phase, follows, state) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued')")
+      .run(task.id, task.project, task.prompt, task.model, task.reasoning, task.wanted, review ? JSON.stringify(review) : null, plan ? "plan" : null, on ?? null);
     this.enqueue(task.id);
   }
 
@@ -165,6 +171,14 @@ export class WorkerStore {
     this.#db
       .prepare("UPDATE tasks SET branch = ?, path = ?, base = ? WHERE id = ?")
       .run(tree.branch, tree.path, tree.base, id);
+  }
+
+  setStandsOn(id: string, branch: string): void {
+    this.#db.prepare("UPDATE tasks SET stands_on = ? WHERE id = ?").run(branch, id);
+  }
+
+  setBase(id: string, base: string): void {
+    this.#db.prepare("UPDATE tasks SET base = ? WHERE id = ?").run(base, id);
   }
 
   /** Another model goes on, in a session of its own. */

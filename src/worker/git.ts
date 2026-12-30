@@ -78,15 +78,26 @@ export interface Freshness {
   stale: boolean;
 }
 
-export async function createWorktree(repo: string, path: string, wanted: string, baseRef?: string): Promise<Worktree & Freshness> {
-  const { base, stale } = await startingPoint(repo, baseRef);
+/** With the branch of earlier work, it starts there, unless the base has all of that already. */
+export async function createWorktree(repo: string, path: string, wanted: string, baseRef?: string, on?: string): Promise<Worktree & Freshness & { stacked: boolean }> {
+  const { base: main, stale } = await startingPoint(repo, baseRef);
+  if (on && !(await isCommit(repo, `refs/heads/${on}`))) throw new Error(`This builds on the branch ${on}, which no longer exists on this Mac.`);
+  const stacked = !!on && !(await succeeds(git(repo, "merge-base", "--is-ancestor", `refs/heads/${on}`, main)));
+  const base = stacked ? await git(repo, "rev-parse", `refs/heads/${on}^{commit}`) : main;
   let branch = wanted;
   for (let n = 2; await succeeds(git(repo, "show-ref", "--verify", "--quiet", `refs/heads/${branch}`)); n++) {
     branch = `${wanted}-${n}`;
   }
   await mkdir(dirname(path), { recursive: true });
   await git(repo, "worktree", "add", "-b", branch, path, base);
-  return { path, branch, base, stale };
+  return { path, branch, base, stale, stacked };
+}
+
+/** Where a branch now parts from the one it was started on, which moves when that one is merged into it. */
+export async function partsFrom({ path, branch, base }: Worktree, on: string): Promise<string> {
+  const [tip, shared] = await Promise.all([git(path, "rev-parse", `refs/heads/${branch}`), git(path, "merge-base", `refs/heads/${on}`, `refs/heads/${branch}`)]).catch(() => []);
+  // If the other branch has all of this one, there would be nothing left to show.
+  return shared && shared !== tip ? shared : base;
 }
 
 /** What a review looks at. A task's branch is made on this Mac. Any other may have newer commits on the remote. */

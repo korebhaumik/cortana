@@ -15,10 +15,10 @@ import { clip } from "../hub/text.ts";
 import { isActive, PERSONAL, type AgentUsage, type AnswerMessage, type Cleaned, type FileLink, type FinalState, type Leftover, type Survey, type TaskEvent, type TaskStart } from "../protocol.ts";
 import type { WorkerStore, WorkerTask } from "../store/worker-store.ts";
 import { runSetup } from "./setup.ts";
-import { DESCRIBE, openPullRequest, type PullRequest } from "./pull-request.ts";
+import { DESCRIBE, isMerged, openPullRequest, type PullRequest } from "./pull-request.ts";
 import { reasonToKeep, removeTree, restoreTree, sizeOf } from "./cleanup.ts";
 import { saveFiles, type Fetch } from "./files.ts";
-import { createReviewTree, createWorktree, diffOf, moveReviewTree, summarize, type WorkSummary, type Worktree } from "./git.ts";
+import { createReviewTree, createWorktree, diffOf, moveReviewTree, partsFrom, summarize, type WorkSummary, type Worktree } from "./git.ts";
 
 const STOP_GRACE_MS = 5000;
 const MAX_TEXT = 100_000;
@@ -156,7 +156,7 @@ export class Runner {
   start(request: TaskStart): void {
     const { store } = this.#options;
     if (store.get(request.taskId)) return; // Already have it: never do the same work twice.
-    store.add({ ...request, id: request.taskId, wanted: request.branch }, request.review, request.plan);
+    store.add({ ...request, id: request.taskId, wanted: request.branch }, request);
     if (!this.#has(request.project)) {
       return this.#finish(request.taskId, "failed", `This host has no project called "${request.project}".`);
     }
@@ -464,14 +464,21 @@ export class Runner {
       if (!project) throw new Error(`This host has no project called "${task.project}".`);
       // One at a time, so two tasks can't pick the same branch name.
       const path = join(worktrees, task.project, task.id);
-      const creating = this.#creating.then(async () =>
-        review
-          ? { ...(await createReviewTree(project.path, path, reviewed, project.base)), branch: null }
-          : createWorktree(project.path, path, task.wanted, project.base),
-      );
+      const on = task.follows ? store.get(task.follows) : undefined;
+      if (task.follows && !on?.branch) throw new Error("This Mac doesn't have the work this builds on.");
+      const { url } = on?.pr ? (JSON.parse(on.pr) as PullRequest) : {};
+      const below = on?.branch && !(url && (await isMerged(project.path, url, this.#options.gh))) ? on.branch : undefined;
+      const author = review?.task ? store.get(review.task) : undefined;
+      const creating = this.#creating.then(async () => {
+        if (!review) return createWorktree(project.path, path, task.wanted, project.base, below);
+        const copy = await createReviewTree(project.path, path, reviewed, project.base);
+        // Work that builds on other work is judged by its own changes.
+        return { ...copy, base: author?.stands_on ? author.base! : copy.base, branch: null, stacked: false };
+      });
       this.#creating = creating.catch(() => {});
       const tree = await creating;
       store.setWorktree(task.id, tree);
+      if (tree.stacked) store.setStandsOn(task.id, below!);
       ({ branch, base } = tree);
       this.#fresh.add(task.id);
       if (tree.stale) this.#options.emit(task.id, { kind: "notice", text: STALE });
@@ -598,6 +605,7 @@ export class Runner {
         }
       }
       if (planning && !failure && !run.ending) store.setPlan(taskId, text.trim());
+      if (task.stands_on && !planning) store.setBase(taskId, await partsFrom(worktreeOf(task), task.stands_on));
       if (!failure && !run.ending && !planning && task.branch) {
         run.finishing = true;
         summary = text.trim();
@@ -681,11 +689,13 @@ export class Runner {
     const { config, emit, gh } = this.#options;
     const project = Object.hasOwn(config.projects, task.project) ? config.projects[task.project] : undefined;
     const tree = worktreeOf(task);
+    const below = task.stands_on && task.follows ? this.#options.store.get(task.follows) : undefined;
     if (!project || project.pullRequests === false || !(await summarize(tree)).commits) return undefined;
     emit(task.id, { kind: "activity", text: "Preparing the draft pull request" });
     return openPullRequest({
       tree,
       base: project.base,
+      on: task.stands_on ? { branch: task.stands_on, pr: below?.pr ? (JSON.parse(below.pr) as PullRequest).url : undefined } : undefined,
       earlier: task.pr ? (JSON.parse(task.pr) as PullRequest) : undefined,
       // Without a description the first commit still names it.
       describe: () => describe().catch(() => ""),
