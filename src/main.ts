@@ -5,6 +5,7 @@ import { z } from "zod";
 import { checkAgent } from "./agents/readiness.ts";
 import { examine, ICON } from "./doctor.ts";
 import { Awake } from "./awake.ts";
+import { Build } from "./compiled.ts";
 import { configSchema, discordFrom, Home } from "./config.ts";
 import { DiscordChat } from "./hub/discord.ts";
 import { DiscordBoard } from "./hub/discord-board.ts";
@@ -42,6 +43,7 @@ const { positionals, values } = parseArgs({
 });
 const home = new Home();
 const services = new Services(home);
+const build = new Build({ dir: home.path("build") });
 const log = (line: string) => {
   const now = new Date();
   // A log file covers many days.
@@ -110,7 +112,7 @@ async function main([command, ...args]: string[]): Promise<void> {
             secrets: [discordToken, workerKey],
             database,
             memory,
-            brain: { dir: home.path("brain"), socket: home.path("cortana.sock") },
+            brain: { dir: home.path("brain"), socket: home.path("cortana.sock"), toolServer: () => build.start("tool-server") },
             log,
             ...controls,
           });
@@ -161,6 +163,7 @@ async function main([command, ...args]: string[]): Promise<void> {
       const states = await Promise.all(ROLES.map(async (role) => ({ role, ...(await services.state(role)) })));
       const loaded = states.filter((state) => state.loaded);
       if (!loaded.length) throw new Error("Nothing runs in the background. Start it with: cortana install");
+      await compile();
       for (const { role } of loaded) {
         await services.restart(role);
         console.log(`Restarted the ${role}.`);
@@ -171,6 +174,7 @@ async function main([command, ...args]: string[]): Promise<void> {
       for (const role of rolesFrom(args) ?? ROLES) {
         console.log((await services.uninstall(role)) ? `The ${role} is stopped and no longer starts at login.` : `The ${role} wasn't installed.`);
       }
+      if ((await Promise.all(ROLES.map((role) => services.state(role)))).every(({ installed, loaded }) => !installed && !loaded)) build.remove();
       return;
     default:
       console.log(USAGE);
@@ -194,10 +198,19 @@ async function install(asked?: Role[]): Promise<void> {
       throw new Error(`The ${role} is running in a terminal. Stop it there with Ctrl+C, then run this again.`);
     }
   }
+  await compile();
   for (const role of roles) {
     await services.install(role);
     console.log(`The ${role} now runs in the background and starts at login. Its log: ${services.log(role)}`);
   }
+}
+
+/** Cortana does the same without it, so a failure stops nothing. */
+async function compile(): Promise<void> {
+  console.log("Compiling Cortana for this Mac...");
+  await build.make().catch((error: Error) => {
+    console.log(`That didn't work, so Cortana runs with plain Bun. It does the same, but starts slower and uses more memory.\nThe reason: ${error.message}`);
+  });
 }
 
 /** Refuses to run twice. Two workers with one key would keep cutting each other off. */

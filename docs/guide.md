@@ -11,6 +11,7 @@ bun run cortana install
 ```
 
 - After an update or a change in `config.json`, run `bun run cortana restart`. A running task is interrupted by that, and gets a **Resume** button.
+- `install` and `restart` first compile Cortana for this Mac, which takes a few seconds, so that it starts faster and uses less memory. Bun calls this experimental. If it fails, or if Cortana or Bun has changed since, Cortana runs with plain Bun and works the same. `bun run cortana doctor` says which of the two is running.
 - If Cortana still ran on Node before an update, run `bun install` and then `bun run cortana install` instead, on each Mac. `restart` would start it with Node again.
 - `bun run cortana uninstall` stops both and removes them from login.
 - Their logs are in `~/.cortana/logs`.

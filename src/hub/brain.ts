@@ -1,15 +1,17 @@
 import { randomBytes } from "node:crypto";
 import { mkdirSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { AGENTS, type AgentCommand, type AgentId } from "../agents/commands.ts";
 import { profileFor } from "../agents/profiles.ts";
 import { AgentSession, nextText } from "../agents/session.ts";
 import type { FileLink } from "../protocol.ts";
+import { withBun } from "../runtime.ts";
 import type { BrainStore } from "../store/brain-store.ts";
 import { readPicture, type Fetch, type Picture } from "./images.ts";
 import { instructions, SUMMARISE } from "./instructions.ts";
 import type { Memory } from "./memory.ts";
 import { clip } from "./text.ts";
-import { ToolLink } from "./tool-link.ts";
+import { ToolLink, type ToolServer } from "./tool-link.ts";
 import { callTool, type ToolHandlers } from "./tools.ts";
 
 /**
@@ -19,6 +21,8 @@ import { callTool, type ToolHandlers } from "./tools.ts";
 export const BRAIN_MODELS = ["opus", "sonnet", "haiku", "sol"] as const;
 export type BrainModel = (typeof BRAIN_MODELS)[number];
 const DEFAULTS = { model: "opus", reasoning: "medium" } as const;
+
+const plainToolServer: ToolServer = () => withBun(fileURLToPath(new URL("./tool-server.ts", import.meta.url)));
 
 export interface Heard {
   text: string;
@@ -31,6 +35,8 @@ export interface BrainOptions {
   dir: string;
   /** Where its tool calls arrive. A path of at most 100 bytes. */
   socket: string;
+  /** Plain Bun runs it if this is left out. */
+  toolServer?: ToolServer;
   store: BrainStore;
   memory: Memory;
   redact(text: string): string;
@@ -80,7 +86,7 @@ export class Brain {
   static async start(options: BrainOptions): Promise<Brain> {
     mkdirSync(options.dir, { recursive: true, mode: 0o700 });
     const brain = new Brain(options);
-    brain.#link = await ToolLink.start(options.socket, (tool, input) => brain.#call(tool, input));
+    brain.#link = await ToolLink.start(options.socket, options.toolServer ?? plainToolServer, (tool, input) => brain.#call(tool, input));
     brain.#warm();
     return brain;
   }

@@ -1,21 +1,24 @@
 import { randomBytes } from "node:crypto";
 import { chmodSync, rmSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
-import { fileURLToPath } from "node:url";
 import type * as acp from "@agentclientprotocol/sdk";
-import { withBun } from "../runtime.ts";
 
 const MAX_CALL = 200_000;
+
+/** How to start `tool-server.ts`. Asked each time, because an update can change it. */
+export type ToolServer = () => { command: string; args: string[] };
 
 /** Receives Cortana's tool calls, over a local socket that only this user account can open. */
 export class ToolLink {
   readonly #path: string;
+  readonly #program: ToolServer;
   readonly #token = randomBytes(24).toString("hex");
   readonly #server: Server;
   readonly #open = new Set<Socket>();
 
-  private constructor(path: string, run: (tool: string, input: unknown) => Promise<string>) {
+  private constructor(path: string, program: ToolServer, run: (tool: string, input: unknown) => Promise<string>) {
     this.#path = path;
+    this.#program = program;
     this.#server = createServer((socket) => {
       this.#open.add(socket);
       socket.on("close", () => this.#open.delete(socket));
@@ -36,8 +39,8 @@ export class ToolLink {
     });
   }
 
-  static async start(path: string, run: (tool: string, input: unknown) => Promise<string>): Promise<ToolLink> {
-    const link = new ToolLink(path, run);
+  static async start(path: string, program: ToolServer, run: (tool: string, input: unknown) => Promise<string>): Promise<ToolLink> {
+    const link = new ToolLink(path, program, run);
     rmSync(path, { force: true }); // Left over from a crash. The hub's port already ensures there is only one hub.
     await new Promise<void>((resolve, reject) => {
       link.#server.once("error", reject);
@@ -51,7 +54,7 @@ export class ToolLink {
   get server(): acp.McpServerStdio {
     return {
       name: "cortana",
-      ...withBun(fileURLToPath(new URL("./tool-server.ts", import.meta.url))),
+      ...this.#program(),
       env: [
         { name: "CORTANA_SOCKET", value: this.#path },
         { name: "CORTANA_TOKEN", value: this.#token },
