@@ -7,11 +7,12 @@ Everything beyond the [quick start](../README.md): running in the background, mo
 Once Cortana works in the terminal, stop the hub and worker with Ctrl+C and let macOS run them in the background. They start when you log in, and again after a crash.
 
 ```bash
-npm run cortana -- install
+bun run cortana install
 ```
 
-- After an update or a change in `config.json`, run `npm run cortana -- restart`. A running task is interrupted by that, and gets a **Resume** button.
-- `npm run cortana -- uninstall` stops both and removes them from login.
+- After an update or a change in `config.json`, run `bun run cortana restart`. A running task is interrupted by that, and gets a **Resume** button.
+- If Cortana still ran on Node before an update, run `bun install` and then `bun run cortana install` instead, on each Mac. `restart` would start it with Node again.
+- `bun run cortana uninstall` stops both and removes them from login.
 - Their logs are in `~/.cortana/logs`.
 - A Mac doesn't fall asleep by itself while a task runs. A laptop still sleeps when you close its lid. A desktop that runs the hub stays awake all the time.
 - After a restart of the Mac, nothing runs until you log in to it.
@@ -19,7 +20,7 @@ npm run cortana -- install
 **Something not working?** This checks the settings, the bot and its permissions, sign-ins, projects and the background programs, and says how to fix what it finds. It changes nothing.
 
 ```bash
-npm run cortana -- doctor
+bun run cortana doctor
 ```
 
 Cortana also warns you in Discord, once a day, when a Mac's Claude login has less than a week left.
@@ -28,19 +29,19 @@ Cortana also warns you in Discord, once a day, when a Mac's Claude login has les
 
 One Mac runs the hub. The others only run `worker`, and connect to it over Tailscale, so nothing is open to the internet. All of them need the same version of Cortana.
 
-1. On the new Mac, install Node 24, turn on Tailscale, sign in to the agents you want, copy this folder there and run `npm install`.
-2. Run `npm run cortana -- init`, then add its projects as in the [quick start](../README.md#set-up). Use the same project names on each Mac.
+1. On the new Mac, install Bun 1.5, turn on Tailscale, sign in to the agents you want, copy this folder there and run `bun install`.
+2. Run `bun run cortana init`, then add its projects as in the [quick start](../README.md#set-up). Use the same project names on each Mac.
 3. In Discord, `/hosts add` gives you a command with a one-time code. Run it on the new Mac within 10 minutes.
-4. Press **Confirm** in Discord, then run `npm run cortana -- install` on the new Mac.
+4. Press **Confirm** in Discord, then run `bun run cortana install` on the new Mac.
 
-If a Mac has its firewall on, allow incoming connections for Node.
+If a Mac has its firewall on, allow incoming connections for Bun.
 
 ## Let another Mac run the hub too
 
 Without this, Cortana is offline whenever the hub's Mac is off or asleep. With it, a second Mac keeps a copy of Cortana's memory, tasks and recent messages, and takes over. You need two Macs that are both added as above.
 
-1. On the second Mac, run `npm run cortana -- discord`, with the same IDs and the same bot token.
-2. Run `npm run cortana -- install` there. It now runs a hub too, which waits.
+1. On the second Mac, run `bun run cortana discord`, with the same IDs and the same bot token.
+2. Run `bun run cortana install` there. It now runs a hub too, which waits.
 3. In Discord, use `/hub move` with its name to make it the main Mac, or `/hub add` if it should only stand in.
 
 - **The main Mac** runs Cortana whenever it can. If it is gone for 3 minutes, the other one takes over and says so. When it's back, it gets Cortana back between two answers.

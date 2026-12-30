@@ -10,7 +10,7 @@ import { BrainStore } from "../src/store/brain-store.ts";
 /**
  * Checks Cortana's choices with the real model. Nothing is started: the tools only record the call.
  * Uses your plan's quota, about 30 short turns.
- *   node scripts/check-cortana.ts [words from a request, to run only those]
+ *   bun scripts/check-cortana.ts [words from a request, to run only those]
  */
 type Start = ToolInput<"start_task">;
 interface Case {

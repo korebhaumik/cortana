@@ -12,13 +12,16 @@ Discord ── hub ──────── WebSocket ──┬── worker (th
 - **One hub is active at a time.** Every Mac that runs tasks has a worker, including the hub's own.
 - **Workers connect to the hub,** never the other way round. The hub listens on loopback and, if Tailscale is on, on that address. The default port is 4680.
 - **Agents are separate processes** that speak the [Agent Client Protocol](https://agentclientprotocol.com) (ACP). Claude Code and Codex use adapters from `node_modules`; Antigravity and OpenCode speak it themselves.
+- **Everything runs on Bun,** adapters included. They start in a project's worktree, so `src/runtime.ts` keeps Bun from loading that project's `.env` and `bunfig.toml`.
 
 ## Where things are
 
 | Path | Role |
 |---|---|
-| `src/cli.ts` | Commands, and the wiring of hub and worker |
+| `src/cli.ts` | Checks the version of Bun, then loads `main.ts` |
+| `src/main.ts` | Commands, and the wiring of hub and worker |
 | `src/config.ts` | Settings, secrets and the `~/.cortana` folder |
+| `src/runtime.ts` | Which Bun is needed, and how to start other programs with it |
 | `src/protocol.ts` | Every message between hubs and workers, as Zod schemas |
 | `src/hub/hub.ts` | The core of the hub: commands, tasks, hosts, buttons |
 | `src/hub/brain.ts`, `instructions.ts`, `tools.ts` | Cortana's own session, its standing instructions and its tools |

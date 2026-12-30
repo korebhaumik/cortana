@@ -1,4 +1,5 @@
 import { fileURLToPath } from "node:url";
+import { withBun } from "../runtime.ts";
 
 export type AgentId = "claude" | "codex" | "antigravity" | "opencode";
 
@@ -6,14 +7,24 @@ export interface AgentCommand {
   id: AgentId;
   command: string;
   args: string[];
+  env?: Record<string, string>;
 }
 
-const bin = (name: string) =>
-  fileURLToPath(new URL(`../../node_modules/.bin/${name}`, import.meta.url));
+const installed = (path: string) => fileURLToPath(new URL(`../../node_modules/${path}`, import.meta.url));
+
+/**
+ * Codex's adapter would start Codex through a script, with Bun but without the options of `withBun`.
+ * Naming the program itself skips that script.
+ */
+const CODEX = installed(
+  process.arch === "arm64"
+    ? "@openai/codex-darwin-arm64/vendor/aarch64-apple-darwin/bin/codex"
+    : "@openai/codex-darwin-x64/vendor/x86_64-apple-darwin/bin/codex",
+);
 
 export const AGENTS: Record<AgentId, AgentCommand> = {
-  claude: { id: "claude", command: bin("claude-agent-acp"), args: [] },
-  codex: { id: "codex", command: bin("codex-acp"), args: [] },
+  claude: { id: "claude", ...withBun(installed(".bin/claude-agent-acp")) },
+  codex: { id: "codex", ...withBun(installed(".bin/codex-acp")), env: { CODEX_PATH: CODEX } },
   antigravity: { id: "antigravity", command: "agy", args: ["acp"] },
   opencode: { id: "opencode", command: "opencode", args: ["acp"] },
 };

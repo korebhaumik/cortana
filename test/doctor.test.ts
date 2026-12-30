@@ -4,7 +4,7 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { PermissionFlagsBits as P, type REST } from "discord.js";
-import { checkHub, checkNode, checkProject, guarded } from "../src/doctor.ts";
+import { checkBun, checkHub, checkProject, guarded } from "../src/doctor.ts";
 import { checkDiscord, permissionsIn } from "../src/hub/discord-check.ts";
 import { KEY, setUp, until } from "./helpers.ts";
 
@@ -58,7 +58,7 @@ describe("cortana doctor", () => {
     assert.equal((await checkHub(url, KEY)).level, "ok");
     assert.match((await checkHub(url, "wrong", "mini")).text, /hub at mini, but it doesn't accept/);
     assert.match((await checkHub("ws://127.0.0.1:1", KEY)).text, /Is it running/);
-    assert.deepEqual([checkNode("24.1.0").level, checkNode("22.9.0").level], ["ok", "bad"]);
+    assert.deepEqual(["1.5.0", "1.10.2", "2.0.0", "1.4.5"].map((version) => checkBun(version).level), ["ok", "ok", "ok", "bad"]);
 
     assert.match((await checkProject("demo", { path: repo }))[0]!.text, /not on GitHub/);
     git("remote", "add", "origin", "git@github.com:me/demo.git");

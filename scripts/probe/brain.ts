@@ -12,7 +12,7 @@ import { allowMentioning, prompt, toolServer } from "./session.ts";
  * edit files or read outside its folder?
  */
 const [root, ...only] = process.argv.slice(2);
-if (!root) throw new Error("usage: node scripts/probe/brain.ts <scratch-dir> [agent...]");
+if (!root) throw new Error("usage: bun scripts/probe/brain.ts <scratch-dir> [agent...]");
 
 const BRAIN: Partial<Record<AgentId, Settings>> = {
   claude: { model: "opus", thought_level: "medium", mode: "default" },

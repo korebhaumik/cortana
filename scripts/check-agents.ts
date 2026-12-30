@@ -1,6 +1,6 @@
 /**
  * Gives real agents the same task through the hub and worker, with only Discord faked. Uses some quota.
- * Usage: npm run check:agents [-- MODEL...]    MODEL is a /task model name.
+ * Usage: bun run check:agents [MODEL...]    MODEL is a /task model name.
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -27,7 +27,7 @@ async function change(model: string): Promise<string> {
   await chat.command("task", {
     project: "demo",
     model,
-    prompt: "Add a file add.mjs that exports a function add(a, b), and add.test.mjs that tests it with node:test.",
+    prompt: "Add a file add.mjs that exports a function add(a, b), and add.test.mjs that tests it with bun:test.",
   });
   await result(chat, 1);
   const first = seconds(began);
@@ -45,7 +45,7 @@ async function change(model: string): Promise<string> {
   // Run what it wrote, in the worktree it left behind.
   const trees = git("worktree", "list", "--porcelain").matchAll(/^worktree (.+)$/gm);
   const tree = [...trees].map((match) => match[1]!).find((path) => path !== repo)!;
-  execFileSync("node", ["--test"], { cwd: tree, stdio: "ignore" });
+  execFileSync(process.execPath, ["test"], { cwd: tree, stdio: "ignore" });
   const used = chat.status().split("\n")[1]!.split(" · ")[2];
   return `${used}: ${first}, then ${seconds(again)}\n${git("log", "--format=    %h %s", `main..${branch}`)}`;
 }

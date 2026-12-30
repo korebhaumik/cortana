@@ -4,26 +4,26 @@ Cortana is a private Discord bot that hands work to coding agents on the user's 
 
 ## Commands
 
-You need Node 24 or later. It runs the TypeScript directly, so there is no build step.
+You need Bun 1.5 or later. It runs the TypeScript directly, so there is no build step.
 
 | Command | Use |
 |---|---|
-| `npm install` | Install dependencies |
-| `npm run typecheck` | Check types |
-| `npm test` | All tests, with Discord and the agents faked |
-| `node --test test/units.test.ts` | One test file |
+| `bun install` | Install dependencies |
+| `bun run typecheck` | Check types |
+| `bun run test` | All tests, with Discord and the agents faked |
+| `bun test test/units.test.ts` | One test file |
 
-Run `npm run typecheck` and `npm test` before you finish. There is no linter or formatter, so match the surrounding code.
+Run `bun run typecheck` and `bun run test` before you finish. There is no linter or formatter, so match the surrounding code.
 
 These checks use real agents and spend the user's plan, so ask before running them:
 
 | Command | Run it after changing |
 |---|---|
-| `npm run check:cortana` | `src/hub/instructions.ts`. Checks what Cortana chooses for 24 requests, without starting anything. |
-| `npm run check:agents` | How agents are started or configured. Add model names after `--` to limit it. |
-| `npm run check:relay` | Questions, files, reviews or pull requests. Discord and GitHub are stand-ins. |
+| `bun run check:cortana` | `src/hub/instructions.ts`. Checks what Cortana chooses for 24 requests, without starting anything. |
+| `bun run check:agents` | How agents are started or configured. Add model names to limit it. |
+| `bun run check:relay` | Questions, files, reviews or pull requests. Discord and GitHub are stand-ins. |
 
-`npm run check:handover` freezes and cuts off two hubs at random, to check that an outdated one never acts. Run it after changing `src/hub/lease.ts` or `src/hub/keeper.ts`.
+`bun run check:handover` freezes and cuts off two hubs at random, to check that an outdated one never acts. Run it after changing `src/hub/lease.ts` or `src/hub/keeper.ts`.
 
 ## Code
 
@@ -31,7 +31,7 @@ These checks use real agents and spend the user's plan, so ask before running th
 - **Validate at the edges.** Parse messages, settings and tool input with Zod.
 - **Private state uses `#fields`.** Pass collaborators in as options, as `HubOptions` and `WorkerOptions` do, so that tests can replace them.
 - **Comments say why,** in short plain sentences. Text shown to the user is plain and says what to do next.
-- **Add a dependency only if** Node or an existing one can't do the job.
+- **Add a dependency only if** Bun or an existing one can't do the job.
 
 ## Rules to keep
 
@@ -40,6 +40,7 @@ These checks use real agents and spend the user's plan, so ask before running th
 - **Check `mayAct`** before the hub acts on anything, so that a replaced hub does nothing.
 - **Redact before you cut.** Run text for Discord through `redactor` before shortening it, or half a key can stay visible.
 - **Keep reviews and Cortana's session locked** by what their tools allow, not by instructions alone.
+- **Start Bun programs through `withBun`** in `src/runtime.ts`. Otherwise Bun loads the `.env` and `bunfig.toml` of the project it starts in.
 - **Never push to a base branch or force a push** in `src/worker/pull-request.ts`.
 
 ## Safety while working

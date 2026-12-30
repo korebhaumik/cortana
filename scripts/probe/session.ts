@@ -2,6 +2,7 @@ import { fileURLToPath } from "node:url";
 import * as acp from "@agentclientprotocol/sdk";
 import type { AgentId } from "../../src/agents/commands.ts";
 import type { Settings } from "../../src/agents/settings.ts";
+import { withBun } from "../../src/runtime.ts";
 import type { Connection, PermissionPolicy } from "./client.ts";
 
 
@@ -16,8 +17,7 @@ export const LIGHT: Record<AgentId, Settings> = {
 export function toolServer(ticket: string): acp.McpServer {
   return {
     name: "cortana",
-    command: process.execPath,
-    args: [fileURLToPath(new URL("./tool-server.ts", import.meta.url))],
+    ...withBun(fileURLToPath(new URL("./tool-server.ts", import.meta.url))),
     env: [{ name: "PROBE_TICKET", value: ticket }],
   };
 }

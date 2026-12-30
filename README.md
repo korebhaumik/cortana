@@ -8,7 +8,7 @@ Tell a private Discord bot what you want, and it hands the work to the right cod
 
 ## Set up
 
-You need Node 24 and at least one of the four agents installed and signed in.
+You need [Bun](https://bun.com) 1.5 and at least one of the four agents installed and signed in.
 
 1. **Create a bot** in the [Discord Developer Portal](https://discord.com/developers/applications). On its **Bot** page, turn on **Message Content Intent**, turn off **Public Bot**, and reset the token. You paste it in step 4.
 2. **Invite it** to a private server, with your application ID in this link. It can read and send messages, create threads and attach files, nothing more.
@@ -24,26 +24,26 @@ You need Node 24 and at least one of the four agents installed and signed in.
 4. **Connect it,** and add a git repository that has at least one commit:
 
    ```bash
-   npm install
-   npm run cortana -- init
-   npm run cortana -- discord
-   npm run cortana -- project scratch ~/dev/projects/scratch
+   bun install
+   bun run cortana init
+   bun run cortana discord
+   bun run cortana project scratch ~/dev/projects/scratch
    ```
 
 5. **Run both parts,** each in its own terminal:
 
    ```bash
-   npm run cortana -- hub
-   npm run cortana -- worker
+   bun run cortana hub
+   bun run cortana worker
    ```
 
 6. **Keep it running.** Once that works, stop both and let macOS start them at login:
 
    ```bash
-   npm run cortana -- install
+   bun run cortana install
    ```
 
-If something doesn't work, `npm run cortana -- doctor` says what is wrong and how to fix it.
+If something doesn't work, `bun run cortana doctor` says what is wrong and how to fix it.
 
 ## Use
 

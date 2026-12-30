@@ -224,7 +224,7 @@ export class Hub {
     if (action === "remove") {
       if (name === here) return "That Mac runs the hub now. Move it to another one first.";
       this.#leave(name);
-      return `${plain(name)} no longer runs the hub. Also run \`npm run cortana -- uninstall hub\` there. It still has the bot token and its copy.`;
+      return `${plain(name)} no longer runs the hub. Also run \`bun run cortana uninstall hub\` there. It still has the bot token and its copy.`;
     }
     if (!this.#options.address?.()) return "Tailscale is off on this Mac, so other Macs can't reach it. Turn it on and try again.";
     if (name === here && !this.paired) return "Cortana already runs there, and on no other Mac.";
@@ -234,7 +234,7 @@ export class Hub {
     this.#tellHubs();
     this.#options.onRoles?.();
     if (name === here) return `**${plain(here)}** is the main Mac now, so Cortana stays here.`;
-    const setUp = this.standbys.isConnected(name) ? "" : `\nIts hub isn't connected yet. If you haven't set it up, run these there:\n\`\`\`\nnpm run cortana -- discord\nnpm run cortana -- install\n\`\`\``;
+    const setUp = this.standbys.isConnected(name) ? "" : `\nIts hub isn't connected yet. If you haven't set it up, run these there:\n\`\`\`\nbun run cortana discord\nbun run cortana install\n\`\`\``;
     return action === "move"
       ? `**${plain(name)}** is the main Mac now. Cortana moves there as soon as it's ready, and comes back here whenever it's gone.${setUp}`
       : `**${plain(name)}** can now stand in when this Mac is gone.${setUp}`;
@@ -497,7 +497,7 @@ export class Hub {
       const address = this.#options.address?.();
       if (!address) return "Tailscale is off on this Mac, so other hosts can't reach it. Turn it on and try again.";
       const code = this.#enrolment.issue();
-      const command = `npm run cortana -- worker join ${address}:${this.port} ${code}`;
+      const command = `bun run cortana worker join ${address}:${this.port} ${code}`;
       return `On the new Mac, run this within 10 minutes. I'll then ask you here to confirm it.\n\`\`\`\n${command}\n\`\`\``;
     }
     if (action === "remove") return this.#remove(host);
