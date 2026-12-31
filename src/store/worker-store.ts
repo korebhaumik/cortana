@@ -90,6 +90,14 @@ export class WorkerStore {
       .run(id);
   }
 
+  /** Puts a task at the front of the queue. */
+  enqueueFirst(id: string, reply: string): void {
+    this.addPending(id, reply);
+    this.#db
+      .prepare("UPDATE tasks SET state = 'queued', place = (SELECT min(place) - 1 FROM tasks) WHERE id = ?")
+      .run(id);
+  }
+
   addPending(id: string, reply: string): void {
     this.#db
       .prepare("UPDATE tasks SET pending = coalesce(pending || char(10, 10), '') || ? WHERE id = ?")

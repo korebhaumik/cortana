@@ -98,6 +98,8 @@ interface Run {
   /** Ends the project's setup command, while that runs. */
   setup?: AbortController;
   waiting: string[];
+  /** Something urgent waits, so the agent's turn was cut short for it. */
+  interrupted?: boolean;
   ending?: { state: FinalState; reason: string };
   /** The work is done, and only the pull request is left. Messages now wait for the next run. */
   finishing?: boolean;
@@ -186,7 +188,7 @@ export class Runner {
     return [text, list].filter(Boolean).join("\n\n");
   }
 
-  async message(taskId: string, words: string, files: FileLink[] = []): Promise<void> {
+  async message(taskId: string, words: string, files: FileLink[] = [], urgent = false): Promise<void> {
     const { store, emit } = this.#options;
     if (!store.get(taskId)) return;
     let text = words;
@@ -205,9 +207,18 @@ export class Runner {
     if (run) {
       if (run.ending) return emit(taskId, { kind: "notice", text: "This task is stopping. Send that again once it has." });
       if (run.question) return run.question.settle({ text }, "Answered in your own words");
-      if (!run.finishing && (await run.session?.steer(text))) return;
+      if (!run.finishing && (await run.session?.steer(text))) {
+        if (urgent) emit(taskId, { kind: "notice", text: `↪️ Passed on. The ${task.review ? "reviewer" : "agent"} sees it after its current step.`, quiet: true });
+        return;
+      }
       // The run may have finished while we asked. If so, this message starts the next one.
-      if (this.#runs.get(taskId) !== run) return this.message(taskId, text);
+      if (this.#runs.get(taskId) !== run) return this.message(taskId, text, [], urgent);
+      if (urgent && !run.finishing && !run.ending) {
+        run.waiting.unshift(text);
+        run.interrupted = true;
+        run.session?.cancel().catch(() => {});
+        return emit(taskId, { kind: "notice", text: `↪️ ${run.session ? "Interrupted the agent, so it takes this now." : "The agent gets this as soon as it starts."}`, quiet: true });
+      }
       run.waiting.push(text);
       if (run.session && !run.session.canSteer) {
         emit(taskId, { kind: "notice", text: "This agent can't take messages while it works, so it gets yours next.", quiet: true });
@@ -215,6 +226,10 @@ export class Runner {
       return;
     }
     if (task.state === "queued") {
+      if (urgent) {
+        store.enqueueFirst(taskId, text);
+        return emit(taskId, { kind: "notice", text: "↪️ Added, and moved to the front of the queue.", quiet: true });
+      }
       store.addPending(taskId, text);
       return emit(taskId, { kind: "notice", text: "Added. The agent gets it when this task starts.", quiet: true });
     }
@@ -225,7 +240,8 @@ export class Runner {
     if (!task.path && !this.#has(task.project)) {
       return emit(taskId, { kind: "notice", text: `This host has no project called "${task.project}".` });
     }
-    store.enqueue(taskId, text);
+    if (urgent) store.enqueueFirst(taskId, text);
+    else store.enqueue(taskId, text);
     this.#queued(taskId);
   }
 
@@ -591,8 +607,20 @@ export class Runner {
         text = "";
         // Without the note about the limit, or it would grow each time.
         current = next === first && cutOff ? [cutOff, pending].filter(Boolean).join("\n\n") : next;
+        // It came before this turn began, when there was nothing to interrupt.
+        if (run.interrupted) {
+          const urgent = run.waiting.splice(0);
+          next = [next, ...urgent].join("\n\n");
+          current = [current, ...urgent].join("\n\n");
+          run.interrupted = false;
+        }
         const { refusals } = run.session!;
         const reason = await run.session!.prompt(next);
+        if (reason === "cancelled" && !run.ending && run.interrupted) {
+          run.interrupted = false;
+          next = run.waiting.splice(0).join("\n\n");
+          continue;
+        }
         // Codex ends its turn when it is refused something. The review itself can go on.
         if (reason === "cancelled" && !run.ending && run.session!.refusals > refusals && run.session!.refusals < 4) {
           next = [REFUSED, ...run.waiting.splice(0)].join("\n\n");

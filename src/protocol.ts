@@ -104,7 +104,8 @@ export const toWorker = z.discriminatedUnion("type", [
   z.object({ type: z.literal("welcome"), term: z.number(), hubs }),
   z.object({ type: z.literal("hubs"), hubs }),
   taskStart,
-  z.object({ type: z.literal("message"), taskId: z.string(), text: z.string(), files }),
+  /** An urgent one doesn't wait: it interrupts an agent that can't take messages while it works, or goes to the front of the queue. */
+  z.object({ type: z.literal("message"), taskId: z.string(), text: z.string(), files, urgent: z.boolean().default(false) }),
   z.object({ type: z.literal("stop"), taskId: z.string() }),
   /** Your go-ahead for a plan, with anything you added to it. */
   z.object({ type: z.literal("build"), taskId: z.string(), text: z.string().default("") }),

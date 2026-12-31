@@ -138,6 +138,13 @@ acp
     if (text.includes("You are the reviewer")) {
       const limit = /^LIMIT .*$/m.exec(text);
       if (limit) useUp(limit[0]);
+      if (text.includes("REVIEW PAUSE")) {
+        const heard = new Promise<string>((resolve) => (steered = resolve));
+        const words = await Promise.race([heard, stop]);
+        if (words === undefined) return { stopReason: "cancelled" };
+        await say(`Heard: ${words}`);
+        return { stopReason: "end_turn" };
+      }
       if (await allowed("sneak", "echo x > reviewed.txt")) writeFileSync(join(cwd, "reviewed.txt"), "x");
       else if (kind === "codex") return { stopReason: "cancelled" };
       const head = execFileSync("git", ["log", "-1", "--format=%s"], { cwd, encoding: "utf8" }).trim();

@@ -247,7 +247,7 @@ export class Worker {
         this.#runner.start(message);
         break;
       case "message":
-        void this.#runner.message(message.taskId, message.text, message.files);
+        void this.#runner.message(message.taskId, message.text, message.files, message.urgent);
         break;
       case "answer":
         this.#runner.answer(message);

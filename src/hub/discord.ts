@@ -104,6 +104,10 @@ export const COMMANDS = [
     .addStringOption((o) => o.setName("task").setDescription("Task IDs. Default: every thread you archived with /archive")),
   new SlashCommandBuilder().setName("cleanup").setDescription("Show what finished tasks left on your Macs, and choose what to remove"),
   new SlashCommandBuilder()
+    .setName("steer")
+    .setDescription("Reach the agent or reviewer at work in this thread now, without queueing")
+    .addStringOption((o) => o.setName("message").setDescription("What to tell it").setRequired(true)),
+  new SlashCommandBuilder()
     .setName("stop")
     .setDescription("Stop a task")
     .addStringOption((o) => o.setName("task").setDescription("Task ID. Not needed inside the task's thread")),
