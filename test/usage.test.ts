@@ -94,7 +94,7 @@ describe("/usage", { concurrency: 4 }, () => {
     const mini = env.secondMac();
     await mini.add({ agents: FAKE_AGENTS, usage: async (id) => ({ id, limits: [], problem: "not installed" }) });
     const shown = await chat.command("usage");
-    assert.match(shown, new RegExp(`^📊 \\*\\*Plan usage\\*\\*\n🖥️ \\*\\*air\\*\\*\n\\*\\*Claude\\*\\* · pro\n\`▰▰▰▰▰▱▱▱▱▱  47%\` 5 hours\n-# Resets <t:${AT / 1000}:R>\n\\*\\*Codex\\*\\* · not signed in\n\\*\\*Antigravity\\*\\* · pro`));
+    assert.match(shown, new RegExp(`^📊 \\*\\*Plan usage\\*\\*\n🖥️ \\*\\*air\\*\\*\n\\*\\*Claude\\*\\* · pro\n5 hours · \\*\\*47%\\*\\* · resets [^\n]+\n▰{8}▱{8}\n\\*\\*Codex\\*\\* · not signed in\n\\*\\*Antigravity\\*\\* · pro`));
     assert.match(shown, /\*\*mini\*\*\n/);
     assert.match(await chat.command("usage", {}, { userId: "stranger" }), /belongs to someone else/);
 

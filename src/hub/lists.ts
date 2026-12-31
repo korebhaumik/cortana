@@ -1,11 +1,13 @@
 import type { AgentUsage } from "../protocol.ts";
 import { threadOf, type HubTask } from "../store/hub-store.ts";
 import type { ListCard, ListPart } from "./chat.ts";
-import { ago, iconOf } from "./relay.ts";
+import { iconOf } from "./relay.ts";
 import { clip, plain } from "./text.ts";
 
 /** From here on, it matters when a plan's limit resets. */
 export const NEARLY_USED = 80;
+/** About as wide as a card on a phone. More would wrap there. */
+const BLOCKS = 16;
 /** More tasks than this in one group are only counted. */
 const MAX_SHOWN = 10;
 
@@ -33,17 +35,29 @@ export function usageCard(hosts: HostUsage[]): ListCard {
 function planOf({ name, plan, limits, problem }: Omit<AgentUsage, "id"> & { name: string }): string {
   return [
     `**${plain(name)}**${plan ? ` · ${plain(plan)}` : ""}${problem ? ` · ${plain(problem)}` : ""}`,
-    ...limits.flatMap(({ name: limit, used, resets }) => [
-      `\`${bar(used)} ${`${used}%`.padStart(4)}\` ${plain(limit)}${used >= NEARLY_USED ? " ⚠️" : ""}`,
-      ...(resets ? [`-# Resets ${ago(resets)}`] : []),
+    // Names line up only at the start of a line, and in a code box the blocks would be tiny.
+    ...shortestFirst(limits).flatMap(({ name: limit, used, resets }) => [
+      `${plain(limit)} · **${used}%**${used >= NEARLY_USED ? " ⚠️" : ""}${resets ? ` · resets ${fromNow(resets)}` : ""}`,
+      bar(used),
     ]),
   ].join("\n");
 }
 
+/** Agents report their limits in different orders. */
+const shortestFirst = (limits: AgentUsage["limits"]) => limits.toSorted((a, b) => Number(a.name.startsWith("Week")) - Number(b.name.startsWith("Week")));
+
+/** Discord puts its own times in a gray box. This list is only looked at once, so it needn't stay up to date. */
+export function fromNow(at: number, now = Date.now()): string {
+  const minutes = Math.round((at - now) / 60_000);
+  if (minutes < 1) return "any moment now";
+  const [n, unit] = minutes < 60 ? [minutes, "minute"] : minutes < 24 * 60 ? [Math.round(minutes / 60), "hour"] : [Math.round(minutes / 1440), "day"];
+  return `in ${n} ${unit}${n === 1 ? "" : "s"}`;
+}
+
 /** Only empty when nothing is used, and only full when nothing is left. */
 export function bar(used: number): string {
-  const full = used <= 0 ? 0 : used >= 100 ? 10 : Math.min(9, Math.max(1, Math.round(used / 10)));
-  return "▰".repeat(full) + "▱".repeat(10 - full);
+  const full = used <= 0 ? 0 : used >= 100 ? BLOCKS : Math.min(BLOCKS - 1, Math.max(1, Math.round((used * BLOCKS) / 100)));
+  return "▰".repeat(full) + "▱".repeat(BLOCKS - full);
 }
 
 export interface HostStatus {

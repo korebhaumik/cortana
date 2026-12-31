@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { layOutList } from "../src/hub/discord.ts";
-import { bar, statusCard, usageCard } from "../src/hub/lists.ts";
+import { bar, fromNow, statusCard, usageCard } from "../src/hub/lists.ts";
 import { Waiting } from "../src/hub/waiting.ts";
 import { HubStore } from "../src/store/hub-store.ts";
 import { wordsOf } from "./helpers.ts";
@@ -33,13 +33,18 @@ const add = (to: HubStore, id: string, more = {}) =>
 
 describe("lists", () => {
   it("draw a bar that is only empty or full when the plan is", () => {
-    assert.deepEqual([0, 1, 47, 88, 99, 100, 130].map((used) => bar(used).split("▰").length - 1), [0, 1, 5, 9, 9, 10, 10]);
+    assert.deepEqual([0, 1, 47, 88, 99, 100, 130].map((used) => bar(used).split("▰").length - 1), [0, 1, 8, 14, 15, 16, 16]);
+  });
+
+  it("say when a limit resets", () => {
+    const minutes = (n: number) => fromNow(n * 60_000, 0);
+    assert.deepEqual([-5, 0, 1, 59, 60, 170, 1439, 1440, 5760].map(minutes), ["any moment now", "any moment now", "in 1 minute", "in 59 minutes", "in 1 hour", "in 3 hours", "in 24 hours", "in 1 day", "in 4 days"]);
   });
 
   it("show how much of each plan is used", () => {
-    const limits = [{ name: "5 hours", used: 62, resets: 5000 }, { name: "Week", used: 88 }];
+    const limits = [{ name: "Week", used: 88 }, { name: "5 hours", used: 62, resets: Date.now() + 2 * 3_600_000 }];
     const one = usageCard([{ host: "mini", agents: [{ name: "Claude", plan: "max", limits }, { name: "Codex", limits: [], problem: "not signed in" }] }]);
-    assert.equal(wordsOf(one), "📊 **Plan usage on mini**\n**Claude** · max\n`▰▰▰▰▰▰▱▱▱▱  62%` 5 hours\n-# Resets <t:5:R>\n`▰▰▰▰▰▰▰▰▰▱  88%` Week ⚠️\n**Codex** · not signed in");
+    assert.equal(wordsOf(one), "📊 **Plan usage on mini**\n**Claude** · max\n5 hours · **62%** · resets in 2 hours\n▰▰▰▰▰▰▰▰▰▰▱▱▱▱▱▱\nWeek · **88%** ⚠️\n▰▰▰▰▰▰▰▰▰▰▰▰▰▰▱▱\n**Codex** · not signed in");
     fits(one);
     fits(usageCard(Array.from({ length: 6 }, (_, n) => ({ host: `mac-${n}`, agents: ["Claude", "Codex", "Antigravity"].map((name) => ({ name, limits })) }))));
   });
