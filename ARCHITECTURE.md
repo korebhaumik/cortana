@@ -99,7 +99,9 @@ Work for the project `personal` skips steps 4 and 6. It runs in `~/.cortana/pers
 - Claude models get no built-in tools and ignore personal settings. Codex runs in its `read-only` mode, which still allows reading files.
 - Antigravity and OpenCode can't run Cortana. Antigravity could still write in its most restricted mode, and OpenCode was not checked. See the [test results](docs/phase-0-results.md).
 - Each message carries the current projects, Macs and tasks, so the session doesn't rely on what it remembers.
-- A session sums itself up before a new one replaces it, also when you remove or edit a saved fact. It is told which facts are gone, so that the summary doesn't bring them back. If it can't, the earlier summary and the last 20 messages carry over.
+- **The standing instructions never change.** Facts, the summary and the latest messages go with a session's first message, inside `<background>`, so that a new session can reuse the plan's cached copy of the instructions and tools.
+- A session sums itself up before a new one replaces it, also when you remove or edit a saved fact. It skips that, which costs no tokens, if the last 20 messages already hold everything since the last summary, in full, and it saw no picture, transcript, thread or findings.
+- When a session sums itself up, it is told which facts are gone, so that the summary doesn't bring them back. If it can't, the earlier summary and the last 20 messages carry over.
 - `read_task` gives it the latest messages of a task's thread, only when it asks. They come from Discord, after everything the relay still has to post, so nothing more is stored. If Discord can't show the thread, the saved report is used. The text is redacted, cut to 16,000 characters and marked as information, because an agent may quote web pages.
 - `read_research` gives it one of the latest 20 findings, marked in the same way. Its instructions allow that only when the user asks about them. Nothing enforces it.
 

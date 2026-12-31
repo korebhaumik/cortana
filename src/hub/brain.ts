@@ -6,10 +6,10 @@ import { profileFor } from "../agents/profiles.ts";
 import { AgentSession, nextText } from "../agents/session.ts";
 import type { FileLink } from "../protocol.ts";
 import { withBun } from "../runtime.ts";
-import type { BrainStore } from "../store/brain-store.ts";
+import { MAX_SAID, type BrainStore } from "../store/brain-store.ts";
 import type { Turn } from "./chain.ts";
 import { readPicture, type Fetch, type Picture } from "./images.ts";
-import { instructions, summarise } from "./instructions.ts";
+import { background, INSTRUCTIONS, summarise } from "./instructions.ts";
 import type { Memory } from "./memory.ts";
 import { clip } from "./text.ts";
 import { ToolLink, type ToolServer } from "./tool-link.ts";
@@ -77,6 +77,8 @@ interface Open {
   /** The facts it knows: those it was given, and its own changes since. */
   memory: string;
   turns: number;
+  /** It saw more than the saved messages show, such as a picture or a task's thread. */
+  sawMore: boolean;
 }
 
 /** Cortana's own agent session: always warm, limited to its own tools, and replaced now and then. */
@@ -199,6 +201,7 @@ export class Brain {
       recorded = true;
       this.#message = message;
       this.#calls = 0;
+      if (pictures.length || transcripts.length) open.sawMore = true;
       try {
         return await this.#prompt(open, `<now>\n${now()}\n</now>\n\n${words}${note}`, pictures);
       } finally {
@@ -266,15 +269,15 @@ export class Brain {
     await this.#drop();
     if (this.#closing) throw new Error("Cortana is closing");
     const profile = profileFor(model, "");
-    const recent = store.messages().map(({ speaker, text }) => `${speaker}: ${clip(text, 1000)}`).join("\n");
+    const recent = store.messages().map(({ speaker, text }) => `${speaker}: ${clip(text, MAX_SAID)}`).join("\n");
     const session = await AgentSession.open({
       agent: agents[profile.agent],
       cwd: dir,
       settings: { model: profile.model, thought_level: reasoning, mode: profile.agent === "codex" ? "read-only" : "default" },
-      only: { instructions: instructions({ memory: facts, summary: store.note("summary") ?? "", recent }), server: this.#link.server },
+      only: { instructions: INSTRUCTIONS, background: background({ memory: facts, summary: store.note("summary") ?? "", recent }), server: this.#link.server },
       onUpdate: (update) => (this.#text = nextText(this.#text, update)),
     });
-    return (this.#open = { session, key, memory: facts, turns: 0 });
+    return (this.#open = { session, key, memory: facts, turns: 0, sawMore: false });
   }
 
   /** Opens a session ahead of time, which costs no quota. */
@@ -282,13 +285,18 @@ export class Brain {
     this.#add(async () => void (await this.#ready()));
   }
 
-  /** Has the session sum itself up for the next one. Without this, only the latest messages would carry over. */
+  /** Whether something would be lost if only the saved messages carried over. */
+  #needsSummary(open: Open): boolean {
+    return open.turns > 0 && (open.sawMore || !this.#options.store.holdsAll() || this.#removed(open).length > 0);
+  }
+
+  /** Has the session sum itself up for the next one, unless the saved messages already say it all. */
   async #summarise(): Promise<void> {
     const open = this.#open;
     try {
-      if (open?.turns) {
+      if (open && this.#needsSummary(open)) {
         const summary = this.#options.redact((await this.#prompt(open, summarise(this.#removed(open)))).trim());
-        if (summary) this.#options.store.setNote("summary", clip(summary.split("\n").slice(0, 20).join("\n"), 2500));
+        if (summary) this.#options.store.setSummary(clip(summary.split("\n").slice(0, 20).join("\n"), 2500));
       }
     } catch (error) {
       this.#options.log(`Cortana kept its earlier summary: ${reasonOf(error)}`); // The latest messages are saved anyway.
@@ -325,6 +333,7 @@ export class Brain {
     if (opencode && !this.#named(/open\s?code/i)) {
       return "OpenCode runs only when the user names it. Choose another model.";
     }
+    if (this.#open && READING.has(tool)) this.#open.sawMore = true;
     const { tools, liveTools, memory } = this.#options;
     const before = memory.forPrompt();
     const answer = callTool(this.#message.live ? { ...tools, ...liveTools } : tools, tool, input);
@@ -351,6 +360,9 @@ export class Brain {
 
 /** Tools that change nothing. */
 const LOOKING = new Set<string>(["task_status", "read_task", "read_research", "plan_usage"] satisfies ToolName[]);
+
+/** Tools whose answers can hold much more than Cortana says about them. */
+const READING = new Set<string>(["read_task", "read_research"] satisfies ToolName[]);
 
 const NOT_ALLOWED = "I can't run commands or touch files myself. I can start a task for an agent to do it, if you like.";
 
