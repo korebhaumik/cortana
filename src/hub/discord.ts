@@ -11,18 +11,20 @@ import {
   MessageFlags,
   RESTJSONErrorCodes,
   SlashCommandBuilder,
+  StringSelectMenuBuilder,
   ThreadAutoArchiveDuration,
   type AnyThreadChannel,
   type ButtonInteraction,
   type ChatInputCommandInteraction,
   type SlashCommandStringOption,
+  type StringSelectMenuInteraction,
   type TextChannel,
 } from "discord.js";
 import { MODEL_NAMES } from "../agents/profiles.ts";
 import type { DiscordPlace } from "../config.ts";
 import { REASONING } from "../protocol.ts";
 import { BRAIN_MODELS } from "./brain.ts";
-import { changesList, DISMISS, LONG_ANSWER, NotAllowed, type Button, type ButtonPress, type Call, type CallEvents, type Chat, type Room, type Command, type Extras, type ListCard, type Message, type Reply, type Said, type StatusCard } from "./chat.ts";
+import { changesList, DISMISS, LONG_ANSWER, NotAllowed, type Button, type ButtonPress, type Call, type CallEvents, type Chat, type Room, type Command, type Extras, type ListCard, type Menu, type MenuPick, type Message, type Reply, type Said, type StatusCard } from "./chat.ts";
 import { findVoice, joinCall, watchArrivals } from "./discord-voice.ts";
 import { DISCORD_LIMIT, clip, split } from "./text.ts";
 
@@ -134,7 +136,7 @@ export function layOut({ tone, head, body, foot, buttons }: StatusCard, guildId:
 }
 
 /** What a command shows, with each button beside what it is for. */
-export function layOutList({ parts, tone }: ListCard, guildId: string): ContainerBuilder {
+export function layOutList({ parts, tone, menu, buttons = [] }: ListCard, guildId: string): ContainerBuilder {
   const card = new ContainerBuilder();
   if (tone) card.setAccentColor(TONES[tone]);
   for (const part of parts) {
@@ -145,6 +147,8 @@ export function layOutList({ parts, tone }: ListCard, guildId: string): Containe
       card.addSectionComponents((section) => section.addTextDisplayComponents((text) => text.setContent(part.text)).setButtonAccessory(row!.components[0]!));
     }
   }
+  if (menu) card.addActionRowComponents(menuRow(menu));
+  if (buttons.length) card.addActionRowComponents(...rowsOf(buttons, guildId, false));
   return card;
 }
 
@@ -165,6 +169,12 @@ export function readCall(text: string, botId: string, roleId?: string): { text: 
   // Discord offers the bot's own role under the same name.
   const marks = [`<@${botId}>`, `<@!${botId}>`, ...(roleId ? [`<@&${roleId}>`] : [])];
   return { text: marks.reduce((all, mark) => all.replaceAll(mark, "@Cortana"), text), called: marks.some((mark) => text.includes(mark)) };
+}
+
+/** A menu takes a row of its own, above the buttons. */
+function menuRow({ id, placeholder, options, picked }: Menu): ActionRowBuilder<StringSelectMenuBuilder> {
+  const shown = options.slice(0, 25).map(({ value, label, detail }) => ({ value, label: clip(label, 100), description: clip(detail, 100), default: picked.includes(value) }));
+  return new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(new StringSelectMenuBuilder().setCustomId(id).setPlaceholder(clip(placeholder, 150)).setMinValues(0).setMaxValues(shown.length).addOptions(shown));
 }
 
 /** The only file that talks to Discord. */
@@ -205,6 +215,14 @@ export class DiscordChat implements Chat {
       const { customId: id, message, user, guildId } = interaction;
       const press = () => handler({ id, messageId: message.id, userId: user.id, guildId });
       void (id === DISMISS || changesList(id) ? this.#inPlace(interaction, press) : this.#answer(interaction, press));
+    });
+  }
+
+  onPick(handler: (pick: MenuPick) => Promise<string>): void {
+    this.#client.on(Events.InteractionCreate, (interaction) => {
+      if (!interaction.isStringSelectMenu()) return;
+      const { message, user, guildId, values } = interaction;
+      void this.#inPlace(interaction, () => handler({ messageId: message.id, userId: user.id, guildId, values }));
     });
   }
 
@@ -361,8 +379,16 @@ export class DiscordChat implements Chat {
     await place.messages.edit(messageId, { content: clip(text, DISCORD_LIMIT), components: rowsOf(buttons, this.#place.guildId) });
   }
 
-  /** Changes the message with the button. It says nothing else if that works, or you would have one more answer to dismiss. */
-  async #inPlace(interaction: ButtonInteraction, handler: () => Promise<Reply>): Promise<void> {
+  async postList(card: ListCard): Promise<string> {
+    return (await (await this.#channel()).send(this.#list(card))).id;
+  }
+
+  async editList(messageId: string, card: ListCard): Promise<void> {
+    await (await this.#channel()).messages.edit(messageId, this.#list(card));
+  }
+
+  /** Changes the message with the button or menu. It says nothing else if that works, or you would have one more answer to dismiss. */
+  async #inPlace(interaction: ButtonInteraction | StringSelectMenuInteraction, handler: () => Promise<Reply>): Promise<void> {
     try {
       await interaction.deferUpdate();
       const reply = await handler();
@@ -370,7 +396,7 @@ export class DiscordChat implements Chat {
       else if (reply) await interaction.followUp({ content: reply, flags: MessageFlags.Ephemeral });
     } catch (error) {
       this.#log(`could not change a message: ${nameOf(error)}`);
-      await interaction.followUp({ content: "I couldn't remove that. Try again.", flags: MessageFlags.Ephemeral }).catch(() => {});
+      await interaction.followUp({ content: "That didn't work. Try again.", flags: MessageFlags.Ephemeral }).catch(() => {});
     }
   }
 

@@ -3,7 +3,7 @@ import { MODEL_NAMES, profileFor, REVIEW_MODELS } from "../agents/profiles.ts";
 import { daysLeft, signInCommand } from "../agents/readiness.ts";
 import { updateCommand, type AdapterVersions } from "../agents/updates.ts";
 import { branchName } from "../branch-name.ts";
-import { isActive, PERSONAL, PROTOCOL, REASONING, type AnswerMessage, type Condition, type FileLink, type FinalState, type Hello, type JoinReply, type JoinRequest, type Leftover, type Reasoning, type Survey, type TaskEvent, type TaskMode, type TaskStart } from "../protocol.ts";
+import { isActive, PERSONAL, PROTOCOL, REASONING, type AnswerMessage, type Condition, type FileLink, type FinalState, type Hello, type JoinReply, type JoinRequest, type Picked, type Reasoning, type TaskEvent, type TaskMode, type TaskStart } from "../protocol.ts";
 import { HubStore, threadOf, type HubTask, type TaskKind } from "../store/hub-store.ts";
 import { BrainStore } from "../store/brain-store.ts";
 import { ChainStore, type Link, type NextWork } from "../store/chain-store.ts";
@@ -15,6 +15,7 @@ import { Chain, follow, type Before, type Turn } from "./chain.ts";
 import { CANCEL, CLEAR, DISMISS, NotAllowed, PAUSE, UNPAUSE, type ButtonPress, type Chat, type Command, type ListCard, type Message, type Reply, type Room, type Said } from "./chat.ts";
 import { chooseHost, findHost, type HostView } from "./choose-host.ts";
 import { Enrolment } from "./enrolment.ts";
+import { cleanupCard, KEEP, Leftovers, REMOVE_PICKED } from "./leftovers.ts";
 import { Listener } from "./listener.ts";
 import { MAX_FACTS, Memory } from "./memory.ts";
 import { spoken } from "./names.ts";
@@ -25,7 +26,7 @@ import { researcher } from "./research.ts";
 import { Scheduler } from "./scheduler.ts";
 import { Standbys } from "./standbys.ts";
 import { State } from "./state.ts";
-import { clip, closed, forDiscord, plain, redactor, space, split, withoutLocalLinks } from "./text.ts";
+import { clip, closed, forDiscord, plain, redactor, split, withoutLocalLinks } from "./text.ts";
 import { writeTime } from "./times.ts";
 import type { TaskRequest, ToolHandlers, ToolInput } from "./tools.ts";
 import { Waiting } from "./waiting.ts";
@@ -228,6 +229,9 @@ export class Hub {
     options.chat.onCommand((command) => hub.#act(() => hub.#command(command)));
     options.chat.onButton(async (press) =>
       hub.#isOwner(press) ? (hub.#mayAct() ? hub.#act(() => hub.#press(press)) : MOVING) : "This Cortana belongs to someone else.",
+    );
+    options.chat.onPick(async (pick) =>
+      hub.#isOwner(pick) ? (hub.#mayAct() ? hub.#cards.pick(pick) : MOVING) : "This Cortana belongs to someone else.",
     );
     options.chat.onMessage((message) => hub.#message(message));
     for (const { name } of hub.#store.hosts()) hub.#lost(name); // Until each one connects.
@@ -904,41 +908,42 @@ export class Hub {
   }
 
   /** Shows what finished tasks left behind, and asks in Cortana's channel what may go. */
-  async #cleanup(): Promise<string> {
+  async #cleanup(): Promise<Reply> {
     const workers = this.#link.workers();
     if (!workers.length) return "No worker is connected.";
-    const parts = await Promise.all(
+    const hosts = await Promise.all(
       workers.map(async (host) => {
         const survey = await this.#link.survey(host);
-        if (!survey) return `**${plain(host)}** didn't answer. Try again in a moment.`;
-        const { trees, files, general, kept } = survey;
-        const some = [trees, files, general].some(({ names }) => names.length);
-        if (some) void this.#offerCleanup(host, survey).catch(() => this.#options.log?.("could not ask what to clean up"));
-        return [`**${plain(host)}**: ${some ? "I ask in the channel what to remove." : "there is nothing to remove."}`, ...keptLines(kept)].join("\n");
+        if (!survey) return { host };
+        const leftovers = new Leftovers({ host, survey, taskOf: (id) => this.#store.get(id), redact: redactor(this.#options.secrets) });
+        if (leftovers.kinds().length) void this.#offerCleanup(host, survey.id, leftovers).catch(() => this.#options.log?.("could not ask what to clean up"));
+        return { host, found: { leftovers, kept: survey.kept } };
       }),
     );
-    return parts.join("\n\n");
+    return cleanupCard(hosts);
   }
 
-  async #offerCleanup(host: string, { id, trees, files, general }: Survey & { id: string }): Promise<void> {
-    const redact = redactor(this.#options.secrets);
-    const names = clip(general.names.map((name) => plain(clip(redact(name), 60))).join(", "), 700);
-    const found: { what: Leftover; label: string; names: string[]; line: string }[] = [
-      { what: "trees", label: "Remove worktrees", names: trees.names, line: `- **Worktrees** of ${count(trees.names.length, "finished task")}, about ${space(trees.bytes)}. Everything in them is pushed, and a worktree comes back if you go on with its task. Files that Git ignores, such as dependencies or a local \`.env\`, don't.` },
-      { what: "files", label: "Remove attachments", names: files.names, line: `- **Attachments** you sent to ${count(files.names.length, "finished task")}, about ${space(files.bytes)}.` },
-      { what: "general", label: "Remove general files", names: general.names, line: `- **General files** in the personal space, ${general.names.length} in all and about ${space(general.bytes)}: ${names}` },
-    ];
-    const shown = found.filter((each) => each.names.length);
-    const text = [`🧹 What should I remove on **${plain(host)}**? It is deleted for good.`, ...shown.map(({ line }) => line)].join("\n");
-    const answer = await this.#cards.ask(clip(text, 1800), [...shown.map(({ label }) => label), "Keep everything"], 30 * 60_000);
-    const what = shown.find(({ label }) => label === answer)?.what;
-    if (!what || !this.#mayAct()) return;
-    const result = await this.#link.clean(host, id, what);
+  async #offerCleanup(host: string, survey: string, leftovers: Leftovers): Promise<void> {
+    const kinds = leftovers.kinds();
+    const options = leftovers.choices();
+    const { answer, picked } = await this.#cards.choose(
+      {
+        // With a single thing there is nothing to pick from.
+        menu: options.length > 1 ? { placeholder: "Or pick what to remove", options } : undefined,
+        view: (values) => ({ card: leftovers.card(values), labels: [...(values.length ? [REMOVE_PICKED] : kinds.map(({ label }) => label)), KEEP] }),
+        closed: (values, answer) => {
+          const what = answer === REMOVE_PICKED ? leftovers.describe(leftovers.picked(values)) : "";
+          return leftovers.card(values, answer ? `**Your answer** · ${answer}${what && `: ${what}`}` : "**Expired** · use `/cleanup` again");
+        },
+      },
+      30 * 60_000,
+    );
+    const all = kinds.find(({ label }) => label === answer);
+    if (!(all || answer === REMOVE_PICKED) || !this.#mayAct()) return;
+    const chosen: Picked = all ? { trees: [], files: [], general: [], [all.what]: all.names } : leftovers.picked(picked);
+    const result = await this.#link.clean(host, survey, chosen);
     if (!this.#mayAct()) return;
-    if (!result) return this.#post(`⚠️ **${plain(host)}** didn't say what it removed. Use \`/cleanup\` to see what is left.`);
-    const noun = { trees: "worktree", files: "task's attachments", general: "general file or folder" }[what];
-    const done = result.removed === 1 ? `1 ${noun}` : `${result.removed} ${{ trees: "worktrees", files: "tasks' attachments", general: "general files or folders" }[what]}`;
-    await this.#post(redact([`🧹 Removed ${done} on **${plain(host)}**.${shown.length > 1 ? " For the rest, use `/cleanup` again." : ""}`, ...keptLines(result.kept)].join("\n")));
+    await this.#options.chat.post(result ? leftovers.result(result, chosen) : { tone: "red", parts: [{ text: `⚠️ **${plain(host)} didn't say what it removed**\n-# Use \`/cleanup\` to see what is left` }] });
   }
 
   #macs(): ListCard {
@@ -1865,13 +1870,6 @@ const BEING_DELETED = "That task's thread is being deleted, so it takes no more 
 const threadTask = (task: HubTask) => task.review_of ?? task.id;
 
 const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
-
-/** What stays, and why. */
-function keptLines(kept: Survey["kept"]): string[] {
-  if (!kept.length) return [];
-  const lines = kept.slice(0, 10).map(({ name, why }) => `- \`${name.replaceAll("`", "")}\` ${why}`);
-  return ["Kept:", ...lines, ...(kept.length > 10 ? [`- and ${kept.length - 10} more`] : [])];
-}
 
 const MOVING = "I'm just moving to another Mac. Try again in a minute.";
 

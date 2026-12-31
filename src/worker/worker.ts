@@ -277,7 +277,7 @@ export class Worker {
         void this.#reply(message.id, async () => ({ type: "survey", id: message.id, ...(await this.#runner.survey(message.id)) }));
         break;
       case "clean":
-        void this.#reply(message.id, async () => ({ type: "cleaned", id: message.id, ...(await this.#runner.clean(message.survey, message.what)) }));
+        void this.#reply(message.id, async () => ({ type: "cleaned", id: message.id, ...(await this.#runner.clean(message.survey, message.picked)) }));
         break;
       case "pulls":
         void this.#reply(message.id, async () => ({ type: "pulls", id: message.id, states: await pullStates(message.urls, this.#options.gh) }));
