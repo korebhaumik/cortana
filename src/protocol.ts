@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { MODEL_NAMES } from "./agents/profiles.ts";
 
-export const PROTOCOL = 16;
+export const PROTOCOL = 17;
 
 /** The reasoning levels you can choose. Not every model offers each of them. */
 export const REASONING = ["low", "medium", "high"] as const;
@@ -145,6 +145,8 @@ export const toWorker = z.discriminatedUnion("type", [
   z.object({ type: z.literal("survey"), id: z.string() }),
   /** Removes these things that the survey found, except for what has changed since. */
   z.object({ type: z.literal("clean"), id: z.string(), survey: z.string(), picked: leftovers }),
+  /** Deletes the agents' sessions and the worktrees of tasks whose thread you deleted. */
+  z.object({ type: z.literal("discard"), id: z.string(), tasks: z.array(z.string()) }),
   /** Asks what became of pull requests that this host opened. */
   z.object({ type: z.literal("pulls"), id: z.string(), urls: z.array(z.string().regex(/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/)) }),
   /** Looks at a task's pull request, or changes it. Only a button that you pressed can cause a change. */
@@ -231,6 +233,10 @@ export type Survey = Omit<z.infer<typeof survey>, "type" | "id">;
 const cleaned = z.object({ type: z.literal("cleaned"), id: z.string(), removed: z.object({ trees: z.number(), files: z.number(), general: z.number() }), kept });
 export type Cleaned = Omit<z.infer<typeof cleaned>, "type" | "id">;
 
+/** What had to stay, by the ID of its task. */
+const discarded = z.object({ type: z.literal("discarded"), id: z.string(), kept });
+export type Discarded = z.infer<typeof discarded>["kept"];
+
 const pullState = z.object({
   url: z.string(),
   /** When it was merged or closed, in milliseconds. Missing while it is open. */
@@ -270,6 +276,7 @@ export const toHub = z.discriminatedUnion("type", [
   z.object({ type: z.literal("usage"), id: z.string(), agents: z.array(agentUsage) }),
   survey,
   cleaned,
+  discarded,
   /** Only those that GitHub answered for. */
   z.object({ type: z.literal("pulls"), id: z.string(), states: z.array(pullState) }),
   pullAnswer,

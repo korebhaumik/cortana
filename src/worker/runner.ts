@@ -9,11 +9,12 @@ import { profileFor, REVIEW_MODELS, reviewProfileFor, type ModelName } from "../
 import type { Readiness } from "../agents/readiness.ts";
 import type { Answer, Question } from "../agents/questions.ts";
 import { AgentSession, nextText } from "../agents/session.ts";
+import { removeSession } from "../agents/remove.ts";
 import { Steps } from "../agents/steps.ts";
 import { PLAN_AGENTS, type PlanAgent } from "../agents/usage.ts";
 import type { WorkerConfig } from "../config.ts";
 import { clip } from "../hub/text.ts";
-import { isActive, PERSONAL, type AgentUsage, type AnswerMessage, type Cleaned, type FileLink, type FinalState, type Leftover, type Picked, type Reasoning, type Survey, type TaskEvent, type TaskMode, type TaskStart } from "../protocol.ts";
+import { isActive, PERSONAL, type AgentUsage, type AnswerMessage, type Cleaned, type Discarded, type FileLink, type FinalState, type Leftover, type Picked, type Reasoning, type Survey, type TaskEvent, type TaskMode, type TaskStart } from "../protocol.ts";
 import type { WorkerStore, WorkerTask } from "../store/worker-store.ts";
 import { runSetup } from "./setup.ts";
 import { DESCRIBE, isMerged, openPullRequest, type PullRequest } from "./pull-request.ts";
@@ -430,6 +431,58 @@ export class Runner {
     if (known?.id !== survey) result.kept.push({ name: "everything", why: "may have changed since you looked. Use /cleanup again" });
     this.#startNext(); // What had to wait for this.
     return result;
+  }
+
+  /** Deletes the sessions and worktrees of tasks whose thread you deleted, and says what had to stay. Doing it again is harmless. */
+  discard(taskIds: string[]): Promise<Discarded> {
+    const discarding = this.#cleanup.then(() => this.#discard(taskIds));
+    this.#cleanup = discarding.catch(() => {});
+    return discarding;
+  }
+
+  async #discard(taskIds: string[]): Promise<Discarded> {
+    const { store, config, agents, worktrees } = this.#options;
+    const kept: Discarded = [];
+    await mkdir(worktrees, { recursive: true });
+    for (const id of taskIds) {
+      const task = store.get(id);
+      if (!task) continue;
+      // The hub keeps what it asked for until it gets an answer, so it asks again.
+      if (this.#closing) throw new Error("the worker is stopping");
+      if (isActive(task.state) || this.#runs.has(id) || this.#arriving.has(id)) {
+        kept.push({ name: id, why: "is in use" });
+        continue;
+      }
+      this.#cleaning.add(id);
+      try {
+        for (const { model, session } of store.sessions(id)) {
+          const { agent } = profileFor(model, config.opencodeModel);
+          // Not in the worktree, so that the agent loads nothing of the project.
+          const problem = await removeSession(agents[agent], session, worktrees);
+          if (problem) kept.push({ name: id, why: `still has its ${agent} session ${session}: ${problem}` });
+          else store.forgetSession(id, session);
+        }
+        const why = await this.#discardTree(task);
+        if (why) kept.push({ name: id, why: `still has its worktree, which ${why}` });
+      } finally {
+        this.#cleaning.delete(id);
+      }
+    }
+    this.#startNext(); // What had to wait for this.
+    return kept;
+  }
+
+  /** The branch stays, so only what is on no branch keeps a worktree. */
+  async #discardTree({ id, project, path, base }: WorkerTask): Promise<string | undefined> {
+    if (project === PERSONAL || !path || !existsSync(path)) return undefined; // Other tasks share the personal space.
+    const why = await reasonToKeep({ path, branch: null, base });
+    if (why) return why;
+    try {
+      this.#options.store.setRemovedAt(id, await removeTree(path));
+      return undefined;
+    } catch {
+      return "couldn't be removed";
+    }
   }
 
   answer({ taskId, questionId: id, option, text }: AnswerMessage): void {

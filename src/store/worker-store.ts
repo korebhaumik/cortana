@@ -14,6 +14,8 @@ export interface WorkerTask {
   path: string | null;
   base: string | null;
   session_id: string | null;
+  /** Its sessions with models that handed it over, as JSON. They are only kept to delete them with the task. */
+  earlier: string | null;
   /** The branch name asked for. `branch` is the one it got. */
   wanted: string;
   /** Replies to give the agent when the task next runs. */
@@ -51,6 +53,11 @@ export interface WorkerTask {
   seq: number;
 }
 
+export interface TaskSession {
+  model: ModelName;
+  session: string;
+}
+
 const SCHEMA = `
   CREATE TABLE IF NOT EXISTS tasks (
     id TEXT PRIMARY KEY, project TEXT NOT NULL, prompt TEXT NOT NULL, model TEXT NOT NULL, reasoning TEXT NOT NULL,
@@ -80,6 +87,7 @@ export class WorkerStore {
       ["tasks", "stands_on", "TEXT"],
       ["tasks", "next_mode", "TEXT"],
       ["tasks", "built", "INTEGER NOT NULL DEFAULT 0"],
+      ["tasks", "earlier", "TEXT"],
     ]);
   }
 
@@ -221,7 +229,22 @@ export class WorkerStore {
 
   /** Another model goes on, in a session of its own. */
   handOver(id: string, model: ModelName): void {
-    this.#db.prepare("UPDATE tasks SET handed_from = model, model = ?, session_id = NULL WHERE id = ?").run(model, id);
+    const earlier = JSON.stringify(this.sessions(id));
+    this.#db.prepare("UPDATE tasks SET handed_from = model, model = ?, session_id = NULL, earlier = ? WHERE id = ?").run(model, earlier, id);
+  }
+
+  /** Every session a task had, with the model it was for. */
+  sessions(id: string): TaskSession[] {
+    const task = this.get(id);
+    if (!task) return [];
+    const earlier = task.earlier ? (JSON.parse(task.earlier) as TaskSession[]) : [];
+    return [...earlier, ...(task.session_id ? [{ model: task.model, session: task.session_id }] : [])];
+  }
+
+  /** Once the agent has deleted it. */
+  forgetSession(id: string, session: string): void {
+    const left = this.sessions(id).filter((each) => each.session !== session);
+    this.#db.prepare("UPDATE tasks SET earlier = ?, session_id = NULL WHERE id = ?").run(JSON.stringify(left), id);
   }
 
   /** From now on the session knows what was cut off, handed over or approved. */

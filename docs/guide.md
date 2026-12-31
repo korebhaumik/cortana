@@ -124,13 +124,13 @@ Sonnet and OpenCode run only when you name them.
 | `/agents` | Shows which agents are installed and signed in. What needs you comes first, with the command to run. |
 | `/usage` | Shows how much of your Claude, Codex and Antigravity plans is used, and when each limit resets. ⚠️ marks a limit that is at 80% or more. |
 | `/archive [task]` | Closes the threads of finished tasks: several IDs, or `all`. Inside a thread, no ID is needed. Branches are kept, and writing in a thread opens it again. |
-| `/delete [task]` | Deletes archived threads for good, after asking you: several IDs, or without one every thread archived with `/archive`. The bot needs the **Manage Threads** permission for this. |
+| `/delete [task]` | Deletes archived threads for good, with their agents' sessions and worktrees, after asking you: several IDs, or without one every thread archived with `/archive`. The bot needs the **Manage Threads** permission for this. |
 | `/cleanup` | Shows what finished tasks left on each Mac, and removes what you choose |
 | `/steer message` | In a task's thread, reaches the agent or reviewer at work there now, without queueing. The same as starting a message with `!`. |
 | `/mode [reasoning] [plan]` | In a task's thread, changes how hard its agent thinks, and turns plan mode on or off |
 | `/stop [task]` | Stops a task, or removes it from the queue. Inside its thread, no ID is needed. |
 
-**Deleting threads.** `/delete` removes the thread, its post in Cortana's channel and what Cortana knows about the task. Discord can't bring them back. Branches, pull requests and worktrees stay, but you can't go on with the task. Threads that Discord archived by itself only count once you use `/archive`. If you invited the bot before this existed, turn on **Manage Threads** for its role under Server Settings → Roles.
+**Deleting threads.** `/delete` removes the thread, its post in Cortana's channel and what Cortana knows about the task. It also deletes the sessions in the agents' own history, including those of reviews and of models that handed the task over, and their worktrees. Nothing brings these back, and you can't go on with the task. Branches and pull requests stay, and so does a worktree with uncommitted changes, or with commits that are on no branch. Cortana says which ones it kept. If the Mac is offline, it cleans up when it connects again. Antigravity has no way to delete a session, so its sessions stay, and Cortana tells you their IDs. Files you attached stay until you use `/cleanup`. Threads that Discord archived by itself only count once you use `/archive`. If you invited the bot before this existed, turn on **Manage Threads** for its role under Server Settings → Roles.
 
 **Plan usage.** `/usage` asks each connected Mac, because each can be signed in to other accounts. The numbers come from the agents' own programs and cover everything you use those plans for, not just Cortana. Looking them up uses none of your plan, and takes a few seconds. OpenCode has no common plan, so it isn't shown.
 
@@ -327,7 +327,7 @@ Agents work **without asking permission**. A worktree keeps changes apart, but i
 
 Worktrees stay in `~/.cortana/worktrees` so you can continue a task, files you sent stay in `~/.cortana/attachments`, and files from general tasks stay in `~/.cortana/personal`. `/cleanup` looks at each connected Mac, says how much space they take, and asks in Cortana's channel what to remove. Nothing goes until you press a button, and then it is deleted for good.
 
-The card in the channel lists what can go, and the answer that only you see lists what stays. Both group it by project, with each task's thread and, below that, its size, branch and ID. The worktree itself is the folder `~/.cortana/worktrees/<project>/<ID>`. "Thread deleted" means that you removed the thread with `/delete`, but its files are still on the Mac.
+The card in the channel lists what can go, and the answer that only you see lists what stays. Both group it by project, with each task's thread and, below that, its size, branch and ID. The worktree itself is the folder `~/.cortana/worktrees/<project>/<ID>`. "Thread deleted" means that you removed the thread with `/delete`, but some of its files are still on the Mac, such as attachments or a worktree with uncommitted changes.
 
 The buttons remove everything of one kind. To remove less, pick from the menu: "All of" a project, or single worktrees, attachments and general files. You can pick several, and the card says what they add up to before you press **Remove what I picked**. The menu has room for 25 entries. If there is more, it shows whole projects first, then the largest worktrees and attachments.
 

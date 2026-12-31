@@ -57,7 +57,7 @@ acp
   .onRequest(acp.methods.agent.initialize, () => ({
     protocolVersion: acp.PROTOCOL_VERSION,
     agentCapabilities: {
-      sessionCapabilities: { resume: {}, ...(kind === "claude" ? { systemPrompt: { mode: { override: {} } } } : {}) },
+      sessionCapabilities: { resume: {}, ...(kind === "antigravity" ? {} : { delete: {} }), ...(kind === "claude" ? { systemPrompt: { mode: { override: {} } } } : {}) },
     },
     _meta: { steering: { supported: kind === "claude" || kind === "codex" } },
   }))
@@ -74,6 +74,10 @@ acp
     cwd = params.cwd;
     appendFileSync(`${cwd}.resumed`, `${params.sessionId}\n`);
     return { configOptions };
+  })
+  .onRequest(acp.methods.agent.session.delete, ({ params }) => {
+    appendFileSync(`${process.cwd()}.deleted`, `${kind} ${params.sessionId}\n`);
+    return {};
   })
   .onRequest(acp.methods.agent.session.setConfigOption, ({ params }) => {
     const option = configOptions.find((o) => o.id === params.configId);
