@@ -2,9 +2,7 @@
 
 Tell a private Discord bot what you want, and it hands the work to the right coding agent on one of your Macs. Each task runs in its own git worktree, on its own branch.
 
-[![Cortana takes a request in Discord, hands it to a coding agent, asks a question and merges the result](docs/media/cortana-demo.webp)](docs/media/cortana-demo.mp4?raw=true)
-
-**[Get the full demo](docs/media/cortana-demo.mp4?raw=true)** (MP4, 1:32, 7 MB, with sound). It is an animation based on Cortana's real messages and cards, with made-up tasks and shorter waits.
+<picture><img src="docs/media/cortana-demo.webp" alt="Animated demo: Cortana takes a request in Discord, hands it to a coding agent, asks a question and merges the result"></picture>
 
 - **Agents:** Claude Code, Codex, Antigravity and OpenCode, through plain messages or slash commands.
 - **Results:** reviews, an agent's questions, files, diffs and draft pull requests, all in the task's thread. Merge from Discord when you're happy with it.
