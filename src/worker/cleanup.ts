@@ -37,13 +37,13 @@ export async function restoreTree(repo: string, path: string, branch: string | n
   await git(repo, "worktree", "add", ...(branch ? [path, branch] : ["--detach", path, commit!]));
 }
 
-/** How much space folders and files take up. Files that share their contents count in full. */
-export async function sizeOf(paths: string[]): Promise<number> {
-  let total = 0;
+/** How much space each folder or file takes up. Files that share their contents count in full. */
+export async function sizesOf(paths: string[]): Promise<Map<string, number>> {
+  const sizes = new Map<string, number>();
   for (let n = 0; n < paths.length; n += 50) {
     // It also fails if one file can't be read, and still gives the sizes.
     const { stdout } = await run("du", ["-sk", "--", ...paths.slice(n, n + 50)], { maxBuffer: 16 * 1024 * 1024 }).catch((error: { stdout?: string }) => ({ stdout: error.stdout ?? "" }));
-    for (const line of stdout.split("\n")) total += (Number.parseInt(line, 10) || 0) * 1024;
+    for (const [, size, path] of stdout.matchAll(/^(\d+)\t(.*)$/gm)) sizes.set(path!, Number(size) * 1024);
   }
-  return total;
+  return sizes;
 }

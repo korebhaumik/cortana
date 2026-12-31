@@ -13,11 +13,11 @@ import { Steps } from "../agents/steps.ts";
 import { PLAN_AGENTS, type PlanAgent } from "../agents/usage.ts";
 import type { WorkerConfig } from "../config.ts";
 import { clip } from "../hub/text.ts";
-import { isActive, PERSONAL, type AgentUsage, type AnswerMessage, type Cleaned, type FileLink, type FinalState, type Leftover, type Reasoning, type Survey, type TaskEvent, type TaskMode, type TaskStart } from "../protocol.ts";
+import { isActive, PERSONAL, type AgentUsage, type AnswerMessage, type Cleaned, type FileLink, type FinalState, type Leftover, type Picked, type Reasoning, type Survey, type TaskEvent, type TaskMode, type TaskStart } from "../protocol.ts";
 import type { WorkerStore, WorkerTask } from "../store/worker-store.ts";
 import { runSetup } from "./setup.ts";
 import { DESCRIBE, isMerged, openPullRequest, type PullRequest } from "./pull-request.ts";
-import { reasonToKeep, removeTree, restoreTree, sizeOf } from "./cleanup.ts";
+import { reasonToKeep, removeTree, restoreTree, sizesOf } from "./cleanup.ts";
 import { filesIn, saveFiles, type Fetch } from "./files.ts";
 import { createReviewTree, createWorktree, diffOf, moveReviewTree, partsFrom, summarize, type WorkSummary, type Worktree } from "./git.ts";
 
@@ -341,12 +341,13 @@ export class Runner {
     const all = store.all();
     const done = all.filter((task) => !isActive(task.state) && !this.#arriving.has(task.id));
     const trees: WorkerTask[] = [];
+    const staying: WorkerTask[] = [];
     const kept: Survey["kept"] = [];
     for (const task of done) {
       if (task.project === PERSONAL || !task.path || !existsSync(task.path)) continue;
       const why = await reasonToKeep({ ...task, path: task.path });
       if (why) kept.push({ name: task.id, why });
-      else trees.push(task);
+      (why ? staying : trees).push(task);
     }
     const files = done.filter((task) => existsSync(join(attachments, task.id)));
     const busy = all.some((task) => task.project === PERSONAL && isActive(task.state));
@@ -354,47 +355,70 @@ export class Runner {
     if (busy && general.length) kept.push({ name: PERSONAL, why: "is in use by a task" });
     const found = { trees: trees.map((task) => task.id), files: files.map((task) => task.id), general: busy ? [] : general };
     this.#surveyed = { id, found, tasks: new Map(all.map((task) => [task.id, task.seq])), general: generalWork(all) };
-    const [treeBytes, fileBytes, generalBytes] = await Promise.all([
-      sizeOf(trees.map((task) => task.path!)),
-      sizeOf(files.map((task) => join(attachments, task.id))),
-      sizeOf(found.general.map((name) => join(personal, name))),
+    const [treeSizes, fileSizes, generalSizes] = await Promise.all([
+      sizesOf([...trees, ...staying].map((task) => task.path!)),
+      sizesOf(files.map((task) => join(attachments, task.id))),
+      sizesOf(found.general.map((name) => join(personal, name))),
     ]);
-    return { trees: { names: found.trees, bytes: treeBytes }, files: { names: found.files, bytes: fileBytes }, general: { names: found.general, bytes: generalBytes }, kept };
+    const treeBytes = (task: WorkerTask) => treeSizes.get(task.path!) ?? 0;
+    const fileBytes = (task: WorkerTask) => fileSizes.get(join(attachments, task.id)) ?? 0;
+    const sum = (sizes: Iterable<number>) => [...sizes].reduce((total, size) => total + size, 0);
+    const [withTree, withFiles] = [new Set([...trees, ...staying]), new Set(files)];
+    const about = done
+      .filter((task) => withTree.has(task) || withFiles.has(task))
+      .map((task) => ({
+        id: task.id,
+        project: task.project,
+        ...(task.branch ? { branch: task.branch } : {}),
+        ...(withTree.has(task) ? { treeBytes: treeBytes(task) } : {}),
+        ...(withFiles.has(task) ? { fileBytes: fileBytes(task) } : {}),
+      }));
+    return {
+      trees: { names: found.trees, bytes: sum(trees.map(treeBytes)) },
+      files: { names: found.files, bytes: sum(files.map(fileBytes)) },
+      general: { names: found.general, bytes: sum(generalSizes.values()) },
+      kept,
+      about,
+    };
   }
 
-  /** Removes what a survey showed, after checking each thing again. */
-  clean(survey: string, what: Leftover): Promise<Cleaned> {
-    const cleaning = this.#cleanup.then(() => this.#clean(survey, what));
+  /** Removes what you picked from a survey, after checking each thing again. */
+  clean(survey: string, picked: Picked): Promise<Cleaned> {
+    const cleaning = this.#cleanup.then(() => this.#clean(survey, picked));
     this.#cleanup = cleaning.catch(() => {});
     return cleaning;
   }
 
-  async #clean(survey: string, what: Leftover): Promise<Cleaned> {
+  async #clean(survey: string, picked: Picked): Promise<Cleaned> {
     const { store, personal, attachments } = this.#options;
     const known = this.#surveyed;
-    const result: Cleaned = { removed: 0, kept: [] };
-    const attempt = async (name: string, lock: string, work: () => Promise<string | undefined>) => {
+    const result: Cleaned = { removed: { trees: 0, files: 0, general: 0 }, kept: [] };
+    const attempt = async (what: Leftover, name: string, lock: string, work: () => Promise<string | undefined>) => {
       this.#cleaning.add(lock);
       try {
         const why = this.#closing ? "wasn't reached before this Mac's worker stopped" : await work();
         if (why) result.kept.push({ name, why });
-        else result.removed++;
+        else result.removed[what]++;
       } catch {
         result.kept.push({ name, why: "couldn't be removed" });
       } finally {
         this.#cleaning.delete(lock);
       }
     };
-    for (const name of known?.id === survey ? known.found[what] : []) {
+    const chosen = (["trees", "files", "general"] as const).flatMap((what) => {
+      const wanted = new Set(picked[what]);
+      return known?.id === survey ? known.found[what].filter((name) => wanted.has(name)).map((name) => ({ what, name })) : [];
+    });
+    for (const { what, name } of chosen) {
       if (what === "general") {
-        await attempt(name, PERSONAL, async () => {
+        await attempt(what, name, PERSONAL, async () => {
           if (generalWork(store.all()) !== known!.general) return "may have changed since you looked";
           await rm(join(personal, name), { recursive: true });
           return undefined;
         });
         continue;
       }
-      await attempt(name, name, async () => {
+      await attempt(what, name, name, async () => {
         const task = store.get(name)!;
         if (isActive(task.state) || this.#runs.has(name) || this.#arriving.has(name) || task.seq !== known!.tasks.get(name)) return "was used since you looked";
         if (what === "files") return void (await rm(join(attachments, name), { recursive: true }));

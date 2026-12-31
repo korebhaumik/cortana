@@ -4,20 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { writeBrief } from "../src/hub/brief.ts";
-import { layOutList } from "../src/hub/discord.ts";
 import { agentsCard, bar, fromNow, hostsCard, schedulesCard, statusCard, usageCard } from "../src/hub/lists.ts";
 import { Waiting } from "../src/hub/waiting.ts";
 import { HubStore } from "../src/store/hub-store.ts";
-import { wordsOf } from "./helpers.ts";
-
-/** Every part of a card counts, also those inside others. */
-const partsIn = (json: object): number =>
-  1 + Object.entries(json).reduce((sum, [key, value]) => sum + (key === "components" ? (value as object[]).reduce((all, each) => all + partsIn(each), 0) : key === "accessory" ? partsIn(value as object) : 0), 0);
-
-function fits(card: Parameters<typeof layOutList>[0]): void {
-  assert.ok(partsIn(layOutList(card, "1").toJSON()) <= 40, "too many parts for Discord");
-  assert.ok(wordsOf(card).length <= 4000, `too long for Discord: ${wordsOf(card).length}`);
-}
+import { fits, wordsOf } from "./helpers.ts";
 
 function store(t: { after(clean: () => void): void }): HubStore {
   const dir = mkdtempSync(join(tmpdir(), "cortana-lists-"));

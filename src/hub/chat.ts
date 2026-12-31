@@ -65,6 +65,9 @@ export interface ListCard {
   /** The color of its edge, if it has one. */
   tone?: StatusCard["tone"];
   parts: ListPart[];
+  /** Below the parts, with the buttons under it. */
+  menu?: Menu;
+  buttons?: Button[];
 }
 
 /** Some text, with a button beside it if it has one, or a line between two parts. */
@@ -83,6 +86,15 @@ export const changesList = (id: string) => [CLEAR, CANCEL, PAUSE, UNPAUSE].some(
 
 /** One that does something, or one that leads to a page or a thread. */
 export type Button = { label: string } & ({ id: string } | { url: string } | { threadId: string });
+
+/** A menu in which you can pick several things. */
+export interface Menu {
+  id: string;
+  placeholder: string;
+  /** At most 25. */
+  options: { value: string; label: string; detail: string }[];
+  picked: string[];
+}
 
 /** What can go with a message in a thread. */
 export interface Extras {
@@ -118,6 +130,9 @@ export interface Chat {
   sendCard(text: string, buttons: { id: string; label: string }[], placeId?: string, notify?: boolean): Promise<string>;
   /** Replaces the message's text and its buttons. Its files stay. */
   closeCard(messageId: string, text: string, placeId?: string, buttons?: Button[]): Promise<void>;
+  /** Posts a list in the main channel that can change later, and returns its ID. */
+  postList(card: ListCard): Promise<string>;
+  editList(messageId: string, card: ListCard): Promise<void>;
   /** Deletes a message in the main channel. Nothing happens if it is already gone. */
   deletePost(messageId: string): Promise<void>;
   /** Closes a thread. Writing in it opens it again. False if the thread is gone. */
@@ -126,12 +141,19 @@ export interface Chat {
   deleteThread(threadId: string, messageId: string, channelId?: string): Promise<boolean>;
   /** What the handler returns is shown only to you. For Dismiss it can be empty, and a list replaces the one with the button. */
   onButton(handler: (press: ButtonPress) => Promise<Reply>): void;
+  /** You changed what is picked in a menu. What the handler returns is shown only to you, and can be empty. */
+  onPick(handler: (pick: MenuPick) => Promise<string>): void;
   /** Finds a voice channel by its name, or the one you are in. */
   findVoice(channel: string | undefined): Promise<Room | { problem: string }>;
   /** Called shortly after you enter a voice channel, or if you are in one already. */
   onArrival(handler: (room: Room) => void): void;
   /** Joins a voice channel by its name, or the one you are in, and listens only to you. */
   joinVoice(channel: string | undefined, events: CallEvents): Promise<Call | { problem: string }>;
+}
+
+/** Everything that is picked in a menu now. */
+export interface MenuPick extends Omit<ButtonPress, "id"> {
+  values: string[];
 }
 
 export interface ButtonPress {

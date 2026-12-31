@@ -15,7 +15,7 @@ import {
   type Hello,
   type JoinReply,
   type JoinRequest,
-  type Leftover,
+  type Picked,
   type Survey,
   type TaskEvent,
   type ToHub,
@@ -121,8 +121,8 @@ export class WorkerLink {
     return reply?.type === "survey" ? reply : undefined;
   }
 
-  async clean(host: string, survey: string, what: Leftover): Promise<Cleaned | undefined> {
-    const reply = await this.#ask(host, { type: "clean", id: randomUUID(), survey, what }, 15 * 60_000);
+  async clean(host: string, survey: string, picked: Picked): Promise<Cleaned | undefined> {
+    const reply = await this.#ask(host, { type: "clean", id: randomUUID(), survey, picked }, 15 * 60_000);
     return reply?.type === "cleaned" ? reply : undefined;
   }
 

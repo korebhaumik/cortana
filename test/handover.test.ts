@@ -59,6 +59,7 @@ class Discord {
       onCommand: (handler) => void (handlers.command = async (command) => wordsOf(await handler(command))),
       onMessage: (handler) => void (handlers.message = handler),
       onButton: (_: (press: ButtonPress) => Promise<string>) => {},
+      onPick: () => {},
       start: async () => (reach(), void online.set(chat, handlers)),
       stop: async () => void online.delete(chat),
       openThread: async (...args) => (reach(), room.openThread(...args)),
@@ -72,6 +73,8 @@ class Discord {
       deletePost: async (id) => (reach(), room.deletePost(id)),
       typing: async () => {},
       sendCard: async (...args) => (reach(), room.sendCard(...args)),
+      postList: async (card) => (reach(), room.postList(card)),
+      editList: async (id, card) => (reach(), room.editList(id, card)),
       closeCard: async (...args) => (reach(), room.closeCard(...args)),
     };
     return chat;

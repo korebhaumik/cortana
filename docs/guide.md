@@ -316,6 +316,10 @@ Agents work **without asking permission**. A worktree keeps changes apart, but i
 
 Worktrees stay in `~/.cortana/worktrees` so you can continue a task, files you sent stay in `~/.cortana/attachments`, and files from general tasks stay in `~/.cortana/personal`. `/cleanup` looks at each connected Mac, says how much space they take, and asks in Cortana's channel what to remove. Nothing goes until you press a button, and then it is deleted for good.
 
+The card in the channel lists what can go, and the answer that only you see lists what stays. Both group it by project, with each task's thread and, below that, its size, branch and ID. The worktree itself is the folder `~/.cortana/worktrees/<project>/<ID>`. "Thread deleted" means that you removed the thread with `/delete`, but its files are still on the Mac.
+
+The buttons remove everything of one kind. To remove less, pick from the menu: "All of" a project, or single worktrees, attachments and general files. You can pick several, and the card says what they add up to before you press **Remove what I picked**. The menu has room for 25 entries. If there is more, it shows whole projects first, then the largest worktrees and attachments.
+
 - **Worktrees** go only if their task is finished and everything in them is committed and pushed. In a project without a remote, those with commits always stay. The branch is kept, and if you go on with the task, its worktree comes back.
 - **Files that Git ignores** go with their worktree, such as installed dependencies or a local `.env`. A project's setup command runs again when the worktree comes back.
 - **Attachments and general files** don't come back. General files stay while a general task is running.

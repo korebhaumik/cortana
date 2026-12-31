@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -6,7 +7,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { AgentCommand, AgentId } from "../src/agents/commands.ts";
-import { NotAllowed, type BinaryFile, type Button, type ButtonPress, type Call, type CallEvents, type Chat, type Room, type Command, type Extras, type Message, type Reply, type Said, type StatusCard, type TextFile } from "../src/hub/chat.ts";
+import { NotAllowed, type BinaryFile, type Button, type ButtonPress, type Call, type CallEvents, type Chat, type Room, type Command, type Extras, type ListCard, type Menu, type MenuPick, type Message, type Reply, type Said, type StatusCard, type TextFile } from "../src/hub/chat.ts";
+import { layOutList } from "../src/hub/discord.ts";
 import { Hub, type HubOptions } from "../src/hub/hub.ts";
 import { join as joinHub } from "../src/worker/join.ts";
 import { Worker, type WorkerOptions } from "../src/worker/worker.ts";
@@ -50,7 +52,7 @@ export class FakeChat implements Chat {
   /** The same with what you wrote there. */
   readonly #talk = new Map<string, Said[]>();
   statuses = new Map<string, StatusCard>();
-  cards: { text: string; buttons: { id: string; label: string }[]; links?: Button[]; thread?: string | undefined; notify?: boolean | undefined }[] = [];
+  cards: { text: string; buttons: { id: string; label: string }[]; links?: Button[]; thread?: string | undefined; notify?: boolean | undefined; menu?: Menu | undefined }[] = [];
   /** The buttons on the list that was shown last. */
   listButtons: Button[] = [];
   #button!: (press: ButtonPress) => Promise<string>;
@@ -66,6 +68,15 @@ export class FakeChat implements Chat {
   onButton(handler: (press: ButtonPress) => Promise<Reply>) {
     this.#button = async (press) => this.#read(await handler(press));
   }
+  #pick!: (pick: MenuPick) => Promise<string>;
+  onPick(handler: (pick: MenuPick) => Promise<string>) {
+    this.#pick = handler;
+  }
+  /** Picks these in the menu on the nth card, by their labels and in place of what was picked. */
+  pick(n: number, labels: string[], from: Partial<MenuPick> = {}) {
+    const values = this.cards[n - 1]!.menu!.options.filter(({ label }) => labels.includes(label)).map(({ value }) => value);
+    return this.#pick({ messageId: `card-${n}`, userId: "owner", guildId: "guild", values, ...from });
+  }
   #read(reply: Reply): string {
     if (typeof reply !== "string") this.listButtons = reply.parts.flatMap((part) => (part !== "line" && part.button) || []);
     return wordsOf(reply);
@@ -80,6 +91,16 @@ export class FakeChat implements Chat {
   }
   async closeCard(messageId: string, text: string, thread?: string, links: Button[] = []) {
     this.cards[Number(messageId.slice(5)) - 1] = { text, buttons: [], links, thread };
+  }
+  /** A list that can change also counts as a card. */
+  async postList(card: ListCard) {
+    return `card-${this.cards.push(this.#listed(card))}`;
+  }
+  async editList(messageId: string, card: ListCard) {
+    this.cards[Number(messageId.slice(5)) - 1] = this.#listed(card);
+  }
+  #listed(card: ListCard) {
+    return { text: wordsOf(card), buttons: card.buttons?.filter((button) => "id" in button) ?? [], menu: card.menu };
   }
   /** Cards that were deleted, by number. */
   dismissed: number[] = [];
@@ -219,6 +240,16 @@ export class FakeChat implements Chat {
     if (!button || !("id" in button)) throw new Error(`no button ${label} on ${this.status(n)}`);
     return this.#button({ id: button.id, messageId: `status-${n}`, userId: "owner", guildId: "guild", ...from });
   }
+}
+
+/** Every part of a card counts, also those inside others. */
+const partsIn = (json: object): number =>
+  1 + Object.entries(json).reduce((sum, [key, value]) => sum + (key === "components" ? (value as object[]).reduce((all, each) => all + partsIn(each), 0) : key === "accessory" ? partsIn(value as object) : 0), 0);
+
+/** Checks that Discord takes this card. */
+export function fits(card: ListCard): void {
+  assert.ok(partsIn(layOutList(card, "1").toJSON()) <= 40, "too many parts for Discord");
+  assert.ok(wordsOf(card).length <= 4000, `too long for Discord: ${wordsOf(card).length}`);
 }
 
 /** What an answer says, without its layout. */
