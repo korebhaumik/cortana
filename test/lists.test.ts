@@ -1,0 +1,88 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, it } from "node:test";
+import { layOutList } from "../src/hub/discord.ts";
+import { bar, statusCard, usageCard } from "../src/hub/lists.ts";
+import { Waiting } from "../src/hub/waiting.ts";
+import { HubStore } from "../src/store/hub-store.ts";
+import { wordsOf } from "./helpers.ts";
+
+/** Every part of a card counts, also those inside others. */
+const partsIn = (json: object): number =>
+  1 + Object.entries(json).reduce((sum, [key, value]) => sum + (key === "components" ? (value as object[]).reduce((all, each) => all + partsIn(each), 0) : key === "accessory" ? partsIn(value as object) : 0), 0);
+
+function fits(card: Parameters<typeof layOutList>[0]): void {
+  assert.ok(partsIn(layOutList(card, "1").toJSON()) <= 40, "too many parts for Discord");
+  assert.ok(wordsOf(card).length <= 4000, `too long for Discord: ${wordsOf(card).length}`);
+}
+
+function store(t: { after(clean: () => void): void }): HubStore {
+  const dir = mkdtempSync(join(tmpdir(), "cortana-lists-"));
+  const made = new HubStore(join(dir, "hub.db"));
+  t.after(() => {
+    made.close();
+    rmSync(dir, { recursive: true });
+  });
+  return made;
+}
+
+const add = (to: HubStore, id: string, more = {}) =>
+  to.add({ id, project: "demo", host: "air", prompt: id, title: id, model: "haiku", reasoning: "medium", kind: "light", review_of: null, thread_id: id, status_id: id, ...more });
+
+describe("lists", () => {
+  it("draw a bar that is only empty or full when the plan is", () => {
+    assert.deepEqual([0, 1, 47, 88, 99, 100, 130].map((used) => bar(used).split("▰").length - 1), [0, 1, 5, 9, 9, 10, 10]);
+  });
+
+  it("show how much of each plan is used", () => {
+    const limits = [{ name: "5 hours", used: 62, resets: 5000 }, { name: "Week", used: 88 }];
+    const one = usageCard([{ host: "mini", agents: [{ name: "Claude", plan: "max", limits }, { name: "Codex", limits: [], problem: "not signed in" }] }]);
+    assert.equal(wordsOf(one), "📊 **Plan usage on mini**\n**Claude** · max\n`▰▰▰▰▰▰▱▱▱▱  62%` 5 hours\n-# Resets <t:5:R>\n`▰▰▰▰▰▰▰▰▰▱  88%` Week ⚠️\n**Codex** · not signed in");
+    fits(one);
+    fits(usageCard(Array.from({ length: 6 }, (_, n) => ({ host: `mac-${n}`, agents: ["Claude", "Codex", "Antigravity"].map((name) => ({ name, limits })) }))));
+  });
+
+  it("show what each Mac does, and tasks by how they stand", (t) => {
+    const tasks = store(t);
+    for (const id of ["asks", "runs", "done", "fails"]) add(tasks, id);
+    for (const id of ["asks", "runs"]) tasks.setState(id, "running");
+    tasks.setQuestion("asks", "q");
+    tasks.setState("done", "done");
+    tasks.setState("fails", "failed");
+    const hosts = [
+      { name: "air", online: true, paused: false, running: 2, places: 3 },
+      { name: "mini", online: true, paused: false, running: 0, places: 1 },
+      { name: "old", online: false, paused: true, running: 0, places: 1 },
+    ];
+    const card = statusCard(hosts, tasks.active(), tasks.ended(8));
+    assert.equal(
+      wordsOf(card),
+      "🟢 **air** 2 of 3 running\n🟢 **mini** free\n⚪ **old** offline\n**In progress**\n❓ <#asks> · demo · `asks`\n⚙️ <#runs> · demo · `runs`\n**Recent**\n❌ <#fails> · demo · `fails`\n✅ <#done> · demo · `done`",
+    );
+    fits(card);
+    assert.match(wordsOf(statusCard([], [], [])), /No tasks yet/);
+  });
+
+  it("fit in one card however much waits on you", async (t) => {
+    const tasks = store(t);
+    const url = `https://github.com/${"o".repeat(39)}/${"r".repeat(60)}/pull/12345`;
+    for (let n = 0; n < 60; n++) {
+      const id = `t${String(n).padStart(5, "0")}`;
+      const place = `1234567890123${id.slice(1)}`;
+      add(tasks, id, { title: "*".repeat(90), project: "_".repeat(60), thread_id: place, status_id: place });
+      if (n % 5 === 0) {
+        tasks.setState(id, "running");
+        tasks.setQuestion(id, "q");
+      } else tasks.setState(id, n % 5 === 1 ? "failed" : "done");
+      if (n % 5 === 2) tasks.setPullRequest(id, url);
+      if (n % 5 === 3) tasks.setPlanning(id, true);
+    }
+    const list = new Waiting({ store: tasks, pulls: async () => undefined, alert: async () => {}, redact: (text) => text, mayAct: () => true, act: (work) => work(), log: () => {} });
+    const card = await list.card();
+    assert.match(wordsOf(card), /Waiting on you: 60/);
+    assert.equal(card.parts.filter((part) => part !== "line" && part.button).length, 7);
+    fits(card);
+  });
+});

@@ -19,7 +19,7 @@ async function withBrain(t: Test) {
   const restart = async () => {
     await env.hub.close();
     env.hub = await env.startHub(port);
-    for (const end = Date.now() + 5000; !(await chat.command("status")).startsWith("**Connected:** air"); ) {
+    for (const end = Date.now() + 5000; !(await chat.command("status")).includes("🟢 **air**"); ) {
       if (Date.now() > end) throw new Error("the worker never came back");
       await new Promise((resolve) => setTimeout(resolve, 20));
     }

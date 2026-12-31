@@ -103,11 +103,11 @@ Sonnet and OpenCode run only when you name them.
 | `/task project prompt [model] [reasoning] [host] [plan] [after]` | Starts a task and opens a thread. Defaults to Opus at medium reasoning. Part of a host's name is enough, such as `mini`. |
 | `/brain [model] [reasoning]` | Shows or changes the model Cortana itself runs on. `reset` goes back to Opus, medium. |
 | `/schedules [cancel]` | Shows what is planned for later or waits for other work, or cancels one by its ID |
-| `/waiting [clear]` | Shows what needs you, or takes tasks off that list by their IDs, or `all` |
+| `/waiting [clear]` | Shows what needs you, with a button to open or clear each task. `clear` takes several off by their IDs, or `all`. |
 | `/brief` | Shows the last 24 hours, what needs you and what is next |
 | `/memory` | Shows what Cortana remembers |
 | `/forget fact` | Removes a fact, by its number or some of its words |
-| `/status` | Shows connected hosts and recent tasks |
+| `/status` | Shows each Mac and how busy it is, the tasks in progress and those that ended last |
 | `/hosts list` | Shows each Mac, its projects and how busy it is |
 | `/hosts add`, `remove` | Adds a Mac, or revokes its access at once |
 | `/hosts pause`, `resume` | Stops or restarts giving a Mac new tasks |
@@ -115,7 +115,7 @@ Sonnet and OpenCode run only when you name them.
 | `/hub show` | Shows which Mac runs Cortana, and which can stand in |
 | `/hub move`, `add`, `remove host` | Makes a Mac the main one, lets it stand in, or stops using it |
 | `/agents` | Shows which agents are installed and signed in |
-| `/usage` | Shows how much of your Claude, Codex and Antigravity plans is used, and when each limit resets |
+| `/usage` | Shows how much of your Claude, Codex and Antigravity plans is used, and when each limit resets. ⚠️ marks a limit that is at 80% or more. |
 | `/archive [task]` | Closes the threads of finished tasks: several IDs, or `all`. Inside a thread, no ID is needed. Branches are kept, and writing in a thread opens it again. |
 | `/delete [task]` | Deletes archived threads for good, after asking you: several IDs, or without one every thread archived with `/archive`. The bot needs the **Manage Threads** permission for this. |
 | `/cleanup` | Shows what finished tasks left on each Mac, and removes what you choose |
@@ -142,7 +142,7 @@ Things can repeat hourly, daily, on weekdays, weekly or monthly, in the local ti
 
 **What needs you.** Ask "is anything waiting on me?" or use `/waiting`. It lists agents' questions, plans that need your go-ahead, tasks that failed or were interrupted, open draft pull requests and other finished work, with links to their threads.
 
-- **Something leaves the list** when you go on with it in its thread, merge or close its pull request, archive it, or use `/waiting clear`. Discord doesn't tell Cortana what you have read. Questions stay until you answer or dismiss them.
+- **Something leaves the list** when you go on with it in its thread, merge or close its pull request, archive it, press **Clear** in `/waiting`, or use `/waiting clear`. Discord doesn't tell Cortana what you have read. Questions stay until you answer or dismiss them.
 - **You are reminded once** in the alerts channel: with a ping after 2 hours for a question, and without one after 2 days for the rest. If you get a regular brief, that already shows the rest, so only questions are repeated.
 - **Pull requests** are checked by the Mac that opened them, so it must be connected. If GitHub can't be asked, the list says so.
 - Work that finished before this was added isn't listed.

@@ -64,7 +64,6 @@ export class Relay {
     const activity = state === "running" && !offline && !question ? this.#activity.get(id) : undefined;
     const plan = planReady(task);
     const asks = active && !!question;
-    const icon = plan ? "📝" : asks ? "❓" : ICONS[state];
     const [when, at] = asks
       ? ["asked", task.waits]
       : state === "queued"
@@ -74,7 +73,7 @@ export class Relay {
           : [state === "done" ? "finished" : "ended", task.ended];
     return {
       tone: offline ? "gray" : plan || asks ? "yellow" : TONES[state],
-      head: `${icon} **${plain(clip(this.#redact(task.title ?? task.prompt), 200))}**`,
+      head: `${iconOf(task)} **${plain(clip(this.#redact(task.title ?? task.prompt), 200))}**`,
       body: [
         ...this.#standing(task, { plan, asks, offline, activity }),
         ["Project", `${plain(task.project)} on ${plain(task.host)}`],
@@ -296,6 +295,9 @@ export class Relay {
 /** A plan that you can approve or change. */
 export const planReady = (task: Partial<Pick<HubTask, "planning" | "state">>) => !!task.planning && task.state === "done";
 
+/** Shows at a glance how a task stands. */
+export const iconOf = (task: Pick<HubTask, "planning" | "state" | "question">) => (planReady(task) ? "📝" : isActive(task.state) && task.question ? "❓" : ICONS[task.state]);
+
 /** Discord shows it in your own time zone. */
 export const moment = (ms: number) => `<t:${Math.round(ms / 1000)}:f>`;
 
@@ -314,7 +316,7 @@ function shortName(model: string): string {
 }
 
 /** Discord keeps it up to date. */
-const ago = (ms: number) => `<t:${Math.round(ms / 1000)}:R>`;
+export const ago = (ms: number) => `<t:${Math.round(ms / 1000)}:R>`;
 
 const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
 

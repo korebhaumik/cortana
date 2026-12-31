@@ -20,7 +20,8 @@ describe("what waits on you", { concurrency: 5 }, () => {
     assert.equal(await waiting(chat), NOTHING);
     await chat.command("task", { project: "demo", prompt: ASK });
     await until(() => chat.cards.length === 1, "the question");
-    assert.match(await waiting(chat), /^\*\*Waiting on you: 1\*\*\n❓ \*\*Questions\*\*\n- `\w{6}` ASK .* · <#thread-1> · <t:\d+:R>/);
+    assert.match(await waiting(chat), /^\*\*Waiting on you: 1\*\*\n❓ \*\*Questions\*\*\n\*\*ASK .*\*\*\n-# demo · `\w{6}` · <t:\d+:R>/);
+    assert.deepEqual(chat.listButtons, [{ label: "Open", threadId: "thread-1" }]);
     assert.match(await waiting(chat, "all"), /needs an answer in <#thread-1>/);
     await chat.choose(1, "Red");
     await until(() => chat.said().includes("Got {"), "the answer");
@@ -48,13 +49,32 @@ describe("what waits on you", { concurrency: 5 }, () => {
     assert.equal(await waiting(chat), NOTHING);
   });
 
+  it("clears a task from its button, but not what it did since", async (t) => {
+    const { chat } = await setUp(t);
+    for (const n of [1, 2]) {
+      await chat.command("task", { project: "demo", prompt: `SAY hi ${n}` });
+      await until(() => chat.said(n).includes("✅"), `task ${n}`);
+    }
+    assert.match(await waiting(chat), /<#thread-1>\n-# demo · /);
+    const [one, two] = chat.listButtons;
+    assert.deepEqual([one!.label, two!.label], ["Clear", "Clear"]);
+    assert.match(await chat.pressListed(one!, { userId: "stranger" }), /someone else/);
+    const left = await chat.pressListed(one!);
+    assert.match(left, /Waiting on you: 1/);
+    assert.ok(left.includes("<#thread-2>") && !left.includes("<#thread-1>"), left);
+    await chat.reply("thread-2", "SAY more");
+    await until(() => chat.said(2).split("✅").length === 3, "the second answer");
+    assert.match(await chat.pressListed(two!), /Waiting on you: 1/);
+    assert.equal(await chat.pressListed(chat.listButtons[0]!), NOTHING);
+  });
+
   it("lists a draft pull request until it is merged", async (t) => {
     const { chat, set, task } = await onGitHub(t);
     await task("WRITE a.txt");
     await until(() => chat.said().includes("Open pull request"), "the pull request");
     const shown = await waiting(chat);
     assert.match(shown, /🔀 \*\*Draft pull requests\*\*/);
-    assert.ok(shown.includes(`<${PR_URL}>`), shown);
+    assert.ok(shown.includes(`[Pull request](<${PR_URL}>)`), shown);
     assert.doesNotMatch(shown, /couldn't check/);
     set({ pr: "MERGED", closedAt: "2020-01-01T00:00:00Z" }); // Work that came after that was never published.
     assert.match(await waiting(chat), /📬 \*\*Finished\*\*/);

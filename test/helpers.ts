@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { AgentCommand, AgentId } from "../src/agents/commands.ts";
-import { NotAllowed, type BinaryFile, type Button, type ButtonPress, type Call, type CallEvents, type Chat, type Room, type Command, type Extras, type Message, type Said, type StatusCard, type TextFile } from "../src/hub/chat.ts";
+import { NotAllowed, type BinaryFile, type Button, type ButtonPress, type Call, type CallEvents, type Chat, type Room, type Command, type Extras, type Message, type Reply, type Said, type StatusCard, type TextFile } from "../src/hub/chat.ts";
 import { Hub, type HubOptions } from "../src/hub/hub.ts";
 import { join as joinHub } from "../src/worker/join.ts";
 import { Worker, type WorkerOptions } from "../src/worker/worker.ts";
@@ -51,18 +51,29 @@ export class FakeChat implements Chat {
   readonly #talk = new Map<string, Said[]>();
   statuses = new Map<string, StatusCard>();
   cards: { text: string; buttons: { id: string; label: string }[]; links?: Button[]; thread?: string | undefined; notify?: boolean | undefined }[] = [];
+  /** The buttons on the list that was shown last. */
+  listButtons: Button[] = [];
   #button!: (press: ButtonPress) => Promise<string>;
   #command!: (command: Command) => Promise<string>;
   #message!: (message: Message) => Promise<void>;
 
-  onCommand(handler: (command: Command) => Promise<string>) {
-    this.#command = handler;
+  onCommand(handler: (command: Command) => Promise<Reply>) {
+    this.#command = async (command) => this.#read(await handler(command));
   }
   onMessage(handler: (message: Message) => Promise<void>) {
     this.#message = handler;
   }
-  onButton(handler: (press: ButtonPress) => Promise<string>) {
-    this.#button = handler;
+  onButton(handler: (press: ButtonPress) => Promise<Reply>) {
+    this.#button = async (press) => this.#read(await handler(press));
+  }
+  #read(reply: Reply): string {
+    if (typeof reply !== "string") this.listButtons = reply.parts.flatMap((part) => (part !== "line" && part.button) || []);
+    return wordsOf(reply);
+  }
+  /** Presses a button of a list, which only you can see. */
+  pressListed(button: Button, from: Partial<ButtonPress> = {}) {
+    if (!("id" in button)) throw new Error(`${button.label} is a link`);
+    return this.#button({ id: button.id, messageId: "list", userId: "owner", guildId: "guild", ...from });
   }
   async sendCard(text: string, buttons: { id: string; label: string }[], thread?: string, notify?: boolean) {
     return `card-${this.cards.push({ text, buttons, thread, notify })}`;
@@ -198,6 +209,9 @@ export class FakeChat implements Chat {
   }
 }
 
+/** What an answer says, without its layout. */
+export const wordsOf = (reply: Reply) => (typeof reply === "string" ? reply : reply.parts.flatMap((part) => (part === "line" ? [] : [part.text])).join("\n"));
+
 export async function until(check: () => boolean, what: string | (() => string), ms = 15_000): Promise<void> {
   const deadline = Date.now() + ms;
   while (!check()) {
@@ -294,13 +308,13 @@ export async function setUp(
   return env;
 }
 
-export const connected = (chat: FakeChat) => workerLine(chat, "air");
-export const disconnected = (chat: FakeChat) => workerLine(chat, "no hosts");
+export const connected = (chat: FakeChat) => workerLine(chat, (status) => status.includes("🟢 **air**"));
+export const disconnected = (chat: FakeChat) => workerLine(chat, (status) => !status.includes("🟢"));
 
-async function workerLine(chat: FakeChat, expected: string): Promise<void> {
+async function workerLine(chat: FakeChat, expected: (status: string) => boolean): Promise<void> {
   const deadline = Date.now() + 5000;
-  while (!(await chat.command("status")).startsWith(`**Connected:** ${expected}`)) {
-    if (Date.now() > deadline) throw new Error(`the status never showed: ${expected}`);
+  while (!expected(await chat.command("status"))) {
+    if (Date.now() > deadline) throw new Error("the status never showed the right Macs");
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
 }

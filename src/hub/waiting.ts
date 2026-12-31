@@ -1,11 +1,15 @@
 import type { PullState } from "../protocol.ts";
 import { threadOf, type HubStore, type HubTask } from "../store/hub-store.ts";
-import { planReady } from "./relay.ts";
+import { CLEAR, type ListCard, type ListPart } from "./chat.ts";
+import { ago, planReady } from "./relay.ts";
 import { clip, plain } from "./text.ts";
 
 const HOUR = 3_600_000;
 /** More than this in one group is only counted. */
 const MAX_SHOWN = 10;
+/** Discord allows 40 parts in a card, and each button takes 3. The rest come without one. */
+const MAX_BUTTONS = 7;
+const MAX_PLAIN = 10;
 
 export interface WaitingOptions {
   store: HubStore;
@@ -64,6 +68,45 @@ export class Waiting {
       ...(unsure.size ? ["I couldn't check every pull request, so some may already be merged or closed."] : []),
       ...(hint ? ["Reply in a thread to go on with it. To take something off this list, use `/waiting clear`."] : []),
     ].join("\n");
+  }
+
+  /** The same list, with a button for each task. */
+  async card(): Promise<ListCard> {
+    const { tasks, unsure } = await this.#settle(this.#options.store.waitingOnYou());
+    if (!tasks.length) return { parts: [{ text: "Nothing is waiting on you." }] };
+    let [buttons, plainly] = [MAX_BUTTONS, MAX_PLAIN];
+    const groups = (Object.keys(GROUPS) as Kind[]).flatMap((kind): ListPart[] => {
+      const group = tasks.filter((task) => kindOf(task) === kind);
+      if (!group.length) return [];
+      const first = group.slice(0, buttons);
+      const rest = group.slice(first.length, first.length + plainly);
+      const more = group.length - first.length - rest.length;
+      buttons -= first.length;
+      plainly -= rest.length;
+      const others = [...rest.map((task) => `- ${this.#entry(task, kind, " · ")}`), ...(more ? [`- and ${more} more`] : [])];
+      return [
+        "line",
+        { text: GROUPS[kind] },
+        ...first.map((task): ListPart => ({
+          text: this.#entry(task, kind, "\n-# "),
+          button: opens(kind) ? { label: "Open", threadId: threadOf(task) } : { label: "Clear", id: `${CLEAR}${task.id}:${task.waits}` },
+        })),
+        ...(others.length ? [{ text: others.join("\n") }] : []),
+      ];
+    });
+    const notes = [
+      ...(unsure.size ? ["I couldn't check every pull request, so some may already be merged or closed."] : []),
+      "Reply in a thread to go on with it. `/waiting clear` takes several off this list at once.",
+    ];
+    return { parts: [{ text: `**Waiting on you: ${tasks.length}**` }, ...groups, "line", { text: notes.map((note) => `-# ${note}`).join("\n") }] };
+  }
+
+  /** Clears what a button was made for, unless something new has happened since. */
+  press(data: string): Promise<ListCard> {
+    const [id, waits] = data.split(":");
+    const task = this.#options.store.waitingOnYou().find((each) => each.id === id && String(each.waits) === waits);
+    if (task && !task.question) this.#options.store.stopWaiting(task.id, task.waits!);
+    return this.card();
   }
 
   /** Takes task IDs, or "all". A question stays, because its agent is still waiting. */
@@ -146,6 +189,13 @@ export class Waiting {
       .join("\n");
   }
 
+  /** Discord shows a thread by its title, but not on a line whose button already leads there. */
+  #entry(task: HubTask, kind: Kind, between: string): string {
+    const title = opens(kind) && between.startsWith("\n") ? `**${plain(clip(this.#options.redact(task.title ?? task.prompt), 80))}**` : `<#${threadOf(task)}>`;
+    const facts = [plain(clip(task.project, 40)), `\`${task.id}\``, ...(kind === "pull" ? [`[Pull request](<${task.pr}>)`] : []), ago(task.waits!)];
+    return `${title}${between}${facts.join(" · ")}`;
+  }
+
   #line(task: HubTask): string {
     return [
       `- \`${task.id}\` ${plain(clip(this.#options.redact(task.prompt), 80))}`,
@@ -155,6 +205,9 @@ export class Waiting {
     ].join(" · ");
   }
 }
+
+/** These need an answer, not a tidy-up. */
+const opens = (kind: Kind) => kind === "question" || kind === "plan";
 
 function kindOf({ question, state, pr, planning }: HubTask): Kind {
   if (question) return "question";

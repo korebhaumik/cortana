@@ -530,9 +530,9 @@ describe("risky requests in a voice channel", { concurrency: 4 }, () => {
     say(`TOOL stop_task {"task":"${id}"}`);
     await posted("Not done yet");
     assert.match(chat.cards[0]!.text, new RegExp(`^🎙️ Stop \`${id}\` \\(PAUSE\\) in <#thread-1>\\?$`));
-    assert.match(await chat.command("status"), /running/);
+    assert.match(await chat.command("status"), /⚙️/);
     assert.match(await chat.press(1, chat.cards[0]!.buttons[0]!.id, { userId: "stranger" }), /someone else/);
-    assert.match(await chat.command("status"), /running/);
+    assert.match(await chat.command("status"), /⚙️/);
     await chat.choose(1, "Yes");
     await until(() => chat.status().includes("Stopped") || chat.said().includes("topped"), () => `${chat.status()} ${chat.said()}`);
   });

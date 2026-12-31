@@ -12,13 +12,14 @@ import { Brain, BRAIN_MODELS, type BrainOptions, type Heard } from "./brain.ts";
 import { writeBrief } from "./brief.ts";
 import { Cards } from "./cards.ts";
 import { Chain, follow, type Before } from "./chain.ts";
-import { DISMISS, NotAllowed, type ButtonPress, type Chat, type Command, type Message, type Room, type Said } from "./chat.ts";
+import { CLEAR, DISMISS, NotAllowed, type ButtonPress, type Chat, type Command, type ListCard, type Message, type Reply, type Room, type Said } from "./chat.ts";
 import { chooseHost, findHost, type HostView } from "./choose-host.ts";
 import { Enrolment } from "./enrolment.ts";
 import { Listener } from "./listener.ts";
 import { MAX_FACTS, Memory } from "./memory.ts";
 import { spoken } from "./names.ts";
 import { Notices } from "./notices.ts";
+import { statusCard, usageCard, type HostUsage } from "./lists.ts";
 import { moment, planReady, Relay, type Ending } from "./relay.ts";
 import { researcher } from "./research.ts";
 import { Scheduler } from "./scheduler.ts";
@@ -382,7 +383,7 @@ export class Hub {
     return userId === this.#options.owner.ownerId && guildId === this.#options.owner.guildId;
   }
 
-  async #command(command: Command): Promise<string> {
+  async #command(command: Command): Promise<Reply> {
     if (!this.#isOwner(command)) return "This Cortana belongs to someone else.";
     if (!this.#mayAct()) return MOVING;
     if (command.channelId !== this.#options.owner.channelId && !this.#store.byThread(command.channelId)) {
@@ -395,8 +396,10 @@ export class Hub {
         return this.#status();
       case "agents":
         return this.#agents();
-      case "usage":
-        return this.#usage();
+      case "usage": {
+        const usage = await this.#usageByHost();
+        return usage.length ? usageCard(usage) : "No worker is connected.";
+      }
       case "cleanup":
         return this.#cleanup();
       case "hosts":
@@ -423,7 +426,7 @@ export class Hub {
       case "schedules":
         return command.options.cancel ? this.#cancel(command.options.cancel) : [...this.#scheduler.list(), ...this.#chain.list()].join("\n") || "Nothing is scheduled.";
       case "waiting":
-        return command.options.clear ? this.#waitingOnYou.clear(command.options.clear.split(/[\s,&]+/)) : this.#waitingOnYou.list();
+        return command.options.clear ? this.#waitingOnYou.clear(command.options.clear.split(/[\s,&]+/)) : this.#waitingOnYou.card();
       case "brief":
         return this.#brief(Date.now() - DAY);
       case "memory":
@@ -542,11 +545,12 @@ export class Hub {
   }
 
   /** A button that was saved, or else one of the short-lived questions. */
-  async #press(press: ButtonPress): Promise<string> {
+  async #press(press: ButtonPress): Promise<Reply> {
     if (press.id === DISMISS) {
       await this.#notices.dismiss(press.messageId);
       return "";
     }
+    if (press.id.startsWith(CLEAR)) return this.#waitingOnYou.press(press.id.slice(CLEAR.length));
     const [, does, taskId] = /^(stop|resume):(\w+)$/.exec(press.id) ?? [];
     if (does) return this.#pressStatus(does, taskId!, press.messageId);
     const action = this.#store.action(press.id, press.messageId);
@@ -777,10 +781,12 @@ export class Hub {
     });
   }
 
-  #status(): string {
-    const workers = this.#link.workers().map(plain).join(", ");
-    const tasks = this.#store.recent(8).map((t) => `\`${t.id}\` ${planReady(t) ? "plan ready" : t.state} · ${plain(t.project)} · <#${threadOf(t)}>`);
-    return [`**Connected:** ${workers || "no hosts"}`, ...(tasks.length ? tasks : ["No tasks yet."])].join("\n");
+  #status(): ListCard {
+    const hosts = this.#store.hosts().map(({ name, paused }) => {
+      const hello = this.#link.hello(name);
+      return { name, online: !!hello, paused: !!paused, running: this.#store.active(name).filter(({ state }) => state === "running").length, places: hello?.maxTasks ?? 1 };
+    });
+    return statusCard(hosts, this.#store.active(), this.#store.ended(8));
   }
 
   #remembered(): string {
@@ -807,27 +813,32 @@ export class Hub {
   }
 
   /** Asks each Mac, because each can be signed in to other accounts. */
-  async #usage(): Promise<string> {
-    const workers = this.#link.workers();
-    if (!workers.length) return "No worker is connected.";
-    const parts = await Promise.all(
-      workers.map(async (host) => {
-        const agents = await this.#link.usage(host);
-        const lines = agents?.map(({ id, plan, limits, problem }) => {
-          const shown = limits.map(({ name, used, resets }) => `- ${plain(name)}: ${used}% used${resets ? `, resets <t:${Math.round(resets / 1000)}:R>` : ""}`);
-          return [`${plain(AGENT_NAMES[id] ?? id)}${plan ? ` (${plain(plan)})` : ""}${problem ? `: ${plain(problem)}` : ""}`, ...shown].join("\n");
-        });
-        return [`**${plain(host)}**`, ...(lines ?? ["Didn't answer. Try again, and if that doesn't help, update Cortana there."])].join("\n");
-      }),
+  #usageByHost(): Promise<HostUsage[]> {
+    return Promise.all(
+      this.#link.workers().map(async (host) => ({
+        host,
+        agents: (await this.#link.usage(host))?.map(({ id, ...rest }) => ({ ...rest, name: AGENT_NAMES[id] ?? id })),
+      })),
     );
-    return parts.join("\n\n");
+  }
+
+  /** In plain text, for Cortana to read. */
+  async #usage(): Promise<string> {
+    const parts = (await this.#usageByHost()).map(({ host, agents }) => {
+      const lines = agents?.map(({ name: agent, plan, limits, problem }) => {
+        const shown = limits.map(({ name, used, resets }) => `- ${plain(name)}: ${used}% used${resets ? `, resets <t:${Math.round(resets / 1000)}:R>` : ""}`);
+        return [`${plain(agent)}${plan ? ` (${plain(plan)})` : ""}${problem ? `: ${plain(problem)}` : ""}`, ...shown].join("\n");
+      });
+      return [`**${plain(host)}**`, ...(lines ?? ["Didn't answer. Try again, and if that doesn't help, update Cortana there."])].join("\n");
+    });
+    return parts.join("\n\n") || "No worker is connected.";
   }
 
   /** What happened since then, what needs you and what is next. */
   async #brief(since: number): Promise<string> {
     const [waiting, usage] = await Promise.all([
       this.#waitingOnYou.list(false),
-      Promise.all(this.#link.workers().map(async (host) => ({ host, agents: (await this.#link.usage(host)) ?? [] }))),
+      this.#usageByHost(),
     ]);
     const redact = redactor(this.#options.secrets);
     return writeBrief({
@@ -836,7 +847,7 @@ export class Hub {
       active: this.#store.active(),
       waiting,
       planned: this.#scheduler.until(Date.now() + DAY),
-      usage: usage.map(({ host, agents }) => ({ host, agents: agents.map(({ id, ...rest }) => ({ ...rest, name: AGENT_NAMES[id] ?? id })) })),
+      usage: usage.map(({ host, agents = [] }) => ({ host, agents })),
       redact,
     });
   }

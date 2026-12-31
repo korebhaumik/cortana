@@ -60,6 +60,20 @@ export interface StatusCard {
   buttons: Button[];
 }
 
+/** A list that a command shows. */
+export interface ListCard {
+  parts: ListPart[];
+}
+
+/** Some text, with a button beside it if it has one, or a line between two parts. */
+export type ListPart = "line" | { text: string; button?: Button };
+
+/** An answer that only you see. */
+export type Reply = string | ListCard;
+
+/** Starts the ID of a button that changes the list it is on. */
+export const CLEAR = "clear:";
+
 /** One that does something, or one that leads to a page or a thread. */
 export type Button = { label: string } & ({ id: string } | { url: string } | { threadId: string });
 
@@ -75,7 +89,7 @@ export interface Extras {
 
 /** What the hub needs from Discord. Tests put a fake in its place. */
 export interface Chat {
-  onCommand(handler: (command: Command) => Promise<string>): void;
+  onCommand(handler: (command: Command) => Promise<Reply>): void;
   onMessage(handler: (message: Message) => Promise<void>): void;
   start(): Promise<void>;
   stop(): Promise<void>;
@@ -103,8 +117,8 @@ export interface Chat {
   archive(threadId: string): Promise<boolean>;
   /** Deletes a thread and the post it hangs from, for good. False if the thread was already gone. */
   deleteThread(threadId: string, messageId: string): Promise<boolean>;
-  /** What the handler returns is shown only to you. For Dismiss it can be empty. */
-  onButton(handler: (press: ButtonPress) => Promise<string>): void;
+  /** What the handler returns is shown only to you. For Dismiss it can be empty, and a list replaces the one with the button. */
+  onButton(handler: (press: ButtonPress) => Promise<Reply>): void;
   /** Finds a voice channel by its name, or the one you are in. */
   findVoice(channel: string | undefined): Promise<Room | { problem: string }>;
   /** Called shortly after you enter a voice channel, or if you are in one already. */

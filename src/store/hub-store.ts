@@ -308,6 +308,13 @@ export class HubStore {
       .all(limit) as unknown as HubTask[];
   }
 
+  /** The latest tasks that aren't active any more. */
+  ended(limit: number): HubTask[] {
+    return this.#db
+      .prepare("SELECT * FROM tasks WHERE state NOT IN ('queued', 'running', 'waiting') ORDER BY created_at DESC, rowid DESC LIMIT ?")
+      .all(limit) as unknown as HubTask[];
+  }
+
   /** One that ended waits for you, unless you stopped it yourself. */
   setState(id: string, state: TaskState, branch?: string): void {
     const waits = state === "done" || state === "failed" || state === "interrupted" ? Date.now() : null;

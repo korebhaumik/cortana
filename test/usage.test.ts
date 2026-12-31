@@ -94,7 +94,7 @@ describe("/usage", { concurrency: 4 }, () => {
     const mini = env.secondMac();
     await mini.add({ agents: FAKE_AGENTS, usage: async (id) => ({ id, limits: [], problem: "not installed" }) });
     const shown = await chat.command("usage");
-    assert.match(shown, new RegExp(`\\*\\*air\\*\\*\nClaude \\(pro\\)\n- 5 hours: 47% used, resets <t:${AT / 1000}:R>\nCodex: not signed in\nAntigravity \\(pro\\)`));
+    assert.match(shown, new RegExp(`^📊 \\*\\*Plan usage\\*\\*\n🖥️ \\*\\*air\\*\\*\n\\*\\*Claude\\*\\* · pro\n\`▰▰▰▰▰▱▱▱▱▱  47%\` 5 hours\n-# Resets <t:${AT / 1000}:R>\n\\*\\*Codex\\*\\* · not signed in\n\\*\\*Antigravity\\*\\* · pro`));
     assert.match(shown, /\*\*mini\*\*\n/);
     assert.match(await chat.command("usage", {}, { userId: "stranger" }), /belongs to someone else/);
 
@@ -112,7 +112,7 @@ describe("/usage", { concurrency: 4 }, () => {
   it("doesn't wait forever for a Mac that stays silent or drops off", async (t) => {
     const silent = () => new Promise<never>(() => {});
     const { chat } = await setUp(t, {}, undefined, { usageMs: 100 }, { usage: silent });
-    assert.match(await chat.command("usage"), /\*\*air\*\*\nDidn't answer/);
+    assert.match(await chat.command("usage"), /Plan usage on air\*\*\nDidn't answer/);
 
     const other = await setUp(t, {}, undefined, {}, { usage: silent });
     const asking = other.chat.command("usage");
