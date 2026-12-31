@@ -9,7 +9,7 @@ import { withBun } from "../runtime.ts";
 import type { BrainStore } from "../store/brain-store.ts";
 import type { Turn } from "./chain.ts";
 import { readPicture, type Fetch, type Picture } from "./images.ts";
-import { instructions, SUMMARISE } from "./instructions.ts";
+import { instructions, summarise } from "./instructions.ts";
 import type { Memory } from "./memory.ts";
 import { clip } from "./text.ts";
 import { ToolLink, type ToolServer } from "./tool-link.ts";
@@ -117,6 +117,11 @@ export class Brain {
     this.#options.store.setNote("model", model);
     this.#options.store.setNote("reasoning", reasoning);
     this.#add(() => this.#renew());
+  }
+
+  /** Call this when saved facts changed, so that your next message needn't wait for the new session. */
+  refresh(): void {
+    this.#warm();
   }
 
   /** Files for an agent: those with the message being answered, and earlier ones by ID. */
@@ -257,7 +262,9 @@ export class Brain {
     const key = `${model} ${reasoning}`;
     const facts = memory.forPrompt();
     if (this.#open?.key === key && this.#open.memory === facts) return this.#open;
+    await this.#summarise();
     await this.#drop();
+    if (this.#closing) throw new Error("Cortana is closing");
     const profile = profileFor(model, "");
     const recent = store.messages().map(({ speaker, text }) => `${speaker}: ${clip(text, 1000)}`).join("\n");
     const session = await AgentSession.open({
@@ -275,17 +282,28 @@ export class Brain {
     this.#add(async () => void (await this.#ready()));
   }
 
-  /** Saves a summary and starts a clean session, so that replies stay quick and cheap. */
-  async #renew(): Promise<void> {
+  /** Has the session sum itself up for the next one. Without this, only the latest messages would carry over. */
+  async #summarise(): Promise<void> {
     const open = this.#open;
     try {
       if (open?.turns) {
-        const summary = this.#options.redact((await this.#prompt(open, SUMMARISE)).trim());
+        const summary = this.#options.redact((await this.#prompt(open, summarise(this.#removed(open)))).trim());
         if (summary) this.#options.store.setNote("summary", clip(summary.split("\n").slice(0, 20).join("\n"), 2500));
       }
     } catch (error) {
       this.#options.log(`Cortana kept its earlier summary: ${reasonOf(error)}`); // The latest messages are saved anyway.
     }
+  }
+
+  /** Facts that the session still knows, but that you have removed or changed since. */
+  #removed(open: Open): string[] {
+    const kept = new Set(this.#options.memory.forPrompt().split("\n"));
+    return open.memory.split("\n").filter((fact) => fact && !kept.has(fact));
+  }
+
+  /** Saves a summary and starts a clean session, so that replies stay quick and cheap. */
+  async #renew(): Promise<void> {
+    await this.#summarise();
     await this.#drop();
     if (!this.#closing) await this.#ready();
   }
