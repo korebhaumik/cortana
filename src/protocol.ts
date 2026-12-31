@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { MODEL_NAMES } from "./agents/profiles.ts";
 
-export const PROTOCOL = 15;
+export const PROTOCOL = 16;
 
 /** The reasoning levels you can choose. Not every model offers each of them. */
 export const REASONING = ["low", "medium", "high"] as const;
@@ -10,6 +10,10 @@ export type Reasoning = (typeof REASONING)[number];
 /** Whether an agent may change files, or only plans until you give the go-ahead. */
 export const TASK_MODES = ["plan", "agent"] as const;
 export type TaskMode = (typeof TASK_MODES)[number];
+
+/** The ways GitHub can merge a pull request. */
+export const MERGE_METHODS = ["SQUASH", "MERGE", "REBASE"] as const;
+export type MergeMethod = (typeof MERGE_METHODS)[number];
 
 /** Every Mac has this space for work that belongs to no project. It is a plain folder, so there are no branches. */
 export const PERSONAL = "personal";
@@ -108,6 +112,13 @@ const leftovers = z.object({ trees: z.array(z.string()), files: z.array(z.string
 export type Picked = z.infer<typeof leftovers>;
 export type Leftover = keyof Picked;
 
+const pullChange = z.discriminatedUnion("does", [
+  z.object({ does: z.literal("ready") }),
+  /** The commit is the one you saw, so that nothing newer is merged. */
+  z.object({ does: z.literal("merge"), head: z.string().regex(/^[0-9a-f]{40}$/), method: z.enum(MERGE_METHODS) }),
+]);
+export type PullChange = z.infer<typeof pullChange>;
+
 export const toWorker = z.discriminatedUnion("type", [
   /** The term says how recent this hub is. A worker ignores an older one than it has seen. */
   z.object({ type: z.literal("welcome"), term: z.number(), hubs }),
@@ -136,6 +147,8 @@ export const toWorker = z.discriminatedUnion("type", [
   z.object({ type: z.literal("clean"), id: z.string(), survey: z.string(), picked: leftovers }),
   /** Asks what became of pull requests that this host opened. */
   z.object({ type: z.literal("pulls"), id: z.string(), urls: z.array(z.string().regex(/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/)) }),
+  /** Looks at a task's pull request, or changes it. Only a button that you pressed can cause a change. */
+  z.object({ type: z.literal("pull"), id: z.string(), taskId: z.string(), change: pullChange.optional() }),
 ]);
 export type ToWorker = z.input<typeof toWorker>;
 
@@ -225,6 +238,29 @@ const pullState = z.object({
 });
 export type PullState = z.infer<typeof pullState>;
 
+const pullDetails = z.object({
+  title: z.string(),
+  state: z.enum(["OPEN", "MERGED", "CLOSED"]),
+  draft: z.boolean(),
+  base: z.string(),
+  /** The base is the repository's main branch, and not that of an earlier task. */
+  toMain: z.boolean(),
+  /** Its latest commit. */
+  head: z.string(),
+  conflicts: z.boolean(),
+  checks: z.object({ failed: z.number(), running: z.number(), all: z.number() }),
+  /** Missing if no review stands in the way. */
+  review: z.enum(["CHANGES_REQUESTED", "REVIEW_REQUIRED"]).optional(),
+  /** How it would be merged. */
+  method: z.enum(MERGE_METHODS),
+  /** Commits of the task that only its Mac has. */
+  unpublished: z.number(),
+});
+export type PullDetails = z.infer<typeof pullDetails>;
+/** How a pull request is now, and why something couldn't be done, in words for you. */
+const pullAnswer = z.object({ type: z.literal("pull"), id: z.string(), pull: pullDetails.optional(), problem: z.string().optional() });
+export type PullAnswer = Omit<z.infer<typeof pullAnswer>, "type" | "id">;
+
 export const toHub = z.discriminatedUnion("type", [
   hello,
   condition,
@@ -236,6 +272,7 @@ export const toHub = z.discriminatedUnion("type", [
   cleaned,
   /** Only those that GitHub answered for. */
   z.object({ type: z.literal("pulls"), id: z.string(), states: z.array(pullState) }),
+  pullAnswer,
 ]);
 export type ToHub = z.infer<typeof toHub>;
 

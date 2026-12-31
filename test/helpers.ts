@@ -78,7 +78,7 @@ export class FakeChat implements Chat {
     return this.#pick({ messageId: `card-${n}`, userId: "owner", guildId: "guild", values, ...from });
   }
   #read(reply: Reply): string {
-    if (typeof reply !== "string") this.listButtons = reply.parts.flatMap((part) => (part !== "line" && part.button) || []);
+    if (typeof reply !== "string") this.listButtons = [...reply.parts.flatMap((part) => (part !== "line" && part.button) || []), ...(reply.buttons ?? [])];
     return wordsOf(reply);
   }
   /** Presses a button of a list, which only you can see. */

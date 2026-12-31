@@ -12,7 +12,7 @@ import { Brain, BRAIN_MODELS, type BrainOptions, type Heard } from "./brain.ts";
 import { writeBrief } from "./brief.ts";
 import { Cards } from "./cards.ts";
 import { Chain, follow, type Before, type Turn } from "./chain.ts";
-import { CANCEL, CLEAR, DISMISS, NotAllowed, PAUSE, UNPAUSE, type ButtonPress, type Chat, type Command, type ListCard, type Message, type Reply, type Room, type Said } from "./chat.ts";
+import { CANCEL, CLEAR, DISMISS, NotAllowed, PAUSE, SURE, UNPAUSE, type ButtonPress, type Chat, type Command, type ListCard, type Message, type Reply, type Room, type Said } from "./chat.ts";
 import { chooseHost, findHost, type HostView } from "./choose-host.ts";
 import { Enrolment } from "./enrolment.ts";
 import { cleanupCard, KEEP, Leftovers, REMOVE_PICKED } from "./leftovers.ts";
@@ -21,6 +21,7 @@ import { MAX_FACTS, Memory } from "./memory.ts";
 import { spoken } from "./names.ts";
 import { Notices } from "./notices.ts";
 import { agentName, agentsCard, hostsCard, schedulesCard, statusCard, usageCard, type HostUsage } from "./lists.ts";
+import { Pulls } from "./pulls.ts";
 import { moment, planReady, Relay, type Ending } from "./relay.ts";
 import { researcher } from "./research.ts";
 import { Scheduler } from "./scheduler.ts";
@@ -95,6 +96,7 @@ export class Hub {
   #brainStore: BrainStore | undefined;
   readonly #listener: Listener;
   readonly #notices: Notices;
+  readonly #pulls: Pulls;
   #offering = false;
   readonly #missing = new Map<string, NodeJS.Timeout>();
   #looking: NodeJS.Timeout | undefined;
@@ -183,6 +185,16 @@ export class Hub {
       act: (work) => this.#act(work),
       log: options.log ?? (() => {}),
       everyMs: options.scheduleEveryMs,
+    });
+    this.#pulls = new Pulls({
+      store: this.#store,
+      ask: (host, taskId, change) => this.#link.pull(host, taskId, change),
+      connected: (host) => !!this.#link.hello(host),
+      deleting: (id) => this.#deleting.has(id),
+      redact: redactor(options.secrets),
+      mayAct: () => this.#mayAct(),
+      update: (task) => this.#relay.update(task),
+      say: (task, text) => this.#relay.say(task, text, true),
     });
     this.#notices = new Notices({ chat: options.chat, mayAct: () => this.#mayAct(), log: options.log ?? (() => {}) });
     this.#listener = new Listener({
@@ -608,6 +620,9 @@ export class Hub {
     }
     if (press.id.startsWith(CLEAR)) return this.#waitingOnYou.press(press.id.slice(CLEAR.length));
     if (press.id.startsWith(CANCEL)) return this.#planned(this.#cancel(press.id.slice(CANCEL.length)));
+    if (press.id.startsWith(SURE)) return this.#pulls.change(press.id.slice(SURE.length));
+    const [, wants, about] = /^(ready|merge):(\w+)$/.exec(press.id) ?? [];
+    if (wants) return this.#pulls.look(wants as "ready" | "merge", about!, press.messageId);
     for (const start of [PAUSE, UNPAUSE]) {
       if (!press.id.startsWith(start)) continue;
       this.#store.setPaused(press.id.slice(start.length), start === PAUSE);
@@ -1883,7 +1898,7 @@ const CARRY_ON = "Your last run ended before the task was finished. Check what i
 const RESUMING_MS = 10_000;
 
 /** A task that was only just asked for. */
-const NEW_POST = { state: "queued", branch: null, thread_id: "", began: null, ended: null, waits: null, note: null, question: null, pr: null, resumes: null, stopping: 0, last_seq: 0 } as const;
+const NEW_POST = { state: "queued", branch: null, thread_id: "", began: null, ended: null, waits: null, note: null, question: null, pr: null, pr_state: null, resumes: null, stopping: 0, last_seq: 0 } as const;
 
 /** What a task reported, as far as the next one gets to see it. */
 const MAX_REPORT = 8000;
@@ -1959,7 +1974,7 @@ const describe = (task: HubTask) =>
     `${task.model}, ${task.reasoning}`,
     ...(task.branch ? [`branch ${task.branch}`] : []),
     `<#${threadOf(task)}>`,
-    ...(task.pr ? [`draft pull request <${task.pr}>`] : []),
+    ...(task.pr ? [`${task.pr_state === "merged" ? "merged " : task.pr_state ? "" : "draft "}pull request <${task.pr}>`] : []),
     ...(task.review_of ? [`review of ${task.review_of}`] : []),
     ...(task.archived ? ["thread archived"] : []),
     JSON.stringify(clip(task.prompt.replace(/\s+/g, " "), 160)),

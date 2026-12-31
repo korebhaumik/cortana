@@ -4,12 +4,13 @@ import { checkAgent } from "../agents/readiness.ts";
 import { PLAN_AGENTS, readUsage } from "../agents/usage.ts";
 import type { Awake } from "../awake.ts";
 import type { WorkerConfig } from "../config.ts";
-import { PERSONAL, PROTOCOL, toWorker, type Condition, type TaskEvent, type ToHub, type ToWorker } from "../protocol.ts";
+import { isActive, PERSONAL, PROTOCOL, toWorker, type PullAnswer, type PullChange, type Condition, type TaskEvent, type ToHub, type ToWorker } from "../protocol.ts";
 import { WorkerStore } from "../store/worker-store.ts";
 import type { Fetch } from "./files.ts";
 import { hubUrl as urlOf } from "../network.ts";
 import { readPower } from "./power.ts";
-import { pullStates } from "./pull-request.ts";
+import { changePull, lookAtPull } from "./merge.ts";
+import { pullStates, type PullRequest } from "./pull-request.ts";
 import { Runner } from "./runner.ts";
 
 const CHECK_AGENTS_MS = 10 * 60_000;
@@ -154,6 +155,21 @@ export class Worker {
     this.#send({ type: "usage", id, agents });
   }
 
+  /** Only for a task of this Mac, and only while its agent doesn't work on it. */
+  async #pull(taskId: string, change?: PullChange): Promise<PullAnswer> {
+    const task = this.#store.get(taskId);
+    if (!task?.pr) return { problem: "this Mac doesn't know of a pull request for it" };
+    if (isActive(task.state)) return { problem: "the task is working again" };
+    const { projects } = this.#config;
+    const project = Object.hasOwn(projects, task.project) ? projects[task.project] : undefined;
+    const options = {
+      url: (JSON.parse(task.pr) as PullRequest).url,
+      local: project && task.branch ? { repo: project.path, branch: task.branch } : undefined,
+      gh: this.#options.gh,
+    };
+    return change ? changePull(options, change) : lookAtPull(options);
+  }
+
   /** Without an answer, the hub says that this Mac didn't reply. */
   async #reply(id: string, work: () => Promise<ToHub>): Promise<void> {
     try {
@@ -281,6 +297,9 @@ export class Worker {
         break;
       case "pulls":
         void this.#reply(message.id, async () => ({ type: "pulls", id: message.id, states: await pullStates(message.urls, this.#options.gh) }));
+        break;
+      case "pull":
+        void this.#reply(message.id, async () => ({ type: "pull", id: message.id, ...(await this.#pull(message.taskId, message.change)) }));
         break;
       case "usage":
         void this.#reportUsage(message.id);

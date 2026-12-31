@@ -12,7 +12,7 @@ describe("draft pull requests", { concurrency: 4 }, () => {
     const main = remote("rev-parse", "main");
     await task("WRITE a.txt");
     await until(() => chat.said().includes(`[Open pull request](${URL_1})`), "the link");
-    assert.deepEqual(chat.statuses.get("status-1")!.buttons, [{ label: "Open pull request", url: URL_1 }]);
+    assert.deepEqual(chat.statuses.get("status-1")!.buttons.slice(0, 1), [{ label: "Open pull request", url: URL_1 }]);
     assert.match(chat.said(), /Wrote a.txt/); // The summary, not the description.
     assert.doesNotMatch(chat.said(), /## What/);
     const [args] = created();

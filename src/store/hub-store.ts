@@ -29,6 +29,8 @@ export interface HubTask {
   question: string | null;
   /** The address of its draft pull request. */
   pr: string | null;
+  /** What you did with it from here. Otherwise it is a draft, as far as the hub knows. */
+  pr_state: "ready" | "merged" | null;
   /** Its thread is closed. */
   archived: number;
   /** What it was scheduled as, until you were told how it ended. */
@@ -119,6 +121,7 @@ const ADDED: [string, string, string][] = [
   ["tasks", "began", "INTEGER"],
   ["tasks", "note", "TEXT"],
   ["tasks", "channel_id", "TEXT"],
+  ["tasks", "pr_state", "TEXT"],
   ["hosts", "standby", "INTEGER NOT NULL DEFAULT 0"],
   ["hosts", "address", "TEXT"],
 ];
@@ -129,7 +132,7 @@ export class HubStore {
     this.#db = openDatabase(path, SCHEMA, ADDED);
   }
 
-  add(task: Omit<HubTask, "state" | "branch" | "last_seq" | "created_at" | "stopping" | "question" | "pr" | "archived" | "scheduled" | "resumes" | "waits" | "nudged" | "ended" | "planning" | "builds_on" | "report" | "commits" | "behind" | "began" | "note" | "channel_id"> & { channel_id?: string | undefined; scheduled?: string | undefined; planning?: boolean | undefined; builds_on?: string | undefined }): void {
+  add(task: Omit<HubTask, "state" | "branch" | "last_seq" | "created_at" | "stopping" | "question" | "pr" | "pr_state" | "archived" | "scheduled" | "resumes" | "waits" | "nudged" | "ended" | "planning" | "builds_on" | "report" | "commits" | "behind" | "began" | "note" | "channel_id"> & { channel_id?: string | undefined; scheduled?: string | undefined; planning?: boolean | undefined; builds_on?: string | undefined }): void {
     this.#db
       .prepare(
         `INSERT INTO tasks (id, project, host, prompt, model, reasoning, state, thread_id, status_id, created_at, kind, review_of, scheduled, planning, builds_on, title, channel_id)
@@ -147,7 +150,11 @@ export class HubStore {
   }
 
   setPullRequest(id: string, url: string): void {
-    this.#db.prepare("UPDATE tasks SET pr = ? WHERE id = ?").run(url, id);
+    this.#db.prepare("UPDATE tasks SET pr = ?, pr_state = CASE WHEN pr = ? THEN pr_state END WHERE id = ?").run(url, url, id);
+  }
+
+  setPullState(id: string, state: "ready" | "merged" | null): void {
+    this.#db.prepare("UPDATE tasks SET pr_state = ? WHERE id = ?").run(state, id);
   }
 
   setPlanning(id: string, planning: boolean): void {

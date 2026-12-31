@@ -82,7 +82,9 @@ export const CANCEL = "cancel:";
 /** Not "resume", which goes on with a task. */
 export const PAUSE = "pause:";
 export const UNPAUSE = "unpause:";
-export const changesList = (id: string) => [CLEAR, CANCEL, PAUSE, UNPAUSE].some((start) => id.startsWith(start));
+/** Your yes to something that was shown to you first. The answer takes its place. */
+export const SURE = "sure:";
+export const changesList = (id: string) => [CLEAR, CANCEL, PAUSE, UNPAUSE, SURE].some((start) => id.startsWith(start));
 
 /** One that does something, or one that leads to a page or a thread. */
 export type Button = { label: string } & ({ id: string } | { url: string } | { threadId: string });

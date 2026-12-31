@@ -71,7 +71,7 @@ describe("task posts", { concurrency: 7 }, () => {
     const relay = new Relay(chat, (text: string) => text.replace(/key-\w+/g, "[hidden]"), () => {}, 0);
     const task: StatusTask = {
       id: "abc123", project: "demo", host: "air", prompt: "x", title: "A", model: "gemini-helium", reasoning: "medium", state: "running", branch: null,
-      thread_id: "1", created_at: 1000, began: 1000, ended: 2000, waits: null, note: null, question: null, pr: null, resumes: null, planning: 0, stopping: 0, last_seq: 1,
+      thread_id: "1", created_at: 1000, began: 1000, ended: 2000, waits: null, note: null, question: null, pr: null, pr_state: null, resumes: null, planning: 0, stopping: 0, last_seq: 1,
     };
     const lines = (change: Partial<StatusTask>) => relay.status({ ...task, ...change }).body.split("\n");
     assert.deepEqual(lines({}), ["**Now** · Getting started", "**Project** · demo on air", "**Model** · Helium, medium"]);

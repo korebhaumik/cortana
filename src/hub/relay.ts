@@ -33,7 +33,7 @@ export interface Ending {
 /** What a task's post is made from. */
 export type StatusTask = Pick<
   HubTask,
-  "id" | "project" | "host" | "prompt" | "title" | "model" | "reasoning" | "state" | "branch" | "thread_id" | "created_at" | "began" | "ended" | "waits" | "note" | "question" | "pr" | "resumes" | "planning" | "stopping" | "last_seq"
+  "id" | "project" | "host" | "prompt" | "title" | "model" | "reasoning" | "state" | "branch" | "thread_id" | "created_at" | "began" | "ended" | "waits" | "note" | "question" | "pr" | "pr_state" | "resumes" | "planning" | "stopping" | "last_seq"
 >;
 
 /** Longer answers than this come as a file. */
@@ -58,7 +58,7 @@ export class Relay {
   }
 
   status(task: StatusTask): StatusCard {
-    const { id, state, question, stopping, branch, pr } = task;
+    const { id, state, question, stopping, branch, pr, pr_state: pulled } = task;
     const active = isActive(state);
     const offline = active && this.#offline.has(task.host);
     const activity = state === "running" && !offline && !question ? this.#activity.get(id) : undefined;
@@ -80,6 +80,7 @@ export class Relay {
         // The exact version matters once there is a result.
         ["Model", `${plain(active ? shortName(task.model) : task.model)}, ${plain(task.reasoning)}`],
         ...(branch ? [["Branch", `\`${branch}\``]] : []),
+        ...(pulled ? [["Pull request", pulled === "merged" ? "Merged" : "Ready for review"]] : []),
       ]
         .map(([label, text]) => `**${label}** · ${text}`)
         .join("\n"),
@@ -90,6 +91,8 @@ export class Relay {
         // Without any event, the Mac doesn't know this task.
         ...((state === "failed" || state === "interrupted") && task.last_seq ? [{ label: "Resume", id: `resume:${id}` }] : []),
         ...(pr ? [{ label: "Open pull request", url: pr }] : []),
+        // Each shows what it is about to do first.
+        ...(pr && !active && !plan && pulled !== "merged" ? [...(pulled ? [] : [{ label: "Mark ready", id: `ready:${id}` }]), { label: "Merge", id: `merge:${id}` }] : []),
       ],
     };
   }
