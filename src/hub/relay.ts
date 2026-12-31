@@ -1,7 +1,8 @@
+import { isUtf8 } from "node:buffer";
 import { isActive, type TaskEvent } from "../protocol.ts";
 import { randomBytes } from "node:crypto";
 import { threadOf, type Action, type HubTask } from "../store/hub-store.ts";
-import { LONG_ANSWER, type Chat, type Said, type TextFile } from "./chat.ts";
+import { LONG_ANSWER, type BinaryFile, type Chat, type Said, type TextFile } from "./chat.ts";
 import { clip, plain, split, withoutLocalLinks } from "./text.ts";
 
 const ICONS = { queued: "⏳", running: "⚙️", waiting: "⏸️", done: "✅", failed: "❌", stopped: "⏹️", interrupted: "⚠️" };
@@ -89,13 +90,17 @@ export class Relay {
 
   #finished(task: HubTask, event: Extract<TaskEvent, { kind: "finished" }>): void {
     const answer = this.#redact(withoutLocalLinks(`${event.planned && event.state === "done" ? "📝" : ICONS[event.state]} ${event.text}`));
-    const files: TextFile[] = [];
+    const files: (TextFile | BinaryFile)[] = [];
     let shown = answer;
     if (answer.length > LONG) {
       shown = `${clip(answer, 1500)}\n\n*The full answer is attached.*`;
       files.push({ name: LONG_ANSWER, text: answer });
     }
     if (event.diff) files.push({ name: "changes.diff", text: this.#redact(event.diff) });
+    for (const { name, data } of event.attached) {
+      const bytes = Buffer.from(data, "base64");
+      files.push({ name: this.#redact(name), ...(isUtf8(bytes) ? { text: this.#redact(bytes.toString()) } : { bytes }) });
+    }
     const parts = split(`${shown}\n\n${result(event)}`);
     const last = parts.pop()!;
     for (const part of parts) this.#queue(() => this.#chat.send(threadOf(task), part));

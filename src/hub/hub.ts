@@ -1624,7 +1624,7 @@ export class Hub {
 
   #end(task: HubTask, state: FinalState, text: string): void {
     this.#store.setState(task.id, state);
-    this.#relay.show({ ...task, state }, { kind: "finished", state, text, commits: 0, files: [], uncommitted: 0, limited: false, planned: false });
+    this.#relay.show({ ...task, state }, { kind: "finished", state, text, commits: 0, files: [], attached: [], uncommitted: 0, limited: false, planned: false });
     this.#report(task, state, text);
     if (!task.review_of) this.#chain.held(task.id, state);
     this.#retryReview(task, state);

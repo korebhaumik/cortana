@@ -160,4 +160,5 @@ Everything is in `~/.cortana`, or in `CORTANA_HOME` if that is set.
 - **Workers:** each has its own key, and the hub stores only its hash. The key decides which host a worker is. A new Mac needs a one-time code and a confirmation in Discord.
 - **Projects:** each worker accepts only projects in its own `config.json`, and its built-in personal space.
 - **Agents:** provider keys and Discord variables are removed from their environment. A worktree is not a sandbox, so an agent can reach whatever the user account can.
+- **Files from agents:** the worker sends only what a finished answer links to. Pictures and videos must be in the task's folder or a temporary one, and other files in the personal space. Links that lead out of there are ignored. Text files are redacted, but pictures can't be.
 - **Text:** `redactor` in `src/hub/text.ts` hides known secrets and common key formats. Branches that seem to contain a key are not pushed.

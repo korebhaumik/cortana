@@ -20,7 +20,7 @@ import {
 import { MODEL_NAMES } from "../agents/profiles.ts";
 import type { DiscordPlace } from "../config.ts";
 import { BRAIN_MODELS } from "./brain.ts";
-import { LONG_ANSWER, NotAllowed, type ButtonPress, type Call, type CallEvents, type Chat, type Room, type Command, type Message, type Said, type TextFile } from "./chat.ts";
+import { LONG_ANSWER, NotAllowed, type BinaryFile, type ButtonPress, type Call, type CallEvents, type Chat, type Room, type Command, type Message, type Said, type TextFile } from "./chat.ts";
 import { findVoice, joinCall, watchArrivals } from "./discord-voice.ts";
 import { DISCORD_LIMIT, clip, split } from "./text.ts";
 
@@ -203,8 +203,8 @@ export class DiscordChat implements Chat {
     await (await this.#channel()).messages.edit(messageId, clip(text, DISCORD_LIMIT));
   }
 
-  async send(threadId: string, content: string, files: TextFile[] = []): Promise<void> {
-    const attached = files.map(({ name, text }) => new AttachmentBuilder(Buffer.from(text), { name }));
+  async send(threadId: string, content: string, files: (TextFile | BinaryFile)[] = []): Promise<void> {
+    const attached = files.map((file) => new AttachmentBuilder("bytes" in file ? file.bytes : Buffer.from(file.text), { name: file.name }));
     await (await this.#thread(threadId)).send({ content, files: attached });
   }
 

@@ -22,8 +22,25 @@ export function redactor(known: string[]): (text: string) => string {
   };
 }
 
+/** A Markdown link or picture. A path with spaces or brackets is written as <path>. */
+const LINK = /(!?)\[([^\]\n]*)\]\((?:<([^>\n]+)>|([^)\n]+))\)/g;
+
+/** The path a link has on the Mac, or undefined for one that leads elsewhere. Only pictures count when their path is relative. */
+function localPath(picture: boolean, target: string): string | undefined {
+  if (/^(?:file:\/\/)?\//.test(target)) return target.replace(/^file:\/\//, "");
+  return picture && !/^[a-z][a-z\d+.-]*:/i.test(target) ? target : undefined;
+}
+
+/** The files on the Mac that a text links to or shows. */
+export const localLinks = (text: string): string[] =>
+  [...text.matchAll(LINK)].flatMap(([, mark, , quoted, bare]) => localPath(!!mark, quoted ?? bare!) ?? []);
+
 /** Agents link to files on their Mac, which Discord can't open. Keeps only the link's words. */
-export const withoutLocalLinks = (text: string) => text.replace(/\[([^\]\n]+)\]\((?:file:\/\/)?\/[^)\n]*\)/g, "$1");
+export const withoutLocalLinks = (text: string) =>
+  text.replace(LINK, (link, mark: string, words: string, quoted?: string, bare?: string) => {
+    const path = localPath(!!mark, quoted ?? bare!);
+    return path === undefined ? link : words || path.split("/").at(-1)!;
+  });
 
 export function clip(text: string, max: number): string {
   if (text.length <= max) return text;

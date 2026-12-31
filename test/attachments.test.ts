@@ -1,16 +1,19 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { toWorker } from "../src/protocol.ts";
-import { saveFiles, type Fetch } from "../src/worker/files.ts";
+import { filesIn, saveFiles, type Fetch } from "../src/worker/files.ts";
 import { setUp, until } from "./helpers.ts";
 
 const link = (name: string, path = name) => ({ name, url: `https://cdn.discordapp.com/attachments/${path}` });
 /** Answers with the last part of the address, and refuses anything called missing. */
 const discord: Fetch = async (url) => (url.includes("missing") ? new Response("no", { status: 404 }) : new Response(`<${url.split("/").at(-1)}>`));
 const withFiles = (t: Parameters<typeof setUp>[0]) => setUp(t, {}, undefined, {}, { fetch: discord });
+
+/** The start of a JPEG, which isn't valid text. */
+const PICTURE = Buffer.from([0xff, 0xd8, 0xff, 0xe0]);
 
 describe("attachments", { concurrency: 4 }, () => {
   it("gives the agent files from the thread, outside the project", async (t) => {
@@ -60,6 +63,37 @@ describe("attachments", { concurrency: 4 }, () => {
     assert.match(chat.said(), /Wrote a.txt[^]*1 commit/);
   });
 
+  it("sends the picture that an answer shows", async (t) => {
+    const { chat, dir } = await withFiles(t);
+    const path = join(dir, "personal", "My Shot", "Calculator.jpg");
+    mkdirSync(join(dir, "personal", "My Shot"), { recursive: true });
+    writeFileSync(path, PICTURE);
+    await chat.command("task", { project: "personal", prompt: `SAY Here it is.\\n\\n![Calculator window](<${path}>)\\n\\n[Open the screenshot](<${path}>)` });
+    await until(() => chat.said().includes("✅"), "the answer");
+    assert.deepEqual(chat.pictures, [{ name: "Calculator.jpg", bytes: PICTURE }]);
+    assert.match(chat.said(), /Here it is\.\n\nCalculator window\n\nOpen the screenshot/);
+    assert.ok(!chat.said().includes(dir));
+  });
+
+  it("hides secrets in a text file it sends", async (t) => {
+    const { chat, dir } = await withFiles(t);
+    mkdirSync(join(dir, "personal"), { recursive: true });
+    writeFileSync(join(dir, "personal", "notes.md"), `key: ghp_${"a1B2".repeat(9)}`);
+    await chat.command("task", { project: "personal", prompt: `SAY [notes](${join(dir, "personal", "notes.md")})` });
+    await until(() => chat.files.length === 1, "the file");
+    assert.deepEqual(chat.files, [{ name: "notes.md", text: "key: [hidden]" }]);
+  });
+
+  it("says which files are too large to send", async (t) => {
+    const { chat, dir } = await withFiles(t);
+    mkdirSync(join(dir, "personal"), { recursive: true });
+    writeFileSync(join(dir, "personal", "big.png"), Buffer.alloc(9 * 1024 * 1024, 255));
+    await chat.command("task", { project: "personal", prompt: `SAY ![big](${join(dir, "personal", "big.png")})` });
+    await until(() => chat.said().includes("✅"), "the answer");
+    assert.match(chat.said(), /couldn't attach big\.png/);
+    assert.deepEqual(chat.pictures, []);
+  });
+
   it("hides secrets in the diff", async (t) => {
     const { chat } = await withFiles(t);
     const secret = `ghp_${"a1B2".repeat(9)}`;
@@ -78,6 +112,26 @@ it("saves files under safe names, and nothing too large", async (t) => {
   const huge: Fetch = async () => new Response(new Uint8Array(26 * 1024 * 1024));
   assert.deepEqual(await saveFiles(join(dir, "big"), [link("big.bin")], huge), { paths: [], failed: ["big.bin"] });
   assert.deepEqual(readdirSync(join(dir, "big")), []);
+});
+
+it("only reads files that an agent may send", async (t) => {
+  // Not in the temporary folder, from which pictures may be sent.
+  const root = mkdtempSync(join(import.meta.dirname, "files-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const dir = join(root, "own");
+  mkdirSync(join(dir, "a b"), { recursive: true });
+  for (const path of ["own/a b/shot.png", "own/code.ts", "outside.png", "outside.txt"]) writeFileSync(join(root, path), "x");
+  symlinkSync(join(root, "outside.png"), join(dir, "sneaky.png"));
+  const names = async (text: string, any = false) => (await filesIn(text, dir, any)).files.map(({ name }) => name);
+  assert.deepEqual(await names(`![a](<${dir}/a b/shot.png>) [b](file://${dir}/a%20b/shot.png) ![c](<a b/shot.png>)`), ["shot.png"]);
+  assert.deepEqual(await names(`[code](${dir}/code.ts)`), []);
+  assert.deepEqual(await names(`[code](${dir}/code.ts) [folder](${dir}/a)`, true), ["code.ts"]);
+  assert.deepEqual(await names(`![a](${root}/outside.png) ![b](../outside.png) ![c](${dir}/sneaky.png) [d](${root}/outside.txt) ![e](gone.png)`, true), []);
+  const temporary = mkdtempSync(join(tmpdir(), "cortana-files-"));
+  t.after(() => rmSync(temporary, { recursive: true, force: true }));
+  writeFileSync(join(temporary, "shot.png"), "x");
+  writeFileSync(join(temporary, "notes.txt"), "x");
+  assert.deepEqual(await names(`![a](${temporary}/shot.png) [b](${temporary}/notes.txt)`, true), ["shot.png"]);
 });
 
 it("takes attachments from Discord only", () => {

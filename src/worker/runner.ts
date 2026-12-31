@@ -17,7 +17,7 @@ import type { WorkerStore, WorkerTask } from "../store/worker-store.ts";
 import { runSetup } from "./setup.ts";
 import { DESCRIBE, isMerged, openPullRequest, type PullRequest } from "./pull-request.ts";
 import { reasonToKeep, removeTree, restoreTree, sizeOf } from "./cleanup.ts";
-import { saveFiles, type Fetch } from "./files.ts";
+import { filesIn, saveFiles, type Fetch } from "./files.ts";
 import { createReviewTree, createWorktree, diffOf, moveReviewTree, partsFrom, summarize, type WorkSummary, type Worktree } from "./git.ts";
 
 const STOP_GRACE_MS = 5000;
@@ -35,7 +35,7 @@ const HOW_TO_ASK = {
 const brief = (branch: string, request: string, asks: keyof typeof HOW_TO_ASK) => `${request}
 
 ---
-You are working unattended in your own git worktree, on the branch ${branch}. Do the work, run the relevant checks, and commit it on this branch with a brief Conventional Commits message. Don't push, switch branches or open a pull request: Cortana does that, and keeps the pull request's description up to date. ${HOW_TO_ASK[asks]} Finish with a short summary of what changed and how you checked it.`;
+You are working unattended in your own git worktree, on the branch ${branch}. Do the work, run the relevant checks, and commit it on this branch with a brief Conventional Commits message. Don't push, switch branches or open a pull request: Cortana does that, and keeps the pull request's description up to date. ${HOW_TO_ASK[asks]} Finish with a short summary of what changed and how you checked it. To send the user a picture or video, such as a screenshot, link to it with its full path in your final message, and it is attached there.`;
 
 /** One line after the request, as in the others, so that `requestIn` finds the request again. */
 const planBrief = (request: string) => `${request}
@@ -48,7 +48,7 @@ const APPROVED = "The user approved your plan, so you can change files now. Carr
 const personalBrief = (request: string, asks: keyof typeof HOW_TO_ASK) => `${request}
 
 ---
-You are working unattended in the user's personal space, a plain folder for work that belongs to no project. Don't use git here. Give the answer itself in your final message, which is all the user sees. Only create files if the request needs them. Put them in a folder of their own with a clear name, and say where they are. Other tasks share this space, so leave files that aren't yours alone unless the request is about them. ${HOW_TO_ASK[asks]}`;
+You are working unattended in the user's personal space, a plain folder for work that belongs to no project. Don't use git here. Give the answer itself in your final message, which is all the user sees. Only create files if the request needs them. Put them in a folder of their own with a clear name, and link to each one the user should get with its full path in your final message. It is attached there, up to 8 MB in all. Other tasks share this space, so leave files that aren't yours alone unless the request is about them. ${HOW_TO_ASK[asks]}`;
 
 const reviewBrief = (request: string, base: string, branch?: string | null) => `${request}
 
@@ -638,13 +638,25 @@ export class Runner {
       this.#limited(task, profile.agent, limit, outcome);
     } else if (run.ending) this.#finish(taskId, run.ending.state, run.ending.reason, outcome);
     else if (failure) this.#finish(taskId, "failed", failure, outcome);
-    else this.#finish(taskId, "done", summary || text.trim() || "Finished without a summary.", outcome);
+    else {
+      const answer = summary || text.trim() || "Finished without a summary.";
+      this.#finish(taskId, "done", answer, { ...outcome, attached: await this.#attached(task, answer) });
+    }
 
     // Only now, so a message that arrives during the summary can't start a second run beside this one.
     this.#runs.delete(taskId);
     if (!run.waiting.length) return;
     if (run.ending || failure) emit(taskId, { kind: "notice", text: "Your last message wasn't delivered. Send it again to continue." });
     else await this.message(taskId, run.waiting.join("\n\n"));
+  }
+
+  /** The files that an answer links to, which you couldn't open from Discord. */
+  async #attached(task: WorkerTask, answer: string): Promise<Outcome["attached"]> {
+    const { files, tooLarge } = await filesIn(answer, task.path!, task.project === PERSONAL);
+    if (tooLarge.length) {
+      this.#options.emit(task.id, { kind: "notice", text: `⚠️ I couldn't attach ${tooLarge.join(", ")}, because I can send 8 files and 8 MB at once. Everything is still on this Mac.` });
+    }
+    return files;
   }
 
   /** Runs the project's setup command in a new worktree, and returns what to tell the agent about it. */
@@ -709,14 +721,14 @@ export class Runner {
     store.setState(taskId, state);
     store.clearWaits(taskId);
     const branch = store.get(taskId)?.branch ?? undefined;
-    emit(taskId, { kind: "finished", state, text: text.slice(0, MAX_TEXT), branch, commits: 0, files: [], uncommitted: 0, limited: false, planned: false, ...work });
+    emit(taskId, { kind: "finished", state, text: text.slice(0, MAX_TEXT), branch, commits: 0, files: [], attached: [], uncommitted: 0, limited: false, planned: false, ...work });
   }
 }
 
 /** Changes whenever a task in the personal space does anything. */
 const generalWork = (tasks: WorkerTask[]) => tasks.flatMap(({ project, id, seq }) => (project === PERSONAL ? [`${id}:${seq}`] : [])).join();
 
-type Outcome = WorkSummary & { diff: string | undefined; pr: { url?: string; note?: string }; limited: boolean; planned: boolean };
+type Outcome = WorkSummary & { diff: string | undefined; attached: { name: string; data: string }[]; pr: { url?: string; note?: string }; limited: boolean; planned: boolean };
 
 /** A time limit that can stand still. */
 class Clock {

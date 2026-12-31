@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { AgentCommand, AgentId } from "../src/agents/commands.ts";
-import { NotAllowed, type ButtonPress, type Call, type CallEvents, type Chat, type Room, type Command, type Message, type Said, type TextFile } from "../src/hub/chat.ts";
+import { NotAllowed, type BinaryFile, type ButtonPress, type Call, type CallEvents, type Chat, type Room, type Command, type Message, type Said, type TextFile } from "../src/hub/chat.ts";
 import { Hub, type HubOptions } from "../src/hub/hub.ts";
 import { join as joinHub } from "../src/worker/join.ts";
 import { Worker, type WorkerOptions } from "../src/worker/worker.ts";
@@ -145,9 +145,11 @@ export class FakeChat implements Chat {
   }
   async typing() {}
   files: TextFile[] = [];
-  async send(threadId: string, text: string, files: TextFile[] = []) {
+  /** Pictures and other files that aren't text. */
+  pictures: BinaryFile[] = [];
+  async send(threadId: string, text: string, files: (TextFile | BinaryFile)[] = []) {
     if (this.refusesFiles && files.length) throw new Error("Missing Permissions");
-    this.files.push(...files);
+    for (const file of files) "bytes" in file ? this.pictures.push(file) : this.files.push(file);
     this.threads.get(threadId)!.push(text);
     this.#note(threadId, { by: "agent", text });
   }

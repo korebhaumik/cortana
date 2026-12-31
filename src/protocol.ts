@@ -43,6 +43,8 @@ export const taskEvent = z.discriminatedUnion("kind", [
     uncommitted: z.number().default(0),
     /** Everything the branch changes. Missing if that is nothing, or too much to send. */
     diff: z.string().optional(),
+    /** Files that the text links to or shows, in base64. */
+    attached: z.array(z.object({ name: z.string(), data: z.string() })).max(8).default([]),
     /** It failed because the agent's plan is used up, and can be tried again. */
     limited: z.boolean().default(false),
     /** The text is a plan, and nothing was changed yet. */
