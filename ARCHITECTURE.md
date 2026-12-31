@@ -81,7 +81,7 @@ Work for the project `personal` skips steps 4 and 6. It runs in `~/.cortana/pers
 
 **Cleaning up takes two steps.** The hub asks a worker for a `survey` of what finished tasks left, shows it, and sends `clean` with that survey's ID and what you picked when you press a button. Each change in the menu gives the buttons new IDs, so an older one can't remove something else than it said. The worker removes only what the latest survey found, and checks each thing again first. It keeps the commit a worktree was at, so `restoreTree` can bring it back in the same place, which the agent's session needs.
 
-**What waits on you is saved with the task.** `tasks.waits` holds since when. `setState` and `setQuestion` set and clear it, so every way a task can end or go on counts. Before the list is shown, the hub sends `pulls` to the workers, which ask GitHub with `gh`. A pull request that was merged or closed after the task ended takes it off the list.
+**What waits on you is saved with the task.** `tasks.waits` holds since when. `setState` and `setQuestion` set and clear it, so every way a task can end or go on counts. Before the list is shown, the hub sends `pulls` to the workers, which ask GitHub with `gh`. A pull request that was merged or closed after the task ended takes it off the list. `waiting.ts` counts only questions, plans and failed or interrupted tasks as waiting on you. Other finished work has `waits` too, but is shown as an open session.
 
 **Plan usage is looked up when you ask,** or when a limit came without a reset time. For `/usage`, the hub sends `usage` to each worker, which asks the agents' own programs, without calling a model. The answer isn't kept, so a worker that is gone or doesn't reply in time is simply reported as silent.
 

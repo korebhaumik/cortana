@@ -157,7 +157,7 @@ async function cortana(facts = "", problem?: string) {
       task_status: noted("task_status", TASKS),
       read_task: ({ task }) => (calls.push(`read_task ${task}`), `${TASKS.split("\n")[1]}\n<thread>\n[agent] ✅ Added a CSV export button to the issue list. Titles with commas are quoted, and line breaks are kept.\n</thread>`),
       read_research: ({ id }) => (calls.push(`read_research ${id}`), "<findings>\nThe Heron 75 was the quietest in every test, ahead of the Lark TKL.\n</findings>"),
-      waiting_on_user: ({ clear }) => (calls.push(["waiting_on_user", ...(clear ?? [])].join(" ")), clear?.length ? "Took `a1b2c3` off the list." : "**Waiting on you: 1**\n🔀 **Draft pull requests**\n- `a1b2c3` Add CSV export to the issue list · <#111> · <https://github.com/me/tackle/pull/7> · <t:1798632000:R>"),
+      waiting_on_user: ({ clear }) => (calls.push(["waiting_on_user", ...(clear ?? [])].join(" ")), clear?.length ? "Took `a1b2c3` off the list." : "Nothing is waiting on you.\n**Open sessions: 1**\n🔀 **Draft pull requests**\n- `a1b2c3` Add CSV export to the issue list · <#111> · <https://github.com/me/tackle/pull/7> · <t:1798632000:R>"),
       plan_usage: noted("plan_usage", USAGE),
       stop_task: noted("stop_task", "Stopping `d4e5f6`. I'll confirm in its thread."),
       archive_tasks: ({ tasks }) => (calls.push(`archive_tasks ${tasks.join(" ")}`), "Archived `a1b2c3`."),

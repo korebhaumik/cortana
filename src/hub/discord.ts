@@ -88,7 +88,7 @@ export const COMMANDS = [
     .addStringOption((o) => o.setName("cancel").setDescription("ID of one to cancel")),
   new SlashCommandBuilder()
     .setName("waiting")
-    .setDescription("Show what needs you: questions, failed tasks, draft pull requests and finished work")
+    .setDescription("Show what needs you, and which finished sessions are still open")
     .addStringOption((o) => o.setName("clear").setDescription("Task IDs to take off the list, or: all")),
   new SlashCommandBuilder().setName("brief").setDescription("Show what happened in the last 24 hours, what needs you and what is next"),
   new SlashCommandBuilder().setName("memory").setDescription("Show what Cortana remembers"),

@@ -332,7 +332,7 @@ describe("schedules in the hub", { concurrency: 4 }, () => {
     await until(() => !!brief(), "the brief");
     assert.match(
       brief(),
-      /^☀️ \*\*Your brief\*\*\n-# Since yesterday \d\d:\d\d · 1 finished\n\*\*Waiting on you: 1\*\*\n✅ \*\*SAY \\\[hidden\\\]\*\*\n-# demo · finished \w+ \d\d:\d\d\n\*\*Next 24 hours\*\*\n(?:tomorrow )?\d\d:\d\d · ⏰ Renew the passport\n\*\*Plan usage\*\*\nClaude · 5 hours \*\*91%\*\* ⚠️ · resets [^\n]+\n▰{15}▱$/,
+      /^☀️ \*\*Your brief\*\*\n-# Since yesterday \d\d:\d\d · 1 finished\n✅ Nothing is waiting on you\.\n\*\*Open sessions: 1\*\*\n✅ \*\*SAY \\\[hidden\\\]\*\*\n-# demo · finished \w+ \d\d:\d\d\n\*\*Next 24 hours\*\*\n(?:tomorrow )?\d\d:\d\d · ⏰ Renew the passport\n\*\*Plan usage\*\*\nClaude · 5 hours \*\*91%\*\* ⚠️ · resets [^\n]+\n▰{15}▱$/,
     );
     assert.deepEqual(chat.alerts, []);
     await chat.command("waiting", { clear: "all" });
