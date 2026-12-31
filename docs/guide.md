@@ -161,6 +161,13 @@ Things can repeat hourly, daily, on weekdays, weekly or monthly, in the local ti
 - **It leaves** when you do, when you say so, or if you don't come within 5 minutes. A restart, or a sudden move of the hub to another Mac, also ends it, and you have to ask again. A planned move waits until the call is over.
 - **It needs** what voice messages need. The bot's role also needs the **Connect** permission. If it can't join, turn that on under Server Settings → Roles. Stage channels don't work.
 
+**Thinking out loud.** In a voice channel, start with something like "hear my plan", "hear me out", "I'm thinking about ..." or "take notes". Cortana then only writes down what you say, however long you pause. Say "done" or "that's it" on its own when you've finished. It answers with a plan or a set of tasks, and starts nothing until you agree.
+
+- **To throw the notes away,** say "drop the notes". If you leave the channel without saying "done", it makes a proposal of what it has.
+- **Until you agree, it can't start or change anything.** While it works on notes, the hub refuses those tools.
+- **With other people there,** say "Cortana" in the sentence you start with. After that, everything you say counts as a note until you're done. What the others say still isn't heard.
+- Each note is shown in Cortana's channel, so nothing is lost if the hub restarts, but you have to ask again.
+
 **Pictures and files.** Cortana can see pictures you send, so you can ask about a screenshot directly. Of a recording you attach, such as an `.mp3` or `.m4a`, it gets the words. For other files it only sees the name, and an agent has to open them. You can also refer to a file from an earlier message, such as "send that screenshot to the to-do task".
 
 ### In a task's thread
