@@ -40,6 +40,12 @@ export interface Room {
   name: string;
 }
 
+/** The button that removes the message it is on. */
+export const DISMISS = "dismiss";
+
+/** Why a call ended, if you simply left. */
+export const YOU_LEFT = "you left";
+
 /** The bot lacks the permission for this. */
 export class NotAllowed extends Error {}
 
@@ -66,10 +72,13 @@ export interface Chat {
   sendCard(text: string, buttons: { id: string; label: string }[], threadId?: string, notify?: boolean): Promise<string>;
   /** Replaces the message's text and removes its buttons. */
   closeCard(messageId: string, text: string, threadId?: string): Promise<void>;
+  /** Deletes a message in the main channel. Nothing happens if it is already gone. */
+  deletePost(messageId: string): Promise<void>;
   /** Closes a thread. Writing in it opens it again. False if the thread is gone. */
   archive(threadId: string): Promise<boolean>;
   /** Deletes a thread and the post it hangs from, for good. False if the thread was already gone. */
   deleteThread(threadId: string, messageId: string): Promise<boolean>;
+  /** What the handler returns is shown only to you. For Dismiss it can be empty. */
   onButton(handler: (press: ButtonPress) => Promise<string>): void;
   /** Finds a voice channel by its name, or the one you are in. */
   findVoice(channel: string | undefined): Promise<Room | { problem: string }>;

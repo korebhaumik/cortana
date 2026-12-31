@@ -69,6 +69,7 @@ class Discord {
       alert: async (text, notify) => (reach(), room.alert(text, notify)),
       archive: async (thread) => (reach(), room.archive(thread)),
       deleteThread: async (thread, message) => (reach(), room.deleteThread(thread, message)),
+      deletePost: async (id) => (reach(), room.deletePost(id)),
       typing: async () => {},
       sendCard: async (...args) => (reach(), room.sendCard(...args)),
       closeCard: async (...args) => (reach(), room.closeCard(...args)),

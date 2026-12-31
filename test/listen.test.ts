@@ -7,6 +7,7 @@ import { ChannelType, Events, type Client } from "discord.js";
 import { Attendance, pickRoom, watchArrivals } from "../src/hub/discord-voice.ts";
 import type { HubOptions } from "../src/hub/hub.ts";
 import { Listener } from "../src/hub/listener.ts";
+import { Notices } from "../src/hub/notices.ts";
 import { oggFile, Sentences, SILENCE } from "../src/hub/speech.ts";
 import { calls, comesBack, finishes, mutes, startsNotes, switchesTask } from "../src/hub/spoken.ts";
 import { NoWords, transcriber, type Transcribe } from "../src/hub/voice.ts";
@@ -21,6 +22,7 @@ function listener(transcribe: Transcribe = read) {
   const chat = new FakeChat();
   const heard: Heard[] = [];
   const told: string[] = [];
+  const notices: [string, boolean][] = [];
   const state = { mayAct: true, answer: async () => {}, gone: "" };
   const each = new Listener({
     chat,
@@ -31,11 +33,12 @@ function listener(transcribe: Transcribe = read) {
     },
     tell: (id, text) => state.gone || void told.push(`${id}: ${text}`),
     post: (text) => chat.post(text),
+    notice: async (text, passing) => void notices.push([text, passing]),
     redact: (text) => text.replaceAll("secret", "[hidden]"),
     mayAct: () => state.mayAct,
     log: () => {},
   });
-  return { chat, heard, told, state, listener: each };
+  return { chat, heard, told, notices, state, listener: each };
 }
 
 describe("listening in a voice channel", { concurrency: 4 }, () => {
@@ -127,25 +130,28 @@ describe("listening in a voice channel", { concurrency: 4 }, () => {
   });
 
   it("says why a call ended, and still acts on your last sentence", async () => {
-    const { chat, heard, listener: each } = listener();
+    const { chat, heard, notices, listener: each } = listener();
     await each.join("Lounge");
     const call = chat.call!;
     call.heard(speech("one last thing"), false);
     call.ended("you left");
     assert.equal(each.channel, undefined);
-    assert.deepEqual(chat.posts, ["👋 I left **Lounge**, because you left."]);
+    assert.deepEqual(notices, [["👋 I left **Lounge**, because you left.", true]]);
     await until(() => heard.length === 1, "the last sentence");
     assert.equal(each.leave(), "I'm not in a voice channel.");
+    await each.join("Lounge");
+    chat.call!.ended("the connection was lost");
+    assert.deepEqual(notices[1], ["👋 I left **Lounge**, because the connection was lost.", false]); // You may not have noticed.
   });
 
   it("isn't confused by the end of an earlier call", async () => {
-    const { chat, listener: each } = listener();
+    const { chat, notices, listener: each } = listener();
     await each.join("One");
     const first = chat.call!;
     await each.join("Two");
     first.ended("the connection was lost");
     assert.equal(each.channel, "Two");
-    assert.deepEqual(chat.posts, []);
+    assert.deepEqual(notices, []);
   });
 
   it("does nothing once another hub may be active", async () => {
@@ -376,6 +382,7 @@ describe("joining by itself", () => {
     const { chat } = env;
     const posted = (text: string) => until(() => chat.posts.some((post) => post.includes(text)), () => `${text} in ${JSON.stringify(chat.posts)}`);
     const there = () => chat.call?.channel;
+    const joined = (n: number) => until(() => !!chat.cards[n - 1]?.text.includes("I joined **Lounge**"), () => JSON.stringify(chat.cards));
     chat.arrive(room("Lounge"));
     await chat.reply("main", 'TOOL auto_join {"on":true,"channel":"nowhere"}');
     await posted("no voice channel called");
@@ -384,8 +391,12 @@ describe("joining by itself", () => {
     assert.equal(there(), undefined);
     chat.arrive(room("Other"));
     chat.arrive(room("Lounge"));
-    await posted("I joined **Lounge**");
+    await joined(1);
     assert.equal(there(), "Lounge");
+    assert.match(await chat.press(1, "dismiss", { userId: "stranger" }), /belongs to someone else/);
+    assert.deepEqual(chat.dismissed, []);
+    assert.equal(await chat.press(1, "dismiss"), "");
+    assert.deepEqual(chat.dismissed, [1]);
     chat.arrive(room("Lounge")); // It is there already.
     await chat.reply("main", "TOOL leave_voice {}");
     await posted("Left Lounge");
@@ -395,7 +406,8 @@ describe("joining by itself", () => {
     chat.posts = [];
     chat.inRoom = room("Lounge");
     env.hub = await env.startHub(port);
-    await posted("I joined **Lounge**");
+    await joined(2);
+    assert.equal(await chat.press(1, "dismiss"), ""); // Works after a restart, too.
     await chat.reply("main", 'TOOL auto_join {"on":false}');
     await posted("no longer join Lounge");
     await chat.reply("main", "TOOL leave_voice {}");
@@ -403,6 +415,39 @@ describe("joining by itself", () => {
     chat.arrive(room("Lounge"));
     await wait(50);
     assert.equal(there(), undefined);
+  });
+});
+
+describe("notices", { concurrency: 4 }, () => {
+  const notices = (passingMs: number) => {
+    const chat = new FakeChat();
+    const state = { mayAct: true };
+    return { chat, state, notices: new Notices({ chat, mayAct: () => state.mayAct, log: () => {}, passingMs }) };
+  };
+
+  it("replaces a passing one, and keeps what you should see", async () => {
+    const { chat, notices: each } = notices(60_000);
+    void each.show("joined", true);
+    void each.show("left", true); // Before the first one is posted.
+    await each.show("connection lost", false);
+    assert.deepEqual(chat.dismissed, [1, 2]);
+    await each.show("joined", true);
+    assert.deepEqual(chat.dismissed, [1, 2]);
+    assert.deepEqual(chat.cards[2]!.buttons, [{ id: "dismiss", label: "Dismiss" }]);
+    each.close();
+  });
+
+  it("removes a passing one by itself, unless the hub was replaced", async () => {
+    const { chat, state, notices: each } = notices(50);
+    await each.show("joined", true);
+    await until(() => chat.dismissed.length === 1, "it to go");
+    await each.show("lost", false);
+    await each.show("joined", true);
+    state.mayAct = false;
+    await wait(150);
+    await each.show("nothing", true);
+    assert.deepEqual(chat.dismissed, [1]);
+    assert.equal(chat.cards.length, 3);
   });
 });
 

@@ -161,10 +161,12 @@ Things can repeat hourly, daily, on weekdays, weekly or monthly, in the local ti
 - **It leaves** 1.5 seconds after you do, when you say so, or if you don't come within 5 minutes. A restart, or a sudden move of the hub to another Mac, also ends it, and you have to ask again. A planned move waits until the call is over.
 - **It needs** what voice messages need. The bot's role also needs the **Connect** permission. If it can't join, turn that on under Server Settings → Roles. Stage channels don't work.
 
-**Joining by itself.** Say "always join me in General", and Cortana comes along 1.5 seconds after you enter that voice channel. If you only pass through, it stays out, and if you drop out and are back within 1.5 seconds, it stays in. It says so in its own channel each time. There is one such channel at a time. "Stop joining by yourself" turns it off.
+**Joining by itself.** Say "always join me in General", and Cortana comes along 1.5 seconds after you enter that voice channel. If you only pass through, it stays out, and if you drop out and are back within 1.5 seconds, it stays in. It says so in its own channel each time, in a short notice (see below). There is one such channel at a time. "Stop joining by yourself" turns it off.
 
 - **If you send it away** while you're still there, it stays away until you enter the channel again.
 - **After a restart** of the hub, it joins again if you're in that channel.
+
+**Its notices.** When Cortana follows you in, or a call ends without you asking, it posts a notice with a **Dismiss** button. "I joined" and "because you left" also go away after a minute, or when the next notice comes. If something went wrong, such as a lost connection, the notice stays until you dismiss it. If the hub restarts within that minute, the notice stays too.
 
 **Muting it by voice.** Say "stop listening", "mute yourself" or "take a break", and Cortana stays in the call but ignores you. "Cortana" at the start or end of a sentence wakes it, and you can go on in the same breath: "Cortana, what's running?". While you take notes or talk to a task, say "Cortana, stop listening", so that it knows you mean it. Both carry on once you wake it.
 
