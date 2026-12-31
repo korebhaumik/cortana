@@ -33,7 +33,7 @@ Discord ── hub ──────── WebSocket ──┬── worker (th
 | `src/hub/listener.ts`, `spoken.ts`, `discord-voice.ts`, `speech.ts` | Listening in a voice channel: what is passed on, phrases it knows, the connection, and cutting speech into sentences |
 | `src/hub/notices.ts` | Messages that you can dismiss, or that go away by themselves |
 | `src/hub/scheduler.ts`, `times.ts`, `research.ts`, `brief.ts` | What happens later: reminders, research, tasks and briefs |
-| `src/hub/lists.ts` | What `/usage`, `/status` and `/schedules` show |
+| `src/hub/lists.ts` | What `/usage`, `/status`, `/schedules`, `/hosts` and `/agents` show |
 | `src/hub/waiting.ts` | What needs you: questions, plans, failed tasks, pull requests and finished work |
 | `src/hub/relay.ts`, `cards.ts` | A post for each task with its state and buttons, answers in threads, and questions with buttons |
 | `src/hub/worker-link.ts`, `enrolment.ts` | Worker connections, and one-time codes for new Macs |

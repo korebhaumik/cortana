@@ -76,7 +76,10 @@ export type Reply = string | ListCard;
 /** These start the ID of a button that changes the list it is on. */
 export const CLEAR = "clear:";
 export const CANCEL = "cancel:";
-export const changesList = (id: string) => [CLEAR, CANCEL].some((start) => id.startsWith(start));
+/** Not "resume", which goes on with a task. */
+export const PAUSE = "pause:";
+export const UNPAUSE = "unpause:";
+export const changesList = (id: string) => [CLEAR, CANCEL, PAUSE, UNPAUSE].some((start) => id.startsWith(start));
 
 /** One that does something, or one that leads to a page or a thread. */
 export type Button = { label: string } & ({ id: string } | { url: string } | { threadId: string });

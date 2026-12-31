@@ -12,7 +12,7 @@ import { setUp, until, type FakeChat } from "./helpers.ts";
 const run = promisify(execFile);
 
 async function offers(chat: FakeChat, projects: string): Promise<void> {
-  for (const end = Date.now() + 10_000; !(await chat.command("hosts", { action: "list" })).includes(`projects: ${projects}`); ) {
+  for (const end = Date.now() + 10_000; !(await chat.command("hosts", { action: "list" })).includes(`**Projects** · ${projects}\n`); ) {
     if (Date.now() > end) throw new Error(`the host never offered ${projects}: ${await chat.command("hosts", { action: "list" })}`);
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
@@ -23,11 +23,11 @@ describe("projects", { concurrency: 4 }, () => {
     let read = (): WorkerConfig["projects"] => ({});
     const log: string[] = [];
     const { chat, repo } = await setUp(t, {}, undefined, {}, { projects: () => read(), log: (line) => log.push(line) });
-    await offers(chat, "`personal`");
+    await offers(chat, "personal");
     assert.match(await chat.command("task", { project: "demo", prompt: "WRITE a.txt" }), /no project called "demo"/);
 
     read = () => ({ catan: { path: repo } });
-    await offers(chat, "`catan`, `personal`");
+    await offers(chat, "catan, personal");
     await chat.command("task", { project: "catan", prompt: "WRITE a.txt" });
     await until(() => chat.said().includes("Wrote a.txt"), () => chat.said());
 
@@ -35,7 +35,7 @@ describe("projects", { concurrency: 4 }, () => {
       throw new Error("not valid");
     };
     await until(() => log.some((line) => line.includes("stay as they were: not valid")), () => log.join("\n"));
-    await offers(chat, "`catan`, `personal`");
+    await offers(chat, "catan, personal");
   });
 
   it("are added and removed on the command line", async (t) => {

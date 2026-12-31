@@ -28,7 +28,7 @@ describe("plan limits", { concurrency: 4 }, () => {
     await chat.command("task", { project: "demo", prompt: "WRITE one.txt\nLIMIT 4" });
     await until(() => chat.said().includes("⏸️ Claude's plan limit is used up, so this waits until <t:"), () => chat.said());
     await until(() => /⏸️[^]*Waiting for a plan limit[^]*goes on <t:\d+:f>/.test(chat.status()), () => chat.status());
-    assert.match(await chat.command("hosts", { action: "list" }), /0 of 1 running · 1 waiting for a plan limit/);
+    assert.match(await chat.command("hosts", { action: "list" }), /\*\*Running\*\* · 0 of 1 · 1 waiting for a plan limit/);
     assert.match(await chat.command("archive", {}, { channelId: "thread-1" }), /is still waiting/);
     await chat.reply("thread-1", "SAY also this");
     await until(() => chat.said().includes("Added. The agent gets it when this task goes on."), "the note");
@@ -139,7 +139,7 @@ describe("plan limits", { concurrency: 4 }, () => {
     env.worker = env.startWorker();
     await connected(chat);
     let agents = "";
-    await until(() => (void chat.command("agents").then((text) => (agents = text)), agents.includes("✅ codex")), "codex");
+    await until(() => (void chat.command("agents").then((text) => (agents = text)), agents.includes("✅ **Codex**")), "codex");
     await chat.reply("thread-1", `LIMIT ${13 * 3600} 2`);
     await until(() => offered().includes("Use Sol instead"), () => JSON.stringify(chat.cards));
     await chat.choose(chat.cards.findIndex(({ buttons }) => buttons.some(({ label }) => label === "Use Sol instead")) + 1, "Use Sol instead");

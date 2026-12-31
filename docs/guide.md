@@ -108,13 +108,13 @@ Sonnet and OpenCode run only when you name them.
 | `/memory` | Shows what Cortana remembers |
 | `/forget fact` | Removes a fact, by its number or some of its words |
 | `/status` | Shows each Mac and how busy it is, the tasks in progress and those that ended last |
-| `/hosts list` | Shows each Mac, its projects and how busy it is |
+| `/hosts list` | Shows each Mac with its tasks, projects and agents, and a button to pause or resume it |
 | `/hosts add`, `remove` | Adds a Mac, or revokes its access at once |
 | `/hosts pause`, `resume` | Stops or restarts giving a Mac new tasks |
 | `/hosts usual project host` | Prefers a Mac for a project |
 | `/hub show` | Shows which Mac runs Cortana, and which can stand in |
 | `/hub move`, `add`, `remove host` | Makes a Mac the main one, lets it stand in, or stops using it |
-| `/agents` | Shows which agents are installed and signed in |
+| `/agents` | Shows which agents are installed and signed in. What needs you comes first, with the command to run. |
 | `/usage` | Shows how much of your Claude, Codex and Antigravity plans is used, and when each limit resets. ⚠️ marks a limit that is at 80% or more. |
 | `/archive [task]` | Closes the threads of finished tasks: several IDs, or `all`. Inside a thread, no ID is needed. Branches are kept, and writing in a thread opens it again. |
 | `/delete [task]` | Deletes archived threads for good, after asking you: several IDs, or without one every thread archived with `/archive`. The bot needs the **Manage Threads** permission for this. |

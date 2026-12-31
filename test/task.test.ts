@@ -140,7 +140,7 @@ describe("tasks", { concurrency: 4 }, () => {
     let shown = "";
     const ask = setInterval(async () => (shown = await chat.command("agents")), 20);
     t.after(() => clearInterval(ask));
-    await until(() => /❌ claude: not signed in\. Run: x\n✅ codex: signed in/.test(shown), "the agent list");
+    await until(() => /^🤖 \*\*Agents\*\*\n-# 1 needs you · 3 ready · air\n❌ \*\*Claude\*\* · not signed in\n-# Run this on that Mac:\n`claude auth login`\n✅ \*\*Codex\*\* · signed in/.test(shown), "the agent list");
     clearInterval(ask);
     assert.match(await chat.command("task", { project: "demo", prompt: "x" }), /air can't use claude: not signed in/);
     // Naming the host insists, in case you have just signed in.
