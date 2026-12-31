@@ -554,6 +554,22 @@ describe("risky requests in a voice channel", { concurrency: 4 }, () => {
     await posted("Forgot: likes tea");
   });
 
+  it("include a follow-up, which is kept even if the task ends before you press", async (t) => {
+    const { chat, say, posted } = await inCall(t);
+    await chat.command("task", { project: "demo", prompt: "PAUSE" });
+    await until(() => chat.status().includes("**Now** · waiting"), () => chat.status());
+    const id = /`([0-9a-f]{6})`/.exec(await chat.command("status"))![1]!;
+    say(`TOOL follow_up ${JSON.stringify({ after: id, title: "Archive it", text: `TOOL archive_tasks {"tasks":["${id}"]}` })}`);
+    await posted("Not done yet");
+    assert.match(chat.cards[0]!.text, new RegExp(`^🎙️ Do this once \`${id}\` \\(PAUSE\\) in <#thread-1> is done\\?`));
+    await chat.reply("thread-1", "go on");
+    await until(() => chat.status().startsWith("✅"), () => chat.status());
+    assert.deepEqual(chat.archived, []);
+    await chat.choose(1, "Yes");
+    await posted("already done, so I'm getting to it now");
+    await until(() => chat.archived.length === 1, () => JSON.stringify(chat.posts));
+  });
+
   it("happen at once when you type them, and don't ask about what isn't there", async (t) => {
     const { chat, say, posted } = await inCall(t);
     await chat.reply("main", 'TOOL remember {"fact":"likes tea"}');

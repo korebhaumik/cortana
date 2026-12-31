@@ -11,7 +11,7 @@ import { ScheduleStore } from "../store/schedule-store.ts";
 import { Brain, BRAIN_MODELS, type BrainOptions, type Heard } from "./brain.ts";
 import { writeBrief } from "./brief.ts";
 import { Cards } from "./cards.ts";
-import { Chain, follow, type Before } from "./chain.ts";
+import { Chain, follow, type Before, type Turn } from "./chain.ts";
 import { CANCEL, CLEAR, DISMISS, NotAllowed, PAUSE, UNPAUSE, type ButtonPress, type Chat, type Command, type ListCard, type Message, type Reply, type Room, type Said } from "./chat.ts";
 import { chooseHost, findHost, type HostView } from "./choose-host.ts";
 import { Enrolment } from "./enrolment.ts";
@@ -105,6 +105,8 @@ export class Hub {
   readonly #arriving = new Map<string, Promise<void>>();
   /** When you last resumed a task from its post. */
   readonly #resumed = new Map<string, number>();
+  /** When Cortana last sent a task a message. Its worker takes a moment to say that it goes on. */
+  readonly #messaged = new Map<string, number>();
   /** Tasks whose thread is being deleted. They take no more work, since nobody would see it. */
   readonly #deleting = new Set<string>();
   readonly #state: State;
@@ -164,6 +166,8 @@ export class Hub {
         const text = await this.#startNext(link, before);
         return { started: /^(Started|Queued)/.test(text), text };
       },
+      goingOn: (id) => Date.now() - (this.#messaged.get(id) ?? 0) < RESUMING_MS,
+      wake: (link, before, turn) => this.#followUp(link, before, turn),
       tell: (id, text) => {
         const task = this.#store.get(id);
         if (task) return this.#relay.say(task, text);
@@ -459,6 +463,7 @@ export class Hub {
     if (work.kind === "research") {
       return this.#scheduler.add(title, { ...work, prompt: work.prompt + follow(about, report), onlyIfNew: false }, undefined, undefined, id);
     }
+    if (work.kind === "follow_up") throw new Error("only Cortana can do a follow-up");
     const { start } = work;
     if (start.kind === "review" && earlier && !start.branch) return this.#review(earlier.id, start);
     const same = earlier?.project === start.project;
@@ -475,6 +480,13 @@ export class Hub {
       note: follow(about, report, where),
       ...(same && earlier.branch ? { on: earlier.id } : {}),
     });
+  }
+
+  /** Has Cortana do what it noted for itself. It isn't given the report, which can quote web pages, but it can read the thread. */
+  async #followUp({ after, work }: Link, before: Before, followUp: Turn): Promise<void> {
+    if (work.kind !== "follow_up") return;
+    const what = "task" in before ? `The task ${after}` : `The research ${after}`;
+    await this.#brain?.hear({ text: `[Not a new message from the user. ${what} is done now, and this is the follow-up you noted for it. Do it now, then tell the user in one or two sentences.]\n${work.text}`, files: [], followUp });
   }
 
   #planned(note?: string): ListCard {
@@ -1238,6 +1250,7 @@ export class Hub {
           const picked = this.#brain!.pick(ids);
           if ("problem" in picked) return picked.problem;
           if (!this.#link.send(task.host, { type: "message", taskId: task.id, text, files: picked.files })) return `${task.host} isn't connected, so it wasn't delivered.`;
+          this.#messaged.set(task.id, Date.now());
           this.#store.setArchived(threadTask(task), false); // In use from now on, although the worker may take a while to say so.
           this.#relay.say(task, `💬 Cortana passed this on: ${text}`, true);
           return `Delivered. Its answer will appear in <#${threadOf(task)}>.`;
@@ -1249,6 +1262,8 @@ export class Hub {
         return this.#scheduler.add(title, { kind: "research", prompt, model, onlyIfNew, postTo }, at, repeat);
       },
       brief: ({ at, repeat }) => this.#scheduler.add("Brief", { kind: "brief", postTo: at ? "alerts" : "here" }, at, repeat),
+      follow_up: ({ after, title, text }) =>
+        this.#chain.ready(after) ? "That is already done, so do it now, in this same answer." : this.#chain.add(title, after, { kind: "follow_up", text }),
       cancel_schedule: ({ id }) => this.#cancel(id),
       build_plan: ({ task: id, text }) =>
         withTask(id, (task) => {
@@ -1386,6 +1401,11 @@ export class Hub {
         const task = this.#store.get(input.task.trim());
         if (!task || !planReady(task)) return tools.build_plan(input);
         return this.#confirm(`Build the plan of ${about(task.id)}?${input.text ? `\nWith this: ${plain(input.text)}` : ""}`, () => tools.build_plan(input));
+      },
+      follow_up: (input) => {
+        if (this.#chain.ready(input.after)) return tools.follow_up(input);
+        const { after, title, text } = input;
+        return this.#confirm(`Do this once ${about(after) ?? planned(after) ?? plain(after)} is done?\n${plain(text)}`, () => this.#chain.add(title, after, { kind: "follow_up", text }));
       },
       cancel_schedule: (input) => {
         const what = planned(input.id);
@@ -1580,6 +1600,7 @@ export class Hub {
   /** Lets work that builds on this one start, or tells it about new commits. */
   #goOn(task: HubTask, { state, text, commits, planned }: Extract<TaskEvent, { kind: "finished" }>): void {
     if (task.review_of) return;
+    this.#messaged.delete(task.id);
     if (task.behind) this.#offerMerge(task);
     if (state !== "done") return this.#chain.held(task.id, state);
     if (planned) return;

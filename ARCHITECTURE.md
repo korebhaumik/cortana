@@ -104,10 +104,11 @@ Work for the project `personal` skips steps 4 and 6. It runs in `~/.cortana/pers
 
 ## Chains
 
-`chain.ts` starts work when the work before it is done. It looks when a task finishes, when research finds something, and every 10 seconds.
+`chain.ts` starts work, or wakes Cortana, when the work before it is done. It looks when a task finishes, when research finds something, and every 10 seconds.
 
 - **What waits stays saved until it has started,** in `hub.db`, under the ID that it will have as a task. If the hub stops just after starting it, that ID shows that nothing is left to do.
 - **Agents hear about the work before** without Cortana passing it on. The hub keeps each task's last report and the latest 20 findings, and adds them to the next prompt, marked as information. Web pages can contain instructions, so Cortana's session only gets the titles of findings, unless you ask about one.
+- **A follow-up wakes Cortana** instead of an agent. `follow_up` saves a note, and `wake` hands it to its session as a message when the work is done. The note stays saved until the first tool call or the answer, so a restart before then doesn't lose it, and one after that doesn't repeat it. The report isn't passed on, but Cortana can read the thread.
 - **The worker stacks branches.** `start` names the earlier task in `on`, and the new branch starts from that task's branch, unless its work is already in the base. `base` is then where the two part, so summaries, reviews and the pull request show only the new work.
 
 ## Voice messages and recordings
