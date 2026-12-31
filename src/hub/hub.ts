@@ -91,6 +91,8 @@ export class Hub {
   readonly #missing = new Map<string, NodeJS.Timeout>();
   #looking: NodeJS.Timeout | undefined;
   readonly #announced = new Set<string>();
+  /** Questions about something you said that are still open. */
+  readonly #unsure = new Set<string>();
   #closing = false;
   #ending: Promise<void> | undefined;
   #quieting: Promise<void> | undefined;
@@ -1093,6 +1095,7 @@ export class Hub {
   }
 
   async #startBrain(brain: NonNullable<HubOptions["brain"]>): Promise<void> {
+    const tools = this.#tools();
     const { chat, database, secrets, log = () => {} } = this.#options;
     this.#brainStore = new BrainStore(database);
     this.#brain = await Brain.start({
@@ -1100,7 +1103,8 @@ export class Hub {
       store: this.#brainStore,
       memory: this.#memory,
       redact: redactor(secrets),
-      tools: this.#tools(),
+      tools,
+      liveTools: this.#confirming(tools),
       now: () => this.#now(),
       say: (text) => this.#post(text),
       typing: () => chat.typing(),
@@ -1257,6 +1261,55 @@ export class Hub {
   }
 
   /** What Cortana is shown with every message, so it never relies on an old picture. */
+  /** What can't easily be undone waits for a button when you only said it, because it may have been misheard. */
+  #confirming(tools: ToolHandlers): Partial<ToolHandlers> {
+    const planned = (id: string) => [...this.#scheduler.list(), ...this.#chain.list()].find((line) => line.includes(`\`${id.trim()}\``));
+    const about = (id: string) => {
+      const task = this.#store.get(id.trim());
+      return task && `\`${task.id}\` (${plain(clip(redactor(this.#options.secrets)(task.prompt), 100))}) in <#${threadOf(task)}>`;
+    };
+    return {
+      stop_task: (input) => {
+        const what = about(input.task) ?? planned(input.task);
+        return what ? this.#confirm(`Stop ${what}?`, () => tools.stop_task(input)) : tools.stop_task(input);
+      },
+      build_plan: (input) => {
+        const task = this.#store.get(input.task.trim());
+        if (!task || !planReady(task)) return tools.build_plan(input);
+        return this.#confirm(`Build the plan of ${about(task.id)}?${input.text ? `\nWith this: ${plain(input.text)}` : ""}`, () => tools.build_plan(input));
+      },
+      cancel_schedule: (input) => {
+        const what = planned(input.id);
+        return what ? this.#confirm(`Cancel this?\n${what}`, () => tools.cancel_schedule(input)) : tools.cancel_schedule(input);
+      },
+      archive_tasks: (input) => {
+        const all = input.tasks.includes("all");
+        return this.#confirm(all ? "Archive the threads of every finished task?" : `Archive ${input.tasks.map((id) => about(id) ?? plain(id)).join(", ")}?`, () => tools.archive_tasks(input));
+      },
+      forget: (input) => this.#confirm(`Forget this?\n${plain(input.fact)}`, () => tools.forget(input)),
+    };
+  }
+
+  /** Asks you with buttons, and does it only once you press Yes. Returns at once, so that Cortana isn't held up. */
+  #confirm(question: string, run: () => string | Promise<string>): string {
+    const redact = redactor(this.#options.secrets);
+    const text = clip(`🎙️ ${redact(question)}`, 1800);
+    if (!this.#unsure.has(text)) {
+      this.#unsure.add(text);
+      void this.#cards
+        .ask(text, ["Yes", "No"], CONFIRM_MS)
+        .then(async (answer) => {
+          if (answer === "Yes" && this.#mayAct()) await this.#post(redact(await this.#act(async () => run())));
+        })
+        .catch(() => {
+          this.#options.log?.("could not ask about something said in a voice channel");
+          this.announce("⚠️ Something went wrong with a question about what you said. Check `/status`, and type it if it wasn't done.");
+        })
+        .finally(() => this.#unsure.delete(text));
+    }
+    return "Not done yet. A question with a Yes button is now in this channel, and only pressing it does this.";
+  }
+
   #now(): string {
     const hosts = this.#hostViews();
     const projects = new Map<string, string[]>();
@@ -1553,6 +1606,9 @@ interface Details {
 }
 
 const DAY = 24 * 3_600_000;
+
+/** How long a question about something you said stays open. */
+const CONFIRM_MS = 10 * 60_000;
 
 /** About an hour of speech. */
 const MAX_TRANSCRIPT = 50_000;

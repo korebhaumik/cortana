@@ -49,6 +49,8 @@ export interface BrainOptions {
   memory: Memory;
   redact(text: string): string;
   tools: ToolHandlers;
+  /** Used instead for what you say in a voice channel, which can be misheard. */
+  liveTools?: Partial<ToolHandlers>;
   /** The current projects, Macs and tasks. */
   now(): string;
   say(text: string): Promise<void>;
@@ -286,7 +288,8 @@ export class Brain {
     if (tool === "start_task" && (input as { model?: unknown })?.model === "opencode" && !this.#named(/open\s?code/i)) {
       return "OpenCode runs only when the user names it. Choose another model.";
     }
-    return callTool(this.#options.tools, tool, input);
+    const { tools, liveTools } = this.#options;
+    return callTool(this.#message.live ? { ...tools, ...liveTools } : tools, tool, input);
   }
 
   /** Whether the user said something themselves, now or recently, or has it saved. */

@@ -157,7 +157,7 @@ Things can repeat hourly, daily, on weekdays, weekly or monthly, in the local ti
 
 - **It acts at each pause** of about a second. What you add while it is still working on an answer goes to it as one message afterwards, so you can correct yourself.
 - **It hears only you.** What others say isn't recorded or written down. When someone else is in the channel, it acts only on sentences with "Cortana" in them, and doesn't show the rest.
-- **It asks first** before it stops a task, builds a plan, cancels something planned, archives threads or forgets a fact, because it may have misheard you. This is an instruction to its model, not a lock.
+- **Some things need a button.** Cortana may have misheard you, so stopping a task, building a plan, cancelling something planned, archiving threads and forgetting a fact wait until you press **Yes** in its channel. The hub enforces that, whatever the model does. The question expires after 10 minutes. If you type the request instead, it happens at once.
 - **It leaves** when you do, when you say so, or if you don't come within 5 minutes. A restart, or a sudden move of the hub to another Mac, also ends it, and you have to ask again. A planned move waits until the call is over.
 - **It needs** what voice messages need. The bot's role also needs the **Connect** permission. If it can't join, turn that on under Server Settings → Roles. Stage channels don't work.
 
@@ -172,7 +172,7 @@ Things can repeat hourly, daily, on weekdays, weekly or monthly, in the local ti
 
 - **Keep talking while it connects.** Cortana needs a few seconds to find the task, and what you say meanwhile still reaches the agent.
 - **"Back to Cortana"** brings you back at once. You can go on in the same breath, such as "back to Cortana, what's running?". "Put me through to ..." takes you to another task.
-- **It works like writing in the thread,** so a finished task carries on, and "go ahead" starts a plan. Everything until you come back is for the agent, including "done" and "leave the voice channel".
+- **It works like writing in the thread,** so a finished task carries on, and "go ahead" starts a plan, without the button. Everything until you come back is for the agent, including "done" and "leave the voice channel".
 - **With other people there,** only sentences with "Cortana" in them are passed on.
 
 **Pictures and files.** Cortana can see pictures you send, so you can ask about a screenshot directly. Of a recording you attach, such as an `.mp3` or `.m4a`, it gets the words. For other files it only sees the name, and an agent has to open them. You can also refer to a file from an earlier message, such as "send that screenshot to the to-do task".
