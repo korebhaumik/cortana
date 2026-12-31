@@ -160,6 +160,13 @@ export function rowsOf(buttons: Button[], guildId: string, standOut = true): Act
   );
 }
 
+/** Puts Cortana's name where you mentioned it. A reply to one of its messages has no such mark, so it isn't a call. */
+export function readCall(text: string, botId: string, roleId?: string): { text: string; called: boolean } {
+  // Discord offers the bot's own role under the same name.
+  const marks = [`<@${botId}>`, `<@!${botId}>`, ...(roleId ? [`<@&${roleId}>`] : [])];
+  return { text: marks.reduce((all, mark) => all.replaceAll(mark, "@Cortana"), text), called: marks.some((mark) => text.includes(mark)) };
+}
+
 /** The only file that talks to Discord. */
 export class DiscordChat implements Chat {
   readonly #token: string;
@@ -204,8 +211,9 @@ export class DiscordChat implements Chat {
   onMessage(handler: (message: Message) => Promise<void>): void {
     this.#client.on(Events.MessageCreate, (message) => {
       if (message.author.bot || message.webhookId || message.system) return;
+      const general = message.channelId === this.#place.generalChannelId;
       handler({
-        text: message.content,
+        ...(general ? readCall(message.content, message.client.user.id, message.guild?.members.me?.roles.botRole?.id) : { text: message.content }),
         userId: message.author.id,
         guildId: message.guildId,
         channelId: message.channelId,
@@ -220,6 +228,8 @@ export class DiscordChat implements Chat {
     await this.#client.login(this.#token);
     const client = await ready;
     await this.#channel(); // Fails now, with a clear message, if the channel is wrong.
+    const { generalChannelId } = this.#place;
+    if (generalChannelId) await this.#channel(generalChannelId).catch((error: unknown) => this.#log(`could not open the general channel: ${nameOf(error)}`));
     await client.application.commands.set(COMMANDS, this.#place.guildId);
     this.#log(`signed in to Discord as ${client.user.tag}`);
   }
@@ -245,8 +255,8 @@ export class DiscordChat implements Chat {
     return call;
   }
 
-  async openThread(title: string, card: StatusCard): Promise<{ threadId: string; messageId: string }> {
-    const message = await (await this.#channel()).send({ components: [layOut(card, this.#place.guildId)], flags: MessageFlags.IsComponentsV2 });
+  async openThread(title: string, card: StatusCard, channelId?: string): Promise<{ threadId: string; messageId: string }> {
+    const message = await (await this.#channel(channelId)).send({ components: [layOut(card, this.#place.guildId)], flags: MessageFlags.IsComponentsV2 });
     const thread = await message.startThread({
       name: title || "Task",
       autoArchiveDuration: ThreadAutoArchiveDuration.OneWeek,
@@ -254,9 +264,9 @@ export class DiscordChat implements Chat {
     return { threadId: thread.id, messageId: message.id };
   }
 
-  async editStatus(messageId: string, card: StatusCard): Promise<void> {
+  async editStatus(messageId: string, card: StatusCard, channelId?: string): Promise<void> {
     // Posts from before there were cards have text of their own, which a card can't be mixed with.
-    await (await this.#channel()).messages.edit(messageId, { content: null, components: [layOut(card, this.#place.guildId)], flags: MessageFlags.IsComponentsV2 });
+    await (await this.#channel(channelId)).messages.edit(messageId, { content: null, components: [layOut(card, this.#place.guildId)], flags: MessageFlags.IsComponentsV2 });
   }
 
   async send(threadId: string, text: string, { files = [], buttons = [], notify = false, silent = false }: Extras = {}): Promise<string> {
@@ -308,7 +318,7 @@ export class DiscordChat implements Chat {
     }
   }
 
-  async deleteThread(threadId: string, messageId: string): Promise<boolean> {
+  async deleteThread(threadId: string, messageId: string, channelId?: string): Promise<boolean> {
     // Only "unknown" means that it is gone. Without access, it may well still be there.
     const unlessGone = (work: Promise<unknown>, gone: number) =>
       work.then(() => true, (error: { code?: unknown }) => {
@@ -316,12 +326,12 @@ export class DiscordChat implements Chat {
         throw error.code === RESTJSONErrorCodes.MissingPermissions ? new NotAllowed() : error;
       });
     const deleted = await unlessGone(this.#thread(threadId).then(async (thread) => void (await thread.delete())), RESTJSONErrorCodes.UnknownChannel);
-    await unlessGone(this.#channel().then((channel) => channel.messages.delete(messageId)), RESTJSONErrorCodes.UnknownMessage);
+    await unlessGone(this.#channel(channelId).then((channel) => channel.messages.delete(messageId)), RESTJSONErrorCodes.UnknownMessage);
     return deleted;
   }
 
-  async post(message: Reply): Promise<void> {
-    await (await this.#channel()).send(typeof message === "string" ? message : this.#list(message));
+  async post(message: Reply, channelId?: string): Promise<void> {
+    await (await this.#channel(channelId)).send(typeof message === "string" ? message : this.#list(message));
   }
 
   async alert(reply: Reply, notify = false): Promise<void> {
@@ -337,17 +347,17 @@ export class DiscordChat implements Chat {
     await (await this.#channel()).send(message);
   }
 
-  async typing(threadId?: string): Promise<void> {
-    await (threadId ? await this.#thread(threadId) : await this.#channel()).sendTyping();
+  async typing(placeId?: string): Promise<void> {
+    await (await this.#threadOrChannel(placeId)).sendTyping();
   }
 
-  async sendCard(text: string, buttons: { id: string; label: string }[], threadId?: string, notify = false): Promise<string> {
-    const place = threadId ? await this.#thread(threadId) : await this.#channel();
+  async sendCard(text: string, buttons: { id: string; label: string }[], placeId?: string, notify = false): Promise<string> {
+    const place = await this.#threadOrChannel(placeId);
     return (await place.send({ ...this.#toYou(text, notify), components: rowsOf(buttons, this.#place.guildId) })).id;
   }
 
-  async closeCard(messageId: string, text: string, threadId?: string, buttons: Button[] = []): Promise<void> {
-    const place = threadId ? await this.#thread(threadId) : await this.#channel();
+  async closeCard(messageId: string, text: string, placeId?: string, buttons: Button[] = []): Promise<void> {
+    const place = await this.#threadOrChannel(placeId);
     await place.messages.edit(messageId, { content: clip(text, DISCORD_LIMIT), components: rowsOf(buttons, this.#place.guildId) });
   }
 
@@ -389,6 +399,10 @@ export class DiscordChat implements Chat {
     const thread = await this.#client.channels.fetch(id);
     if (!thread?.isThread()) throw new Error("the task's thread is gone");
     return thread;
+  }
+
+  async #threadOrChannel(id?: string): Promise<AnyThreadChannel | TextChannel> {
+    return !id || id === this.#place.channelId || id === this.#place.generalChannelId ? this.#channel(id) : this.#thread(id);
   }
 
   async #channel(id = this.#place.channelId): Promise<TextChannel> {

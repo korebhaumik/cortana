@@ -27,6 +27,8 @@ const plainToolServer: ToolServer = () => withBun(fileURLToPath(new URL("./tool-
 
 export interface Heard {
   text: string;
+  /** Where to answer, if not in the main channel. */
+  channelId?: string | undefined;
   /** What you attached. Cortana sees pictures and the names of the rest, and can pass all of them on to agents. */
   files: FileLink[];
   /** You said it in a voice message, which was written down for you. */
@@ -56,8 +58,8 @@ export interface BrainOptions {
   liveTools?: Partial<ToolHandlers>;
   /** The current projects, Macs and tasks. */
   now(): string;
-  say(text: string): Promise<void>;
-  typing(): Promise<void>;
+  say(text: string, channelId?: string): Promise<void>;
+  typing(channelId?: string): Promise<void>;
   /** Called when a message could not be answered at all. */
   onStuck(message: Heard, reason: string): void;
   log(line: string): void;
@@ -125,6 +127,11 @@ export class Brain {
     return { files: [...files].slice(0, 10) };
   }
 
+  /** Where the message being answered came from, if not from the main channel. */
+  get channelId(): string | undefined {
+    return this.#message?.channelId;
+  }
+
   #keep(file: FileLink): string {
     const id = randomBytes(2).toString("hex");
     this.#files.set(id, file);
@@ -132,7 +139,7 @@ export class Brain {
     return id;
   }
 
-  /** Answers in the main channel, one message at a time. Resolves once this one is dealt with. */
+  /** Answers where the message came from, one message at a time. Resolves once this one is dealt with. */
   hear(message: Heard): Promise<void> {
     return this.#add(() => this.#answer(message));
   }
@@ -160,13 +167,13 @@ export class Brain {
   }
 
   async #answer(message: Heard): Promise<void> {
-    const { followUp } = message;
+    const { followUp, channelId } = message;
     if (followUp && !followUp.wanted()) return;
     const named = message.files.map((file) => `${file.name} (file ${this.#keep(file)})`);
     const words = [message.text, ...(named.length ? [`[Attached: ${named.join(", ")}]`] : [])].filter(Boolean).join("\n");
     const { store, redact, say, typing, onStuck, now, turnsPerSession = 40, idleMs = 6 * 3_600_000 } = this.#options;
     clearTimeout(this.#idle);
-    const show = () => void typing().catch(() => {});
+    const show = () => void typing(channelId).catch(() => {});
     show();
     const showing = setInterval(show, 8000); // Discord hides it after 10 seconds.
     const seen = await Promise.all(message.files.slice(0, 5).map((file) => readPicture(file, this.#options.fetch)));
@@ -202,7 +209,7 @@ export class Brain {
         if (this.#closing) return;
         this.#options.log(`Cortana's session failed: ${reasonOf(error)}`);
         if (this.#calls) {
-          await say("⚠️ My session broke off partway through that. Anything I'd already started is in `/status`, so check there before asking again.");
+          await say("⚠️ My session broke off partway through that. Anything I'd already started is in `/status`, so check there before asking again.", channelId);
           return;
         }
         reply = await attempt(); // Nothing had happened yet, so it is safe to try again.
@@ -210,7 +217,7 @@ export class Brain {
       followUp?.taken();
       const text = redact(reply.trim()) || "Done.";
       store.addMessage({ speaker: "Cortana", text });
-      await say(text);
+      await say(text, channelId);
       if (this.#open && this.#open.turns >= turnsPerSession) this.#add(() => this.#renew());
     } catch (error) {
       await this.#drop();

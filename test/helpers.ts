@@ -99,13 +99,17 @@ export class FakeChat implements Chat {
   }
   async start() {}
   async stop() {}
-  async openThread(_title: string, card: StatusCard) {
+  /** The channel of each post a thread hangs from, by its ID, as last used. */
+  parents = new Map<string, string>();
+  async openThread(_title: string, card: StatusCard, channelId = "main") {
     const n = this.threads.size + 1;
+    this.parents.set(`status-${n}`, channelId);
     this.threads.set(`thread-${n}`, []);
     this.statuses.set(`status-${n}`, card);
     return { threadId: `thread-${n}`, messageId: `status-${n}` };
   }
-  async editStatus(messageId: string, card: StatusCard) {
+  async editStatus(messageId: string, card: StatusCard, channelId = "main") {
+    this.parents.set(messageId, channelId);
     this.statuses.set(messageId, card);
   }
   archived: string[] = [];
@@ -117,8 +121,9 @@ export class FakeChat implements Chat {
   /** Threads that were deleted, with the post they hung from. */
   deleted: string[] = [];
   mayDelete = true;
-  async deleteThread(threadId: string, messageId: string) {
+  async deleteThread(threadId: string, messageId: string, channelId = "main") {
     if (!this.mayDelete) throw new NotAllowed();
+    this.parents.set(messageId, channelId);
     this.deleted.push(`${threadId} ${messageId}`);
     return this.threads.delete(threadId);
   }
@@ -147,9 +152,12 @@ export class FakeChat implements Chat {
     return { channel: call.channel, leave };
   }
   refusesFiles = false;
-  /** What Cortana said in the main channel. */
+  /** What Cortana said in its channels. */
   posts: string[] = [];
-  async post(message: Reply) {
+  /** Where it said each of them. */
+  postedIn: string[] = [];
+  async post(message: Reply, channelId = "main") {
+    this.postedIn.push(channelId);
     this.posts.push(wordsOf(message));
   }
   /** What went to the alerts channel, with a ping marked by a bell. */

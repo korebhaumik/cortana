@@ -34,7 +34,8 @@ import { hashKey, WorkerLink } from "./worker-link.ts";
 
 export interface HubOptions {
   chat: Chat;
-  owner: { guildId: string; channelId: string; ownerId: string };
+  /** In the general channel, Cortana answers only when you mention it. */
+  owner: { guildId: string; channelId: string; ownerId: string; generalChannelId?: string | undefined };
   port: number;
   /** The worker on this same Mac, which needs no code. */
   local: { name: string; key: string };
@@ -127,10 +128,10 @@ export class Hub {
     this.#schedules = new ScheduleStore(options.database);
     this.#scheduler = new Scheduler({
       store: this.#schedules,
-      post: (message) => (typeof message === "string" ? this.#post(redactor(options.secrets)(message)) : options.chat.post(message)),
+      post: (message, channelId) => (typeof message === "string" ? this.#post(redactor(options.secrets)(message), channelId) : options.chat.post(message, channelId)),
       alert: (message, notify) => (typeof message === "string" ? this.#alert(message, notify) : options.chat.alert(message)),
-      startTask: async (start, title, id) => {
-        const text = await this.#startNow(start, [], { scheduled: title, id });
+      startTask: async (start, title, id, channelId) => {
+        const text = await this.#startNow(start, [], { scheduled: title, id, channelId });
         return { started: /^(Started|Queued)/.test(text), text };
       },
       brief: (since) => this.#brief(since),
@@ -171,10 +172,10 @@ export class Hub {
       },
       goingOn: (id) => Date.now() - (this.#messaged.get(id) ?? 0) < RESUMING_MS,
       wake: (link, before, turn) => this.#followUp(link, before, turn),
-      tell: (id, text) => {
+      tell: (id, text, channelId) => {
         const task = this.#store.get(id);
         if (task) return this.#relay.say(task, text);
-        this.#post(redactor(options.secrets)(text)).catch(() => options.log?.("could not say what comes next"));
+        this.#post(redactor(options.secrets)(text), channelId).catch(() => options.log?.("could not say what comes next"));
       },
       redact: redactor(options.secrets),
       mayAct: () => this.#mayAct(),
@@ -503,6 +504,7 @@ export class Hub {
     // Its branch and files are only on that Mac.
     return this.#startNow(same ? { ...start, host: earlier.host } : start, files, {
       id,
+      channelId: work.channelId,
       note: follow(about, report, where),
       ...(same && earlier.branch ? { on: earlier.id } : {}),
     });
@@ -512,7 +514,7 @@ export class Hub {
   async #followUp({ after, work }: Link, before: Before, followUp: Turn): Promise<void> {
     if (work.kind !== "follow_up") return;
     const what = "task" in before ? `The task ${after}` : `The research ${after}`;
-    await this.#brain?.hear({ text: `[Not a new message from the user. ${what} is done now, and this is the follow-up you noted for it. Do it now, then tell the user in one or two sentences.]\n${work.text}`, files: [], followUp });
+    await this.#brain?.hear({ text: `[Not a new message from the user. ${what} is done now, and this is the follow-up you noted for it. Do it now, then tell the user in one or two sentences.]\n${work.text}`, files: [], followUp, channelId: work.channelId });
   }
 
   #planned(note?: string): ListCard {
@@ -531,7 +533,7 @@ export class Hub {
   }
 
   async #start({ project = "", prompt = "", model = "opus", reasoning = "medium", host: named }: Command["options"], more: Details): Promise<string> {
-    const { kind, title = prompt, note = "", review, files = [], scheduled, plan = false, id = randomBytes(3).toString("hex"), on } = more;
+    const { kind, title = prompt, note = "", review, files = [], scheduled, plan = false, id = randomBytes(3).toString("hex"), on, channelId } = more;
     if (!this.#link.workers().length) return "No worker is connected. Start one with `cortana worker`.";
     const name = MODEL_NAMES.find((known) => known === model);
     if (!name) return `I don't know the model "${plain(model)}". Choose one of: ${MODEL_NAMES.join(", ")}.`;
@@ -558,8 +560,9 @@ export class Hub {
       : await this.#options.chat.openThread(
           shownTitle,
           this.#relay.status({ ...task, ...NEW_POST, created_at: Date.now(), planning: Number(plan) }),
+          channelId,
         );
-    this.#store.add({ ...task, scheduled, planning: plan, builds_on: on, thread_id: threadId, status_id: messageId });
+    this.#store.add({ ...task, scheduled, planning: plan, builds_on: on, channel_id: channelId, thread_id: threadId, status_id: messageId });
     const { id: taskId } = task;
     if (!this.#link.send(host, { type: "start", taskId, project, prompt: prompt + note + (kind === "heavy" && !plan ? HEADS_UP : ""), branch: branchName(title), model: name, reasoning, files, plan, ...(on ? { on } : {}), ...(review ? { review } : {}) })) {
       this.#fail(this.#store.get(taskId)!, "The worker disconnected before the task could start.");
@@ -1217,15 +1220,15 @@ export class Hub {
       tools,
       liveTools: this.#confirming(tools),
       now: () => this.#now(),
-      say: (text) => this.#post(text),
-      typing: () => chat.typing(),
+      say: (text, channelId) => this.#post(text, channelId),
+      typing: (channelId) => chat.typing(channelId),
       onStuck: (message, reason) => void this.#stuck(message, reason).catch(() => log("could not say that Cortana is stuck")),
       log,
     });
   }
 
-  async #post(text: string): Promise<void> {
-    for (const part of split(forDiscord(text))) await this.#options.chat.post(part);
+  async #post(text: string, channelId?: string): Promise<void> {
+    for (const part of split(forDiscord(text))) await this.#options.chat.post(part, channelId);
   }
 
   /** For what you didn't just ask about. It has a channel of its own, so you can mute either one. */
@@ -1234,7 +1237,7 @@ export class Hub {
     for (const [n, part] of parts.entries()) await this.#options.chat.alert(part, notify && !n);
   }
 
-  #startNow({ title, kind, review_of, branch, plan, ...task }: TaskRequest, files: FileLink[], { note = "", ...more }: Pick<Details, "scheduled" | "id" | "note" | "on"> = {}): string | Promise<string> {
+  #startNow({ title, kind, review_of, branch, plan, ...task }: TaskRequest, files: FileLink[], { note = "", ...more }: Pick<Details, "scheduled" | "id" | "note" | "on" | "channelId"> = {}): string | Promise<string> {
     if (kind !== "review") return this.#start(task, { kind, title, files, ...more, plan, note: note + (kind === "light" && task.project !== PERSONAL ? KEEP_SMALL : "") });
     return review_of ? this.#review(review_of, task) : this.#start(task, { kind, title, files, ...more, note, review: branch ? { branch } : {} });
   }
@@ -1258,6 +1261,7 @@ export class Hub {
     return {
       start_task: ({ files: ids, at, repeat, after, ...start }: ToolInput<"start_task">) => {
         const { review_of } = start;
+        const { channelId } = this.#brain!;
         const picked = this.#brain!.pick(ids);
         if ("problem" in picked) return picked.problem;
         const { files } = picked;
@@ -1265,14 +1269,14 @@ export class Hub {
           if (at || repeat) return "Use either after or a time, not both.";
           if (files.length && !this.#chain.ready(after)) return FILES_EXPIRE;
           const next = async (link: Link, before: Before) => ({ started: true, text: await this.#startNext(link, before, files) });
-          return this.#chain.add(start.title, after, { kind: "task", start }, next);
+          return this.#chain.add(start.title, after, { kind: "task", start, channelId }, next);
         }
-        if (!at && !repeat) return this.#startNow(start, files);
+        if (!at && !repeat) return this.#startNow(start, files, { channelId });
         if (review_of) return "A review of a task can't be scheduled. Give the task's branch in `branch` instead.";
         if (files.length) return FILES_EXPIRE;
         // Better to hear about a wrong name now than in the middle of the night.
         if (!this.#hostViews().some(({ projects }) => projects.includes(start.project))) return `No connected Mac has a project called "${plain(start.project)}".`;
-        return this.#scheduler.add(start.title, { kind: "task", start }, at, repeat);
+        return this.#scheduler.add(start.title, { kind: "task", start, channelId }, at, repeat);
       },
       message_task: ({ task: id, text, files: ids }) =>
         withTask(id, (task) => {
@@ -1287,13 +1291,14 @@ export class Hub {
         }),
       remind: ({ text, at, repeat }) => this.#scheduler.add(text, { kind: "reminder", text }, at, repeat),
       research: ({ title, prompt, model, only_if_new: onlyIfNew = false, at, repeat, after, post_to: postTo = at ? "alerts" : "here" }) => {
+        const { channelId } = this.#brain!;
         if (after && (at || repeat)) return "Use either after or a time, not both.";
-        if (after) return this.#chain.add(title, after, { kind: "research", prompt, model, postTo });
-        return this.#scheduler.add(title, { kind: "research", prompt, model, onlyIfNew, postTo }, at, repeat);
+        if (after) return this.#chain.add(title, after, { kind: "research", prompt, model, postTo, channelId });
+        return this.#scheduler.add(title, { kind: "research", prompt, model, onlyIfNew, postTo, channelId }, at, repeat);
       },
-      brief: ({ at, repeat }) => this.#scheduler.add("Brief", { kind: "brief", postTo: at ? "alerts" : "here" }, at, repeat),
+      brief: ({ at, repeat }) => this.#scheduler.add("Brief", { kind: "brief", postTo: at ? "alerts" : "here", channelId: this.#brain!.channelId }, at, repeat),
       follow_up: ({ after, title, text }) =>
-        this.#chain.ready(after) ? "That is already done, so do it now, in this same answer." : this.#chain.add(title, after, { kind: "follow_up", text }),
+        this.#chain.ready(after) ? "That is already done, so do it now, in this same answer." : this.#chain.add(title, after, { kind: "follow_up", text, channelId: this.#brain!.channelId }),
       cancel_schedule: ({ id }) => this.#cancel(id),
       build_plan: ({ task: id, text }) =>
         withTask(id, (task) => {
@@ -1526,12 +1531,12 @@ export class Hub {
     const brain = this.#brain!;
     const { model } = brain.settings;
     const text = `⚠️ I couldn't answer that. My ${model} session failed: ${plain(reason)}\nCommands such as \`/task\` still work.`;
-    if (this.#offering) return this.#post(text);
+    if (this.#offering) return this.#post(text, message.channelId);
     this.#offering = true;
     try {
       const other = model === "sol" ? "opus" : "sol";
       const yes = `Switch to ${other}`;
-      const answer = await this.#cards.ask(clip(text, 1800), [yes, "Try again", "Not now"], 30 * 60_000);
+      const answer = await this.#cards.ask(clip(text, 1800), [yes, "Try again", "Not now"], 30 * 60_000, message.channelId);
       if (answer === yes) brain.use(other);
       if (answer === yes || answer === "Try again") brain.hear(message);
     } finally {
@@ -1539,7 +1544,7 @@ export class Hub {
     }
   }
 
-  /** A reply in a task's thread goes straight to its agent. Anything in the main channel goes to Cortana. */
+  /** A reply in a task's thread goes straight to its agent. Anything in the main channel goes to Cortana, and in the general one only what mentions it. */
   async #message(message: Message): Promise<void> {
     if (!this.#isOwner(message) || !this.#mayAct()) return;
     const { channelId } = message;
@@ -1561,13 +1566,16 @@ export class Hub {
     if (!this.#mayAct()) return;
     const task = this.#store.byThread(message.channelId);
     if (!task) {
-      if (!this.#brain || message.channelId !== this.#options.owner.channelId) return;
-      if (message.files.some(isRecording)) this.#type();
-      const heard = await this.#listen(message, (text) => this.#post(text));
-      if (heard && this.#mayAct() && (heard.text.trim() || heard.files.length)) this.#brain.hear(heard);
+      const main = message.channelId === this.#options.owner.channelId;
+      const general = message.channelId === this.#options.owner.generalChannelId && message.called;
+      if (!this.#brain || !(main || general)) return;
+      const channelId = main ? undefined : message.channelId;
+      if (message.files.some(isRecording)) this.#type(channelId);
+      const heard = await this.#listen(message, (text) => this.#post(text, channelId));
+      if (heard && this.#mayAct() && (heard.text.trim() || heard.files.length)) this.#brain.hear({ ...heard, channelId });
       return;
     }
-    if (this.#deleting.has(threadTask(task))) return this.#post(`I was already deleting the thread of \`${threadTask(task)}\`, so I didn't pass on what you just wrote there.`);
+    if (this.#deleting.has(threadTask(task))) return this.#post(`I was already deleting the thread of \`${threadTask(task)}\`, so I didn't pass on what you just wrote there.`, task.channel_id ?? undefined);
     this.#store.setArchived(threadTask(task), false); // Writing in a thread opens it again.
     if (message.files.some(isRecording)) this.#type(threadOf(task));
     const heard = await this.#listen(message, async (text) => this.#relay.say(task, text));
@@ -1699,8 +1707,8 @@ export class Hub {
     this.#offer(task, `\`${task.builds_on}\`, which this builds on, has new commits.`, [{ label: "Bring them in", kind: "merge" }]);
   }
 
-  #type(threadId?: string): void {
-    void this.#options.chat.typing(threadId).catch(() => {});
+  #type(placeId?: string): void {
+    void this.#options.chat.typing(placeId).catch(() => {});
   }
 
   /** Shows which threads have an agent at work. One that waits for you or whose Mac is away isn't. */
@@ -1837,6 +1845,8 @@ interface Details {
   id?: string | undefined;
   /** The earlier task on whose branch it starts. */
   on?: string | undefined;
+  /** Where its thread opens, if not in the main channel. */
+  channelId?: string | undefined;
 }
 
 const DAY = 24 * 3_600_000;

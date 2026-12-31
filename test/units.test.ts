@@ -140,6 +140,8 @@ it("takes Discord IDs from .env before saved ones", (t) => {
   assert.throws(() => discordFrom(undefined, file), /not valid/); // Only one of three is known.
   writeFileSync(file, `ALERTS_CHANNEL_ID=${d}\n`);
   assert.deepEqual(discordFrom(saved, file), { ...saved, alertsChannelId: d });
+  writeFileSync(file, `GENERAL_CHANNEL_ID=${d}\n`);
+  assert.deepEqual(discordFrom(saved, file), { ...saved, generalChannelId: d });
   writeFileSync(file, "USER_ID=me\n");
   assert.throws(() => discordFrom(saved, file), /must be a Discord ID/);
 });

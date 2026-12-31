@@ -14,12 +14,12 @@ const MAX_FINDINGS = 8000;
 
 export interface SchedulerOptions {
   store: ScheduleStore;
-  /** Posts in Cortana's own channel. Cortana's session doesn't see it. */
-  post(message: Reply): Promise<void>;
+  /** Posts in the channel you asked in, or else the main one. Cortana's session doesn't see it. */
+  post(message: Reply, channelId?: string): Promise<void>;
   /** Posts in the alerts channel. It can notify you. */
   alert(message: Reply, notify?: boolean): Promise<void>;
   /** Starts a coding task now. */
-  startTask(start: TaskRequest, title: string, id?: string): Promise<{ started: boolean; text: string }>;
+  startTask(start: TaskRequest, title: string, id?: string, channelId?: string): Promise<{ started: boolean; text: string }>;
   /** Without it, there is no research. */
   research?: Research | undefined;
   /** Puts together what happened since then and what is next. */
@@ -147,7 +147,7 @@ export class Scheduler {
     }
   }
 
-  async #task(schedule: Schedule, { start }: Extract<Work, { kind: "task" }>): Promise<void> {
+  async #task(schedule: Schedule, { start, channelId }: Extract<Work, { kind: "task" }>): Promise<void> {
     const { startTask, alert, retryMs = 10 * MINUTE } = this.#options;
     // You may be at work in that project by now, so it doesn't start hours later than you expect.
     if (this.#now() - schedule.due > 60 * MINUTE) {
@@ -155,7 +155,7 @@ export class Scheduler {
       return this.#finish(schedule);
     }
     let broke = false; // Part of it may have happened, so it isn't tried again.
-    const { started, text } = await startTask(start, schedule.title, schedule.repeat ? undefined : schedule.id).catch((error: unknown) => ((broke = true), { started: false, text: plain(reasonOf(error)) }));
+    const { started, text } = await startTask(start, schedule.title, schedule.repeat ? undefined : schedule.id, channelId).catch((error: unknown) => ((broke = true), { started: false, text: plain(reasonOf(error)) }));
     if (started) return this.#finish(schedule, undefined, true);
     const since = this.#tried.get(schedule.id) ?? this.#now();
     this.#tried.set(schedule.id, since);
@@ -164,7 +164,7 @@ export class Scheduler {
     this.#finish(schedule);
   }
 
-  async #brief(schedule: Schedule, { postTo }: Extract<Work, { kind: "brief" }>, signal: AbortSignal): Promise<void> {
+  async #brief(schedule: Schedule, { postTo, channelId }: Extract<Work, { kind: "brief" }>, signal: AbortSignal): Promise<void> {
     const { store, brief, allConnected, retryMs = 2 * MINUTE } = this.#options;
     // Macs take a moment to connect after this one woke up.
     const since = this.#tried.get(schedule.id) ?? this.#now();
@@ -178,12 +178,12 @@ export class Scheduler {
     }
     const card = cardFrom(result);
     const due = this.#late(schedule) ? `It was due ${clock(schedule.due, this.#now())}.` : "";
-    await this.#tell(postTo, card ? { ...card, parts: [...card.parts, ...(due ? [{ text: `-# ${due}` }] : [])] } : `${result}${due && ` (${due})`}`);
+    await this.#tell(postTo, card ? { ...card, parts: [...card.parts, ...(due ? [{ text: `-# ${due}` }] : [])] } : `${result}${due && ` (${due})`}`, channelId);
     this.#finish(schedule, String(this.#now()));
   }
 
-  #tell(postTo: PostTo, message: Reply): Promise<void> {
-    return postTo === "here" ? this.#options.post(message) : this.#options.alert(message, postTo === "ping");
+  #tell(postTo: PostTo, message: Reply, channelId?: string): Promise<void> {
+    return postTo === "here" ? this.#options.post(message, channelId) : this.#options.alert(message, postTo === "ping");
   }
 
   /** It was cancelled, or this hub no longer acts. */
@@ -193,7 +193,7 @@ export class Scheduler {
 
   async #research(schedule: Schedule, work: Extract<Work, { kind: "research" }>, signal: AbortSignal): Promise<void> {
     const { store, research, mayComplain } = this.#options;
-    const tell = (text: string) => this.#tell(work.postTo ?? "alerts", text);
+    const tell = (text: string) => this.#tell(work.postTo ?? "alerts", text, work.channelId);
     const gone = () => this.#gone(schedule, signal);
     if (gone()) return;
     let { result } = schedule;

@@ -16,6 +16,8 @@ export interface HubTask {
   branch: string | null;
   thread_id: string;
   status_id: string;
+  /** The channel its thread hangs from, if that isn't the main one. */
+  channel_id: string | null;
   last_seq: number;
   created_at: number;
   /** You asked for a stop that the host has not confirmed. */
@@ -116,6 +118,7 @@ const ADDED: [string, string, string][] = [
   ["tasks", "title", "TEXT"],
   ["tasks", "began", "INTEGER"],
   ["tasks", "note", "TEXT"],
+  ["tasks", "channel_id", "TEXT"],
   ["hosts", "standby", "INTEGER NOT NULL DEFAULT 0"],
   ["hosts", "address", "TEXT"],
 ];
@@ -126,13 +129,13 @@ export class HubStore {
     this.#db = openDatabase(path, SCHEMA, ADDED);
   }
 
-  add(task: Omit<HubTask, "state" | "branch" | "last_seq" | "created_at" | "stopping" | "question" | "pr" | "archived" | "scheduled" | "resumes" | "waits" | "nudged" | "ended" | "planning" | "builds_on" | "report" | "commits" | "behind" | "began" | "note"> & { scheduled?: string | undefined; planning?: boolean | undefined; builds_on?: string | undefined }): void {
+  add(task: Omit<HubTask, "state" | "branch" | "last_seq" | "created_at" | "stopping" | "question" | "pr" | "archived" | "scheduled" | "resumes" | "waits" | "nudged" | "ended" | "planning" | "builds_on" | "report" | "commits" | "behind" | "began" | "note" | "channel_id"> & { channel_id?: string | undefined; scheduled?: string | undefined; planning?: boolean | undefined; builds_on?: string | undefined }): void {
     this.#db
       .prepare(
-        `INSERT INTO tasks (id, project, host, prompt, model, reasoning, state, thread_id, status_id, created_at, kind, review_of, scheduled, planning, builds_on, title)
-         VALUES (?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO tasks (id, project, host, prompt, model, reasoning, state, thread_id, status_id, created_at, kind, review_of, scheduled, planning, builds_on, title, channel_id)
+         VALUES (?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(task.id, task.project, task.host, task.prompt, task.model, task.reasoning, task.thread_id, task.status_id, Date.now(), task.kind, task.review_of, task.scheduled ?? null, Number(!!task.planning), task.builds_on ?? null, task.title);
+      .run(task.id, task.project, task.host, task.prompt, task.model, task.reasoning, task.thread_id, task.status_id, Date.now(), task.kind, task.review_of, task.scheduled ?? null, Number(!!task.planning), task.builds_on ?? null, task.title, task.channel_id ?? null);
   }
 
   get(id: string): HubTask | undefined {

@@ -248,7 +248,7 @@ export class Relay {
   delete(task: HubTask, begin: () => boolean): Promise<boolean> {
     return this.#inTurn(async () => {
       if (!begin()) return false;
-      await this.#chat.deleteThread(threadOf(task), task.status_id);
+      await this.#chat.deleteThread(threadOf(task), task.status_id, task.channel_id ?? undefined);
       return true;
     });
   }
@@ -274,7 +274,7 @@ export class Relay {
     if (task.review_of) return; // It speaks in the other task's thread, whose status isn't its own.
     const edit = () => {
       this.#timers.delete(task.id);
-      this.#queue(() => this.#chat.editStatus(task.status_id, this.status(task)));
+      this.#queue(() => this.#chat.editStatus(task.status_id, this.status(task), task.channel_id ?? undefined));
     };
     if (now) {
       clearTimeout(this.#timers.get(task.id));

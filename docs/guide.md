@@ -73,6 +73,13 @@ Without this, Cortana is offline whenever the hub's Mac is off or asleep. With i
 
 ## Use
 
+**In another channel too.** Add `GENERAL_CHANNEL_ID=...` to `.env`, or use `cortana discord --general ID`, on each Mac that may run the hub, then restart the hub.
+
+- **Mention it to call it.** In that channel, Cortana reads only your messages with `@cortana` in them. Everything else, a reply to one of its messages included, is ignored. So are voice messages, since they can't mention anyone.
+- **Answers stay there,** and so do the threads of tasks you ask for, and research. In a task's thread you write as usual, without the mention.
+- **It is one conversation.** What you say in either channel counts in both. Anyone who can see the channel can read the answers, but only you can call Cortana.
+- **Commands** work only in Cortana's own channel and in task threads. What it says by itself, such as alerts, never goes to the general channel.
+
 **Just write in Cortana's channel.** For example:
 
 - "fix the typo in the scratch readme"
