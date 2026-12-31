@@ -1,13 +1,18 @@
 import type { AgentUsage } from "../protocol.ts";
 import { threadOf, type HubTask } from "../store/hub-store.ts";
-import type { ListCard, ListPart } from "./chat.ts";
+import type { Link } from "../store/chain-store.ts";
+import { CANCEL, type ListCard, type ListPart } from "./chat.ts";
 import { iconOf } from "./relay.ts";
+import { SCHEDULE_ICONS, type Planned } from "./scheduler.ts";
 import { clip, plain } from "./text.ts";
+import { clock } from "./times.ts";
 
 /** From here on, it matters when a plan's limit resets. */
 export const NEARLY_USED = 80;
 /** About as wide as a card on a phone. More would wrap there. */
 const BLOCKS = 16;
+/** Discord takes 40 parts and 4,000 characters in a card, and each button takes 3 parts. */
+const MAX_BUTTONS = 8;
 /** More tasks than this in one group are only counted. */
 const MAX_SHOWN = 10;
 
@@ -89,4 +94,35 @@ function group(title: string, tasks: HubTask[]): ListPart[] {
   const more = tasks.length - MAX_SHOWN;
   const lines = tasks.slice(0, MAX_SHOWN).map((task) => `${iconOf(task)} <#${threadOf(task)}> · ${plain(clip(task.project, 40))} · ${task.review_of ? "review · " : ""}\`${task.id}\``);
   return ["line", { text: [`**${title}**`, ...lines, ...(more > 0 ? [`and ${more} more`] : [])].join("\n") }];
+}
+
+/** What is planned, and what waits for other work. `note` says what a button just did. */
+export function schedulesCard(planned: Planned[], links: (Link & { afterTitle: string })[], note = "", now = Date.now()): ListCard {
+  const news: ListPart[] = note ? [{ text: `-# ${note}` }] : [];
+  const total = planned.length + links.length;
+  if (!total) return { parts: [...news, { text: "Nothing is scheduled." }] };
+  const capital = (text: string) => `${text[0]!.toUpperCase()}${text.slice(1)}`;
+  const timed = planned.map(({ id, title, work, repeat, due, running }) => ({
+    id,
+    title: `${SCHEDULE_ICONS[work.kind]} **${plain(clip(title, 60))}**`,
+    when: running ? "Running now" : repeat ? `${capital(repeat)} · next ${clock(due, now)}` : capital(clock(due, now)),
+  }));
+  const chained = links.map(({ id, title, work, afterTitle }) => ({ id, title: `${SCHEDULE_ICONS[work.kind]} **${plain(clip(title, 60))}**`, when: `After ${plain(clip(afterTitle, 40))}` }));
+  // Both groups get some of the buttons.
+  const forTimed = Math.min(timed.length, MAX_BUTTONS - Math.min(chained.length, MAX_BUTTONS / 2));
+  const rows = (all: typeof timed, buttons: number): ListPart[] => {
+    const rest = all.length - buttons;
+    return [
+      ...all.slice(0, buttons).map(({ id, title, when }): ListPart => ({ text: `${title}\n-# ${when} · ${id}`, button: { label: "Cancel", id: `${CANCEL}${id}` } })),
+      ...(rest > 0 ? [{ text: `-# And ${rest} more` }] : []),
+    ];
+  };
+  return {
+    parts: [
+      { text: `📅 **Planned: ${total}**` },
+      ...news,
+      ...(timed.length ? ["line" as const, ...rows(timed, forTimed)] : []),
+      ...(chained.length ? ["line" as const, { text: "**After other work**" }, ...rows(chained, Math.min(chained.length, MAX_BUTTONS - forTimed))] : []),
+    ],
+  };
 }

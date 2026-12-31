@@ -170,6 +170,10 @@ export class Chain {
     });
   }
 
+  all(): Link[] {
+    return this.#options.store.all();
+  }
+
   list(): string[] {
     return this.#options.store.all().map(({ id, after, title, work }) => `\`${id}\` ${work.kind === "task" ? "🛠️" : "🔎"} ${plain(title)} · starts after \`${after}\``);
   }

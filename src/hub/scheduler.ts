@@ -41,6 +41,9 @@ export interface SchedulerOptions {
   now?(): number;
 }
 
+/** `running` says that it is being done right now. */
+export type Planned = Schedule & { running: boolean };
+
 /** Does things later: reminders, research and tasks. What is due stays saved until it is done. */
 export class Scheduler {
   readonly #options: SchedulerOptions;
@@ -99,6 +102,11 @@ export class Scheduler {
 
   list(): string[] {
     return this.#options.store.all().map((schedule) => line(schedule, this.#running.has(schedule.id)));
+  }
+
+  /** Everything that is planned, the next first. */
+  all(): Planned[] {
+    return this.#options.store.all().map((schedule) => ({ ...schedule, running: this.#running.has(schedule.id) }));
   }
 
   /** What is planned until then, except for briefs, which show this. */

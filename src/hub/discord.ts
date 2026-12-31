@@ -21,7 +21,7 @@ import {
 import { MODEL_NAMES } from "../agents/profiles.ts";
 import type { DiscordPlace } from "../config.ts";
 import { BRAIN_MODELS } from "./brain.ts";
-import { CLEAR, DISMISS, LONG_ANSWER, NotAllowed, type Button, type ButtonPress, type Call, type CallEvents, type Chat, type Room, type Command, type Extras, type ListCard, type Message, type Reply, type Said, type StatusCard } from "./chat.ts";
+import { changesList, DISMISS, LONG_ANSWER, NotAllowed, type Button, type ButtonPress, type Call, type CallEvents, type Chat, type Room, type Command, type Extras, type ListCard, type Message, type Reply, type Said, type StatusCard } from "./chat.ts";
 import { findVoice, joinCall, watchArrivals } from "./discord-voice.ts";
 import { DISCORD_LIMIT, clip, split } from "./text.ts";
 
@@ -188,7 +188,7 @@ export class DiscordChat implements Chat {
       if (!interaction.isButton()) return;
       const { customId: id, message, user, guildId } = interaction;
       const press = () => handler({ id, messageId: message.id, userId: user.id, guildId });
-      void (id === DISMISS || id.startsWith(CLEAR) ? this.#inPlace(interaction, press) : this.#answer(interaction, press));
+      void (id === DISMISS || changesList(id) ? this.#inPlace(interaction, press) : this.#answer(interaction, press));
     });
   }
 

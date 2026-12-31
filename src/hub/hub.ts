@@ -12,14 +12,14 @@ import { Brain, BRAIN_MODELS, type BrainOptions, type Heard } from "./brain.ts";
 import { writeBrief } from "./brief.ts";
 import { Cards } from "./cards.ts";
 import { Chain, follow, type Before } from "./chain.ts";
-import { CLEAR, DISMISS, NotAllowed, type ButtonPress, type Chat, type Command, type ListCard, type Message, type Reply, type Room, type Said } from "./chat.ts";
+import { CANCEL, CLEAR, DISMISS, NotAllowed, type ButtonPress, type Chat, type Command, type ListCard, type Message, type Reply, type Room, type Said } from "./chat.ts";
 import { chooseHost, findHost, type HostView } from "./choose-host.ts";
 import { Enrolment } from "./enrolment.ts";
 import { Listener } from "./listener.ts";
 import { MAX_FACTS, Memory } from "./memory.ts";
 import { spoken } from "./names.ts";
 import { Notices } from "./notices.ts";
-import { statusCard, usageCard, type HostUsage } from "./lists.ts";
+import { schedulesCard, statusCard, usageCard, type HostUsage } from "./lists.ts";
 import { moment, planReady, Relay, type Ending } from "./relay.ts";
 import { researcher } from "./research.ts";
 import { Scheduler } from "./scheduler.ts";
@@ -424,7 +424,7 @@ export class Hub {
       case "brain":
         return this.#changeBrain(command.options);
       case "schedules":
-        return command.options.cancel ? this.#cancel(command.options.cancel) : [...this.#scheduler.list(), ...this.#chain.list()].join("\n") || "Nothing is scheduled.";
+        return command.options.cancel ? this.#cancel(command.options.cancel) : this.#planned();
       case "waiting":
         return command.options.clear ? this.#waitingOnYou.clear(command.options.clear.split(/[\s,&]+/)) : this.#waitingOnYou.card();
       case "brief":
@@ -475,6 +475,17 @@ export class Hub {
       note: follow(about, report, where),
       ...(same && earlier.branch ? { on: earlier.id } : {}),
     });
+  }
+
+  #planned(note?: string): ListCard {
+    const planned = this.#scheduler.all();
+    const links = this.#chain.all();
+    const redact = redactor(this.#options.secrets);
+    const titled = (id: string) => {
+      const task = this.#store.get(id);
+      return redact(task?.title ?? task?.prompt ?? [...links, ...planned].find((each) => each.id === id)?.title ?? this.#links.finding(id)?.title ?? id);
+    };
+    return schedulesCard(planned, links.map((link) => ({ ...link, afterTitle: titled(link.after) })), note);
   }
 
   #cancel(id: string): string {
@@ -551,6 +562,7 @@ export class Hub {
       return "";
     }
     if (press.id.startsWith(CLEAR)) return this.#waitingOnYou.press(press.id.slice(CLEAR.length));
+    if (press.id.startsWith(CANCEL)) return this.#planned(this.#cancel(press.id.slice(CANCEL.length)));
     const [, does, taskId] = /^(stop|resume):(\w+)$/.exec(press.id) ?? [];
     if (does) return this.#pressStatus(does, taskId!, press.messageId);
     const action = this.#store.action(press.id, press.messageId);

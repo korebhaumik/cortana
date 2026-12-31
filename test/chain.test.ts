@@ -43,7 +43,7 @@ describe("chains", { concurrency: 4 }, () => {
     await until(() => chat.status().includes("**Now** · waiting"), "the first task to run");
     const id = waiting(await chat.command("task", { project: "demo", prompt: "WRITE b.txt", after: idOf(chat) }));
     const last = waiting(await chat.command("task", { project: "demo", prompt: "WRITE c.txt", after: id }));
-    assert.match(await chat.command("schedules"), new RegExp(`\`${id}\`.*starts after \`${idOf(chat)}\`\n\`${last}\`.*starts after \`${id}\``));
+    assert.match(await chat.command("schedules"), new RegExp(`Planned: 2\\*\\*\n\\*\\*After other work\\*\\*\n🛠️ \\*\\*WRITE b\\.txt\\*\\*\n-# After WRITE a\\.txt PAUSE · ${id}\n🛠️ \\*\\*WRITE c\\.txt\\*\\*\n-# After WRITE b\\.txt · ${last}$`));
     assert.equal(chat.threads.size, 1);
     await chat.reply("thread-1", "go on");
     await until(() => chat.threads.size === 3, () => chat.said());
@@ -89,7 +89,11 @@ describe("chains", { concurrency: 4 }, () => {
     await until(() => chat.status().includes("**Now** · waiting"), "the first task");
     const id = waiting(await chat.command("task", { project: "demo", prompt: "WRITE b.txt", after: idOf(chat) }));
     waiting(await chat.command("task", { project: "demo", prompt: "WRITE c.txt", after: id }));
-    assert.match(await chat.command("schedules", { cancel: id }), /Cancelled: WRITE b\.txt, WRITE c\.txt/);
+    await chat.command("schedules");
+    const [cancel] = chat.listButtons;
+    assert.match(await chat.pressListed(cancel!, { userId: "stranger" }), /someone else/);
+    assert.equal(await chat.pressListed(cancel!), "-# Cancelled: WRITE b\\.txt, WRITE c\\.txt\nNothing is scheduled.".replaceAll("\\", ""));
+    assert.match(await chat.pressListed(cancel!), /no schedule with that ID/);
     assert.match(await chat.command("task", { project: "demo", prompt: "x", after: "nope" }), /no task or research `nope`/);
     await chat.reply("thread-1", "go on");
     await finished(chat);

@@ -291,12 +291,12 @@ describe("schedules in the hub", { concurrency: 4 }, () => {
     await until(() => chat.alerts.length === 1, "the reminder");
     assert.equal(chat.alerts[0], "🔔 ⏰ Stretch. The key is [hidden]");
     const id = /`(\w{6})`/.exec(await ask("remind", { text: "Renew the passport", at: later(), repeat: "monthly" }))![1]!;
-    assert.match(await chat.command("schedules"), new RegExp(`\`${id}\` ⏰ Renew the passport · monthly, next`));
+    assert.match(await chat.command("schedules"), new RegExp(`Planned: 1\\*\\*\n⏰ \\*\\*Renew the passport\\*\\*\n-# Monthly · next \\w+ \\d\\d:\\d\\d · ${id}$`));
     // A key at the cut must not stay half visible.
-    await ask("remind", { text: `${"x ".repeat(42)}sk-abcdefghijklmnopqrstuvwx`, at: later() });
+    await ask("remind", { text: `${"x ".repeat(24)}sk-abcdefghijklmnopqrstuvwx`, at: later() });
     const listed = await chat.command("schedules");
     assert.ok(listed.includes("hidden") && !listed.includes("sk-a"), listed);
-    await chat.command("schedules", { cancel: /`(\w{6})` ⏰ x/.exec(listed)![1]! });
+    await chat.command("schedules", { cancel: /⏰ \*\*x [^]*? · (\w{6})$/m.exec(listed)![1]! });
     assert.match(await ask("cancel_schedule", { id }), /Cancelled: Renew the passport/);
     assert.equal(await chat.command("schedules"), "Nothing is scheduled.");
     assert.match(await ask("remind", { text: "x", at: "later" }), /isn't a time/);
