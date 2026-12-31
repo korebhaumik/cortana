@@ -159,7 +159,11 @@ export class FakeChat implements Chat {
     if (this.refusesAlerts) throw new Error("Discord is down");
     this.alerts.push(`${notify ? "🔔 " : ""}${wordsOf(message)}`);
   }
-  async typing() {}
+  /** Where Cortana showed that it is writing, each time it did. */
+  typed: string[] = [];
+  async typing(threadId = "main") {
+    this.typed.push(threadId);
+  }
   files: TextFile[] = [];
   /** Pictures and other files that aren't text. */
   pictures: BinaryFile[] = [];

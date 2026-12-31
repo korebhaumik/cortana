@@ -59,6 +59,8 @@ export interface HubOptions {
   checkAdapterMs?: number;
   log?(line: string): void;
   statusEveryMs?: number;
+  /** How often to show again that an agent is at work in its thread. */
+  typingEveryMs?: number;
   heartbeatMs?: number;
   /** How long a Mac may take to look up its usage. */
   usageMs?: number;
@@ -94,6 +96,7 @@ export class Hub {
   #offering = false;
   readonly #missing = new Map<string, NodeJS.Timeout>();
   #looking: NodeJS.Timeout | undefined;
+  #typing: NodeJS.Timeout | undefined;
   readonly #announced = new Set<string>();
   /** Questions about something you said that are still open. */
   readonly #unsure = new Set<string>();
@@ -231,6 +234,7 @@ export class Hub {
       await hub.#startBrain(options.brain);
       options.chat.onArrival((room) => void hub.#follow(room));
     }
+    hub.#typing = setInterval(() => hub.#showTyping(), options.typingEveryMs ?? 8000); // Discord hides it after 10 seconds.
     hub.#scheduler.start();
     hub.#waitingOnYou.start();
     hub.#chain.start();
@@ -270,6 +274,7 @@ export class Hub {
     this.#listener.leave();
     this.#notices.close();
     clearInterval(this.#looking);
+    clearInterval(this.#typing);
     this.#cards.close();
     for (const timer of this.#missing.values()) clearTimeout(timer);
     this.#link.pause();
@@ -1547,13 +1552,14 @@ export class Hub {
     const task = this.#store.byThread(message.channelId);
     if (!task) {
       if (!this.#brain || message.channelId !== this.#options.owner.channelId) return;
-      if (message.files.some(isRecording)) void this.#options.chat.typing().catch(() => {});
+      if (message.files.some(isRecording)) this.#type();
       const heard = await this.#listen(message, (text) => this.#post(text));
       if (heard && this.#mayAct() && (heard.text.trim() || heard.files.length)) this.#brain.hear(heard);
       return;
     }
     if (this.#deleting.has(threadTask(task))) return this.#post(`I was already deleting the thread of \`${threadTask(task)}\`, so I didn't pass on what you just wrote there.`);
     this.#store.setArchived(threadTask(task), false); // Writing in a thread opens it again.
+    if (message.files.some(isRecording)) this.#type(threadOf(task));
     const heard = await this.#listen(message, async (text) => this.#relay.say(task, text));
     if (!heard || !this.#mayAct()) return;
     const { files, transcripts = [] } = heard;
@@ -1662,6 +1668,17 @@ export class Hub {
     this.#offer(task, `\`${task.builds_on}\`, which this builds on, has new commits.`, [{ label: "Bring them in", kind: "merge" }]);
   }
 
+  #type(threadId?: string): void {
+    void this.#options.chat.typing(threadId).catch(() => {});
+  }
+
+  /** Shows which threads have an agent at work. One that waits for you or whose Mac is away isn't. */
+  #showTyping(): void {
+    if (!this.#mayAct()) return;
+    const working = this.#link.workers().flatMap((host) => this.#store.active(host)).filter(({ state, question }) => state === "running" && !question);
+    for (const threadId of new Set(working.map(threadOf))) this.#type(threadId); // A review shares its author's thread.
+  }
+
   /** False if the worker should keep it for the next hub. */
   #event(host: string, taskId: string, seq: number, event: TaskEvent): boolean {
     if (!this.#mayAct()) return false;
@@ -1708,6 +1725,7 @@ export class Hub {
     if (event.kind === "queued" && this.#store.reviewsOf(taskId).some(({ state }) => state === "running")) {
       this.#relay.say(task, "-# A review is running. To reach the reviewer now, start your message with `!`. To end it, write \"stop the review\".", true);
     }
+    if ((event.kind === "running" || event.kind === "answered") && task.state === "running" && !task.question) this.#type(threadOf(task));
     if (event.kind === "question") this.#question(task, event);
     if (event.kind === "waiting") this.#waiting(task, event);
     if (event.kind !== "finished") return;

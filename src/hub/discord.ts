@@ -332,8 +332,8 @@ export class DiscordChat implements Chat {
     await (await this.#channel()).send(message);
   }
 
-  async typing(): Promise<void> {
-    await (await this.#channel()).sendTyping();
+  async typing(threadId?: string): Promise<void> {
+    await (threadId ? await this.#thread(threadId) : await this.#channel()).sendTyping();
   }
 
   async sendCard(text: string, buttons: { id: string; label: string }[], threadId?: string, notify = false): Promise<string> {
