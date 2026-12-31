@@ -35,7 +35,7 @@ describe("adding and removing hosts", { concurrency: 4 }, () => {
     await env.worker.close();
     mini.start();
     let shown = "";
-    await until(() => (void list(chat).then((text) => (shown = text)), /⚪ \*\*air\*\* offline[\s\S]*🟢 \*\*mini\*\*/.test(shown)), "both hosts");
+    await until(() => (void list(chat).then((text) => (shown = text)), /⚪ \*\*air\*\*\n\*\*Offline\*\*[\s\S]*🟢 \*\*mini\*\*/.test(shown)), "both hosts");
     await chat.command("task", { project: "demo", prompt: "WRITE there.txt" });
     await until(() => chat.said().includes("✅"), "the task");
     assert.match(chat.status(), /demo on mini/);
@@ -175,7 +175,11 @@ describe("two Macs", { concurrency: 4 }, () => {
     assert.match(await chat.command("task", { project: "demo", prompt: "SAY hi" }), /on mini/);
     assert.match(await chat.command("hosts", { action: "pause", host: "mini" }), /no new tasks/);
     assert.match(await chat.command("task", { project: "demo", prompt: "SAY hi" }), /on air/);
-    await chat.command("hosts", { action: "resume", host: "mini" });
+    await list(chat);
+    const resume = chat.listButtons.find(({ label }) => label === "Resume")!;
+    assert.match(await chat.pressListed(resume, { userId: "stranger" }), /someone else/);
+    assert.match(await chat.pressListed(resume), /🟢 \*\*mini\*\*/);
+    assert.deepEqual(chat.listButtons.map(({ label }) => label), ["Pause", "Pause"]);
     assert.match(await chat.command("task", { project: "demo", prompt: "SAY hi" }), /on mini/);
   });
 

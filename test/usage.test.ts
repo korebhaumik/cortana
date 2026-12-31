@@ -90,7 +90,7 @@ describe("/usage", { concurrency: 4 }, () => {
       check: async (id) => ({ id, ready: id !== "codex", detail: id === "codex" ? "not signed in" : "signed in" }),
     });
     const { chat } = env;
-    await shows(chat, "agents", "codex"); // Its checks are in.
+    await shows(chat, "agents", "Codex"); // Its checks are in.
     const mini = env.secondMac();
     await mini.add({ agents: FAKE_AGENTS, usage: async (id) => ({ id, limits: [], problem: "not installed" }) });
     const shown = await chat.command("usage");

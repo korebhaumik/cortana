@@ -12,14 +12,14 @@ import { Brain, BRAIN_MODELS, type BrainOptions, type Heard } from "./brain.ts";
 import { writeBrief } from "./brief.ts";
 import { Cards } from "./cards.ts";
 import { Chain, follow, type Before } from "./chain.ts";
-import { CANCEL, CLEAR, DISMISS, NotAllowed, type ButtonPress, type Chat, type Command, type ListCard, type Message, type Reply, type Room, type Said } from "./chat.ts";
+import { CANCEL, CLEAR, DISMISS, NotAllowed, PAUSE, UNPAUSE, type ButtonPress, type Chat, type Command, type ListCard, type Message, type Reply, type Room, type Said } from "./chat.ts";
 import { chooseHost, findHost, type HostView } from "./choose-host.ts";
 import { Enrolment } from "./enrolment.ts";
 import { Listener } from "./listener.ts";
 import { MAX_FACTS, Memory } from "./memory.ts";
 import { spoken } from "./names.ts";
 import { Notices } from "./notices.ts";
-import { schedulesCard, statusCard, usageCard, type HostUsage } from "./lists.ts";
+import { agentName, agentsCard, hostsCard, schedulesCard, statusCard, usageCard, type HostUsage } from "./lists.ts";
 import { moment, planReady, Relay, type Ending } from "./relay.ts";
 import { researcher } from "./research.ts";
 import { Scheduler } from "./scheduler.ts";
@@ -563,6 +563,11 @@ export class Hub {
     }
     if (press.id.startsWith(CLEAR)) return this.#waitingOnYou.press(press.id.slice(CLEAR.length));
     if (press.id.startsWith(CANCEL)) return this.#planned(this.#cancel(press.id.slice(CANCEL.length)));
+    for (const start of [PAUSE, UNPAUSE]) {
+      if (!press.id.startsWith(start)) continue;
+      this.#store.setPaused(press.id.slice(start.length), start === PAUSE);
+      return this.#macs();
+    }
     const [, does, taskId] = /^(stop|resume):(\w+)$/.exec(press.id) ?? [];
     if (does) return this.#pressStatus(does, taskId!, press.messageId);
     const action = this.#store.action(press.id, press.messageId);
@@ -749,7 +754,7 @@ export class Hub {
 
   /** A plan is used up, which you may not notice until much later. */
   #waiting(task: HubTask, { agent, until }: Extract<TaskEvent, { kind: "waiting" }>): void {
-    const plan = `${plain(AGENT_NAMES[agent] ?? agent)}'s plan limit is used up`;
+    const plan = `${plain(agentName(agent))}'s plan limit is used up`;
     this.#relay.say(task, `⏸️ ${plan}, so ${task.review_of ? "the review" : "this"} waits until ${moment(until)}.`);
     this.#offerRetry(task);
     if (!task.scheduled) return;
@@ -813,15 +818,10 @@ export class Hub {
     ].join("\n");
   }
 
-  #agents(): string {
+  #agents(): Reply {
     const workers = this.#link.workers();
     if (!workers.length) return "No worker is connected.";
-    return workers
-      .map((host) => {
-        const agents = this.#link.condition(host)?.agents?.map((a) => `${a.ready ? "✅" : "❌"} ${a.id}: ${plain(a.detail)}`);
-        return [`**${plain(host)}**`, ...(agents ?? ["Still checking. Try again in a few seconds."])].join("\n");
-      })
-      .join("\n");
+    return agentsCard(workers.map((host) => ({ host, agents: this.#link.condition(host)?.agents })));
   }
 
   /** Asks each Mac, because each can be signed in to other accounts. */
@@ -829,7 +829,7 @@ export class Hub {
     return Promise.all(
       this.#link.workers().map(async (host) => ({
         host,
-        agents: (await this.#link.usage(host))?.map(({ id, ...rest }) => ({ ...rest, name: AGENT_NAMES[id] ?? id })),
+        agents: (await this.#link.usage(host))?.map(({ id, ...rest }) => ({ ...rest, name: agentName(id) })),
       })),
     );
   }
@@ -900,7 +900,16 @@ export class Hub {
     await this.#post(redact([`🧹 Removed ${done} on **${plain(host)}**.${shown.length > 1 ? " For the rest, use `/cleanup` again." : ""}`, ...keptLines(result.kept)].join("\n")));
   }
 
-  #hosts({ action, host = "", project = "" }: Command["options"]): string {
+  #macs(): ListCard {
+    return hostsCard(
+      this.#store.hosts().map(({ name, paused }) => {
+        const [hello, condition] = [this.#link.hello(name), this.#link.condition(name)];
+        return { name, online: !!hello, paused: !!paused, savingPower: !!condition?.savingPower, tasks: this.#store.active(name), places: hello?.maxTasks ?? 1, projects: hello?.projects ?? [], agents: condition?.agents };
+      }),
+    );
+  }
+
+  #hosts({ action, host = "", project = "" }: Command["options"]): Reply {
     if (action === "add") {
       const address = this.#options.address?.();
       if (!address) return "Tailscale is off on this Mac, so other hosts can't reach it. Turn it on and try again.";
@@ -921,25 +930,7 @@ export class Hub {
         ? `${plain(found.name)} gets no new tasks. What it already has carries on.`
         : `${plain(found.name)} takes tasks again.`;
     }
-    return this.#store
-      .hosts()
-      .map(({ name, paused }) => {
-        const hello = this.#link.hello(name);
-        const active = this.#store.active(name);
-        const running = active.filter((task) => task.state === "running").length;
-        const waiting = active.filter((task) => task.state === "waiting").length;
-        const queued = active.length - running - waiting;
-        const facts = [
-          ...(paused ? ["paused"] : []),
-          ...(this.#link.condition(name)?.savingPower ? ["on battery, so only if you name it"] : []),
-          ...(hello ? [`${running} of ${hello.maxTasks} running`] : []),
-          ...(queued ? [`${queued} queued`] : []),
-          ...(waiting ? [`${waiting} waiting for a plan limit`] : []),
-          ...(hello ? [`projects: ${code(hello.projects) || "none yet"}`] : []),
-        ];
-        return [`${hello ? "🟢" : "⚪"} **${plain(name)}**${hello ? "" : " offline"}`, ...facts].join(" · ");
-      })
-      .join("\n");
+    return this.#macs();
   }
 
   /** Revokes a host's key and cuts its connection. */
@@ -1793,7 +1784,6 @@ const HEADS_UP =
 const GO_AHEAD =
   /^(?:(?:ok|okay|yes|yep|yeah|sure|great|perfect|lgtm|looks good|sounds good)[\s,.!]+)*(?:please\s+)?(?:go ahead|go for it|build it|implement it|do it|proceed|approved|lgtm)(?:\s+(?:and|with)\s+(?:it|that|this|the plan|build it|implement it))?(?:[\s,.!]+(?:please|now|thanks|thank you))*[\s.!]*$/i;
 
-const AGENT_NAMES: Record<string, string> = { claude: "Claude", codex: "Codex", antigravity: "Antigravity" };
 
 /** The names Cortana knows each agent's models by. */
 const MODELS_OF: Record<string, string> = { claude: "opus/sonnet/haiku", codex: "sol", antigravity: "helium" };

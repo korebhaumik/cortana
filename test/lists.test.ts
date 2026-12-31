@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 import { writeBrief } from "../src/hub/brief.ts";
 import { layOutList } from "../src/hub/discord.ts";
-import { bar, fromNow, schedulesCard, statusCard, usageCard } from "../src/hub/lists.ts";
+import { agentsCard, bar, fromNow, hostsCard, schedulesCard, statusCard, usageCard } from "../src/hub/lists.ts";
 import { Waiting } from "../src/hub/waiting.ts";
 import { HubStore } from "../src/store/hub-store.ts";
 import { wordsOf } from "./helpers.ts";
@@ -85,6 +85,50 @@ describe("lists", () => {
     const buttons = full.parts.flatMap((part) => (part !== "line" && part.button && "id" in part.button ? [part.button.id] : []));
     assert.deepEqual([buttons.length, buttons[0], buttons[4]], [8, "cancel:a0", "cancel:b0"]);
     fits(full);
+  });
+
+  it("show each Mac, and what stops it from working", (t) => {
+    const tasks = store(t);
+    for (const id of ["runs", "queued", "waits"]) add(tasks, id);
+    tasks.setState("runs", "running");
+    const [runs, queued, waits] = ["runs", "queued", "waits"].map((id) => tasks.get(id)!);
+    const well = ["claude", "codex"].map((id) => ({ id, ready: true, detail: "signed in" }));
+    const mac = (name: string, more: object = {}) => ({ name, online: true, paused: false, savingPower: false, tasks: [], places: 2, projects: ["scratch", "catan"], agents: well, ...more });
+    const calm = hostsCard([mac("air")]);
+    assert.equal(calm.tone, "green");
+    assert.equal(wordsOf(calm), "🖥️ **Your Macs**\n-# Connected · nothing running\n🟢 **air**\n**Running** · 0 of 2\n**Projects** · scratch, catan\n**Agents** · all 2 ready");
+    const card = hostsCard([
+      mac("air", { tasks: [runs, queued], savingPower: true }),
+      mac("mini", { paused: true, projects: [], agents: [...well, { id: "opencode", ready: false, detail: "didn't answer its check" }, { id: "antigravity", ready: false, detail: "not installed" }] }),
+      mac("old", { online: false, tasks: [waits], agents: undefined }),
+    ]);
+    assert.equal(card.tone, "yellow");
+    assert.equal(
+      wordsOf(card),
+      "🖥️ **Your Macs**\n-# 2 of 3 connected · 1 task running\n🟢 **air**\n**On battery** · only used if you name it\n**Running** · 1 of 2 · 1 queued\n⚙️ <#runs>\n**Projects** · scratch, catan\n**Agents** · all 2 ready\n⏸️ **mini**\n**Paused** · gets no new tasks\n**Projects** · none yet\n**Agents** · ❌ OpenCode needs you\n⚪ **old**\n**Offline** · 1 task waits for it",
+    );
+    assert.deepEqual(card.parts.flatMap((part) => (part !== "line" && part.button && "id" in part.button ? [part.button.id] : [])), ["pause:air", "unpause:mini"]);
+    const busy = Array.from({ length: 5 }, () => ({ ...runs!, thread_id: "1234567890123456789" }));
+    fits(hostsCard(Array.from({ length: 20 }, (_, n) => mac(`${"m".repeat(60)}${n}`, { tasks: busy, paused: true, savingPower: true, projects: Array(30).fill("my_project_") }))));
+  });
+
+  it("show which agents are ready, and first what needs you", () => {
+    const now = Date.parse("2026-12-31T12:00:00Z");
+    const claude = { id: "claude", ready: true, detail: "signed in", expires: "2027-01-26T12:00:00Z" };
+    const signedOut = { id: "codex", ready: false, detail: "not signed in. On that Mac, run: codex login" };
+    const others = [{ id: "antigravity", ready: false, detail: "not installed" }, { id: "opencode", ready: true, detail: "installed; provider sign-ins aren't checked" }];
+    const one = agentsCard([{ host: "air", agents: [claude, signedOut, ...others] }], now);
+    assert.equal(one.tone, "red");
+    assert.equal(
+      wordsOf(one),
+      "🤖 **Agents**\n-# 1 needs you · 2 ready · air\n❌ **Codex** · not signed in\n-# Run this on that Mac:\n`codex login`\n✅ **Claude** · signed in until 26 January\n⚪ **Antigravity** · not installed\n✅ **OpenCode** · installed\n-# Its providers' sign-ins aren't checked",
+    );
+    const two = agentsCard([{ host: "air", agents: [claude] }, { host: "mini", agents: [{ ...claude, expires: "2027-01-03T12:00:00Z" }] }], now);
+    assert.equal(two.tone, "green");
+    assert.equal(wordsOf(two), "🤖 **Agents**\n-# All ready on 2 Macs\n**air**\n✅ **Claude** · signed in until 26 January\n**mini**\n⚠️ **Claude** · signed in until 3 January");
+    assert.match(wordsOf(agentsCard([{ host: "air", agents: undefined }])), /Still checking on air\nStill checking\. Try again/);
+    const broken = Array.from({ length: 4 }, () => ({ id: "x", ready: false, detail: "_".repeat(400) }));
+    fits(agentsCard(Array.from({ length: 12 }, () => ({ host: "m".repeat(60), agents: [...broken, claude] }))));
   });
 
   it("fit in one card however much waits on you", async (t) => {
