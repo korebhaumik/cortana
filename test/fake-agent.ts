@@ -104,7 +104,10 @@ acp
     const text = params.prompt.map((block) => (block.type === "text" ? block.text : "")).join("\n");
     if (text.includes("<instructions>")) instructions = text;
     if (text.includes("<earlier>")) writeFileSync(`${cwd}.told`, text); // For tests of work that follows on.
-    if (text.startsWith("Your session is about to be replaced")) await say("SUMMARY: we discussed apples");
+    if (text.startsWith("Your session is about to be replaced")) {
+      writeFileSync(`${cwd}.summarised`, text);
+      await say("SUMMARY: we discussed apples");
+    }
     /** Asks the way the real agents do: Claude names the tool in the request, Codex only in an earlier update. */
     const allowed = async (id: string, title: string, mcpTool?: string, builtIn = "Bash") => {
       const claude = kind === "claude";

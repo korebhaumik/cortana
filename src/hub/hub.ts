@@ -480,6 +480,7 @@ export class Hub {
         return this.#remembered();
       case "forget": {
         const result = this.#memory.forget(command.options.fact ?? "");
+        if ("forgot" in result) this.#brain?.refresh();
         return "forgot" in result ? `Forgot: ${plain(result.forgot)}` : result.problem;
       }
       default:

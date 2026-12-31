@@ -264,6 +264,34 @@ describe("Cortana", { concurrency: 4 }, () => {
     assert.match(await chat.command("brain", { model: "reset" }), /opus at medium/);
   });
 
+  it("carries a summary over when you remove a fact, without bringing the fact back", async (t) => {
+    const { chat, dir, sessions } = await withBrain(t);
+    writeFileSync(join(dir, "memory.md"), "- The board means tackle\n- Tea is best\n");
+    await ask(chat, "SAY one");
+    const before = sessions().length;
+    await chat.command("forget", { fact: "tackle" });
+    await until(() => sessions().length === before + 1, "the new session, before the next message");
+    const told = readFileSync(join(dir, "brain.summarised"), "utf8");
+    assert.match(told, /Leave them out[^]*- The board means tackle/);
+    assert.doesNotMatch(told, /Tea is best/);
+    const recalled = await ask(chat, "RECALL");
+    assert.match(recalled, /# Saved facts\n- Tea is best\n[^]*SUMMARY: we discussed apples/);
+    assert.doesNotMatch(recalled, /tackle/);
+  });
+
+  it("carries a summary over when you edit the facts by hand", async (t) => {
+    const { chat, dir, sessions } = await withBrain(t);
+    await ask(chat, "SAY one");
+    writeFileSync(join(dir, "memory.md"), "- The board means scratch\n");
+    assert.match(await ask(chat, "RECALL"), /- The board means scratch[^]*SUMMARY: we discussed apples/);
+    assert.equal(sessions().length, 2);
+
+    // A session that can't sum itself up doesn't stand in the way.
+    process.kill(sessions()[1].pid, "SIGKILL");
+    writeFileSync(join(dir, "memory.md"), "- The board means paper\n");
+    assert.match(await ask(chat, "RECALL"), /- The board means paper/);
+  });
+
   it("starts a clean session after a while, and carries a summary over", async (t) => {
     const { chat, sessions } = await withBrain(t, { turnsPerSession: 2 });
     await ask(chat, "SAY one");
