@@ -24,7 +24,7 @@ import { researcher } from "./research.ts";
 import { Scheduler } from "./scheduler.ts";
 import { Standbys } from "./standbys.ts";
 import { State } from "./state.ts";
-import { clip, plain, redactor, space, split, withoutLocalLinks } from "./text.ts";
+import { clip, closed, forDiscord, plain, redactor, space, split, withoutLocalLinks } from "./text.ts";
 import { writeTime } from "./times.ts";
 import type { TaskRequest, ToolHandlers, ToolInput } from "./tools.ts";
 import { Waiting } from "./waiting.ts";
@@ -636,7 +636,7 @@ export class Hub {
     const answer = (label: string, option?: number) => ({ label, kind: "answer", data: JSON.stringify({ questionId, option }) });
     this.#offer(
       task,
-      [`❓ ${clip(text, 900)}`, ...lines, ...(how ? [how] : [])].join("\n"),
+      [`❓ ${closed(clip(forDiscord(redactor(this.#options.secrets)(text)), 900))}`, ...lines, ...(how ? [how] : [])].join("\n"),
       [...shown.map(({ label }, n) => answer(label, n)), ...(shown.length ? [{ label: "Other", kind: "type" }] : []), answer("Dismiss")],
       true,
     );
@@ -1127,12 +1127,12 @@ export class Hub {
   }
 
   async #post(text: string): Promise<void> {
-    for (const part of split(text)) await this.#options.chat.post(part);
+    for (const part of split(forDiscord(text))) await this.#options.chat.post(part);
   }
 
   /** For what you didn't just ask about. It has a channel of its own, so you can mute either one. */
   async #alert(text: string, notify = false): Promise<void> {
-    const parts = split(redactor(this.#options.secrets)(text), 1900); // Leaves room for the ping.
+    const parts = split(forDiscord(redactor(this.#options.secrets)(text)), 1900); // Leaves room for the ping.
     for (const [n, part] of parts.entries()) await this.#options.chat.alert(part, notify && !n);
   }
 
@@ -1145,7 +1145,7 @@ export class Hub {
   #report(task: HubTask, state: FinalState, text: string): void {
     if (!task.scheduled) return;
     this.#store.setReported(task.id);
-    const summary = clip(redactor(this.#options.secrets)(withoutLocalLinks(text)), 600);
+    const summary = closed(clip(forDiscord(redactor(this.#options.secrets)(withoutLocalLinks(text))), 600));
     const icon = state === "done" ? "✅" : "⚠️";
     this.#alert(`${icon} **${plain(task.scheduled)}** ${planReady({ ...task, state }) ? "has a plan for you" : `is ${state}`}, in <#${threadOf(task)}>${task.pr ? `, with a draft pull request: <${task.pr}>` : "."}\n${summary}`).catch(() =>
       this.#options.log?.("could not say how a scheduled task ended"),
