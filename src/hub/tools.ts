@@ -98,6 +98,10 @@ export const TOOLS = {
     description: "Joins a voice channel and listens to the user there until they leave. What they say arrives as messages. Only when the user asks for it.",
     input: z.object({ channel: z.string().optional().describe("The voice channel's name. Leave out for the one the user is in") }),
   },
+  take_notes: {
+    description: "For when the user wants to think out loud in the voice channel. While notes are taken, what they say there isn't answered or acted on. It arrives as one message once they are done.",
+    input: z.object({ action: z.enum(["start", "finish", "drop"]).describe("finish when they say that they are done, drop to throw the notes away") }),
+  },
   leave_voice: { description: "Leaves the voice channel and stops listening.", input: z.object({}) },
   remember: {
     description: "Saves one lasting fact.",

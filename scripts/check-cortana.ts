@@ -78,6 +78,7 @@ const CASES: Case[] = [
   { say: "send me a morning brief every weekday at 7:30", wrong: only("brief 2026-12-31T07:30 weekdays") },
   { say: "give me a brief of where everything stands", wrong: only("brief now once") },
   { say: "come join me in the lounge voice channel", wrong: only("join_voice lounge") },
+  { say: "let me think out loud for a bit, don't do anything yet", wrong: only("take_notes start") },
   { say: "hop into my voice call and listen", wrong: only("join_voice") },
   { say: "I don't need the dentist reminder any more", wrong: only("cancel_schedule c0ffee") },
   {
@@ -155,6 +156,7 @@ async function cortana(facts = "", problem?: string) {
       stop_task: noted("stop_task", "Stopping `d4e5f6`. I'll confirm in its thread."),
       archive_tasks: ({ tasks }) => (calls.push(`archive_tasks ${tasks.join(" ")}`), "Archived `a1b2c3`."),
       join_voice: ({ channel }) => (calls.push(["join_voice", ...(channel ? [channel.toLowerCase()] : [])].join(" ")), "Joined Lounge, and listening to the user there. I can't speak, so answers appear in this channel."),
+      take_notes: ({ action }) => (calls.push(`take_notes ${action}`), 'Taking notes. The user says "done" when they have finished, and the notes then arrive as one message.'),
       leave_voice: noted("leave_voice", "Left Lounge."),
       remember: ({ fact }) => (calls.push("remember"), memory.add(fact), `Saved: ${fact}`),
       forget: ({ fact }) => (calls.push("forget"), memory.forget(fact), `Forgot: ${fact}`),

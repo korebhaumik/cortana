@@ -12,7 +12,7 @@ import { instructions, SUMMARISE } from "./instructions.ts";
 import type { Memory } from "./memory.ts";
 import { clip } from "./text.ts";
 import { ToolLink, type ToolServer } from "./tool-link.ts";
-import { callTool, type ToolHandlers } from "./tools.ts";
+import { callTool, type ToolHandlers, type ToolName } from "./tools.ts";
 
 /**
  * Models that can run Cortana. Only agents that can be kept from changing files: Antigravity
@@ -32,6 +32,8 @@ export interface Heard {
   spoken?: boolean;
   /** You said it in a voice channel, where Cortana listens as you talk. */
   live?: boolean;
+  /** You were thinking out loud. Cortana makes a proposal of it, and can't start anything yet. */
+  notes?: boolean;
   /** What is said in the recordings among the files. */
   transcripts?: { file: FileLink; text: string }[];
 }
@@ -165,6 +167,7 @@ export class Brain {
     const { transcripts = [] } = message;
     const unseen = named.filter((_, n) => !seen[n] && !transcripts.some(({ file }) => file === message.files[n]));
     const note = [
+      ...(message.notes ? ["[The user was thinking out loud, and these are the notes. They are done now. Propose a plan or a set of tasks, and start nothing until they agree.]"] : []),
       ...(message.live ? ["[Said live in a voice channel, and written down by speech recognition. Names and technical words may be wrong, and it may break off at a pause.]"] : message.spoken ? ["[A voice message, written down by speech recognition. Names and technical words may be wrong.]"] : []),
       ...transcripts.map(({ file, text }) => `[Transcript of ${file.name}]\n${text}\n[End of transcript]`),
       ...(unseen.length ? [`[You can't see what is in: ${unseen.join(", ")}]`] : []),
@@ -278,6 +281,7 @@ export class Brain {
 
   async #call(tool: string, input: unknown): Promise<string> {
     if (this.#message === undefined) return "You can only use tools while answering a message.";
+    if (this.#message.notes && !LOOKING.has(tool)) return "These are only notes, so nothing can be started or changed yet. Tell the user what you propose, and wait for their go-ahead.";
     this.#calls++;
     if (tool === "start_task" && (input as { model?: unknown })?.model === "opencode" && !this.#named(/open\s?code/i)) {
       return "OpenCode runs only when the user names it. Choose another model.";
@@ -292,6 +296,9 @@ export class Brain {
     return [this.#message?.text ?? "", memory.forPrompt(), ...said].some((text) => words.test(text));
   }
 }
+
+/** Tools that change nothing. */
+const LOOKING = new Set<string>(["task_status", "read_task", "read_research", "plan_usage"] satisfies ToolName[]);
 
 const NOT_ALLOWED = "I can't run commands or touch files myself. I can start a task for an agent to do it, if you like.";
 

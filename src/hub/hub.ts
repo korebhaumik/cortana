@@ -1192,6 +1192,7 @@ export class Hub {
       stop_task: ({ task: id }) => this.#chain.cancel(id) ?? withTask(id, (task) => this.#stopTask(task)),
       archive_tasks: ({ tasks }) => this.#archive(tasks),
       join_voice: ({ channel }) => this.#listener.join(channel),
+      take_notes: ({ action }) => (action === "start" ? this.#listener.startNotes() : action === "finish" ? this.#listener.finishNotes() : this.#listener.dropNotes()),
       leave_voice: () => this.#listener.leave(),
       remember: ({ fact }) => {
         const result = this.#memory.add(fact);
@@ -1279,7 +1280,7 @@ export class Hub {
           agents?.join(", ") ?? "models still being checked",
         ].join("; ")}`;
       }),
-      ...(this.#listener.channel ? [`Voice: you are listening to the user in ${plain(this.#listener.channel)}`] : []),
+      ...(this.#listener.channel ? [`Voice: you are listening to the user in ${plain(this.#listener.channel)}${this.#listener.takesNotes ? ", and only taking notes while they think out loud" : ""}`] : []),
       "Tasks in progress:",
       ...(active.length ? active.map(describe) : ["none"]),
       ...(plans.length ? ["Plans that wait for the user's go-ahead:", ...plans.map(describe)] : []),

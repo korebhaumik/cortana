@@ -30,7 +30,7 @@ Discord ── hub ──────── WebSocket ──┬── worker (th
 | `src/hub/brain.ts`, `instructions.ts`, `tools.ts` | Cortana's own session, its standing instructions and its tools |
 | `src/hub/chat.ts`, `discord.ts` | What the hub needs from a chat, and Discord's version of it |
 | `src/hub/voice.ts`, `transcribe.swift` | Turns recordings into text, with the speech model of macOS |
-| `src/hub/listener.ts`, `discord-voice.ts`, `speech.ts` | Listening in a voice channel: what is passed on, the connection, and cutting speech into sentences |
+| `src/hub/listener.ts`, `spoken.ts`, `discord-voice.ts`, `speech.ts` | Listening in a voice channel: what is passed on, phrases it knows, the connection, and cutting speech into sentences |
 | `src/hub/scheduler.ts`, `times.ts`, `research.ts`, `brief.ts` | What happens later: reminders, research, tasks and briefs |
 | `src/hub/waiting.ts` | What needs you: questions, plans, failed tasks, pull requests and finished work |
 | `src/hub/relay.ts`, `cards.ts` | Task progress and answers in threads, and questions with buttons |
@@ -120,6 +120,7 @@ The hub turns speech into text before anything else sees a message, so Cortana's
 
 - **`listener.ts` decides what counts.** With other people there, only sentences with Cortana's name do. The rest is dropped without being shown, stored or logged.
 - **Sentences said during an answer wait together** and become one message. A turn is never cut off, because its tool calls may already have started something.
+- **Notes are proposals only.** `spoken.ts` recognises the phrases that start and end them, so that takes no model and works at once. Cortana's session gets finished notes as one message, and `brain.ts` refuses every tool that starts or changes something while it answers.
 - **A call keeps the hub busy,** so a planned handover waits for its end. The call isn't saved, so it doesn't survive a restart or a sudden failure.
 - **Discord doesn't document receiving audio.** `@discordjs/voice` does it anyway, including Discord's end-to-end encryption. A packet that can't be decrypted ends the stream, so the hub subscribes again.
 

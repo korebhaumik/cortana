@@ -6,6 +6,7 @@ import { pickRoom } from "../src/hub/discord-voice.ts";
 import type { HubOptions } from "../src/hub/hub.ts";
 import { Listener } from "../src/hub/listener.ts";
 import { oggFile, Sentences, SILENCE } from "../src/hub/speech.ts";
+import { finishes, startsNotes } from "../src/hub/spoken.ts";
 import { NoWords, transcriber, type Transcribe } from "../src/hub/voice.ts";
 import { FAKE_AGENTS, FakeChat, setUp, until } from "./helpers.ts";
 
@@ -153,6 +154,101 @@ describe("listening in a voice channel", { concurrency: 4 }, () => {
     each.leave();
     assert.match(await each.join(), /lost at once/);
     assert.equal(chat.call, undefined);
+  });
+});
+
+describe("thinking out loud", { concurrency: 4 }, () => {
+  it("only takes notes until you are done, then passes them on as one", async () => {
+    const { chat, heard, listener: each } = listener();
+    await each.join();
+    const say = (text: string) => chat.call!.heard(speech(text), false);
+    ["Okay, hear my plan.", "Saved filters for tackle.", "Start with the secret board. Done."].forEach(say);
+    await until(() => heard.length === 1, "the notes");
+    assert.equal(heard[0]!.text, "Okay, hear my plan.\nSaved filters for tackle.\nStart with the secret board.");
+    assert.equal(heard[0]!.notes, true);
+    assert.match(chat.posts[1]!, /only taking notes/);
+    assert.match(chat.posts[3]!, /^📝 Start with the \\\[hidden\\\] board/);
+    assert.equal(each.takesNotes, false);
+    say("What is running?");
+    await until(() => heard.length === 2, "the next message");
+    assert.equal(heard[1]!.notes, undefined);
+  });
+
+  it("needs the name only once when others are there", async () => {
+    const { chat, heard, listener: each } = listener();
+    await each.join();
+    for (const text of ["hear my plan", "Cortana, hear my plan", "a new board", "done"]) chat.call!.heard(speech(text), true);
+    await until(() => heard.length === 1, "the notes");
+    assert.equal(heard[0]!.text, "Cortana, hear my plan\na new board");
+  });
+
+  it("can drop the notes, and makes something of them if you just leave", async () => {
+    const { chat, heard, listener: each } = listener();
+    await each.join();
+    const { heard: say, ended } = chat.call!;
+    for (const text of ["hear me out", "bad idea", "drop the notes", "hear me out", "good idea"]) say(speech(text), false);
+    ended("you left");
+    await until(() => heard.length === 1, "the notes");
+    assert.equal(heard[0]!.text, "hear me out\ngood idea");
+    await until(() => !each.busy, "the end");
+  });
+
+  it("keeps what you said while Cortana was still switching", async () => {
+    const { chat, heard, state, listener: each } = listener();
+    assert.match(each.startNotes(), /not in a voice channel/);
+    await each.join();
+    let answered = () => {};
+    state.answer = () => new Promise((resolve) => (answered = resolve));
+    chat.call!.heard(speech("be my rubber duck"), false);
+    chat.call!.heard(speech("first thought"), false);
+    await until(() => chat.posts.length === 2, "what was heard");
+    each.startNotes(); // As its tool does.
+    answered();
+    chat.call!.heard(speech("second thought"), false);
+    chat.call!.heard(speech("done"), false);
+    await until(() => heard.length === 2, "the notes");
+    assert.equal(heard[1]!.text, "first thought\nsecond thought");
+    answered();
+  });
+
+  it("can't start anything from notes, only look", async (t) => {
+    const options: Partial<HubOptions> = { transcribe: read };
+    const env = await setUp(t, {}, undefined, options);
+    const { port } = env.hub;
+    await env.hub.close();
+    options.brain = { dir: join(env.dir, "brain"), socket: join(env.dir, "c.sock"), agents: FAKE_AGENTS };
+    env.hub = await env.startHub(port);
+    const { chat } = env;
+    const posted = (text: string) => until(() => chat.posts.some((post) => post.includes(text)), () => `${text} in ${JSON.stringify(chat.posts)}`);
+    await chat.reply("main", "TOOL join_voice {}");
+    await posted("Joined General");
+    const think = (text: string) => ["hear me out", text, "done"].forEach((each) => chat.call!.heard(speech(each), false));
+    think('TOOL remember {"fact":"from the notes"}');
+    await posted("only notes, so nothing can be started");
+    assert.doesNotMatch(await chat.command("memory"), /from the notes/);
+    think("TOOL task_status {}");
+    await posted("No tasks yet");
+    chat.call!.heard(speech('TOOL remember {"fact":"after a yes"}'), false);
+    await posted("Saved: after a yes");
+  });
+
+  it("knows how you start", () => {
+    for (const text of ["Hear my plan.", "Okay Cortana, listen to my idea", "I'm thinking about saved filters", "I’m thinking about a new board", "So, I've been thinking about search", "Let me think out loud for a bit", "I've got an idea for tackle", "Can you take some notes?", "I want you to hear out my new plan", "Hear me out"]) {
+      assert.ok(startsNotes(text), text);
+    }
+    for (const text of ["Go ahead with the plan", "What do you think about my plan?", "Did you hear about Bun?", "Tell the agent I'm thinking about it", "Plan the search first", "I have a question", "Stop the dark mode task"]) {
+      assert.ok(!startsNotes(text), text);
+    }
+  });
+
+  it("knows when you are done", () => {
+    assert.deepEqual(finishes("Done."), { words: "", end: "done" });
+    assert.deepEqual(finishes("Okay, I'm done, thanks"), { words: "", end: "done" });
+    assert.deepEqual(finishes("And a search box. That's it."), { words: "And a search box.", end: "done" });
+    assert.deepEqual(finishes("Okay, that’s the plan"), { words: "", end: "done" });
+    assert.deepEqual(finishes("Actually, drop the notes"), { words: "", end: "drop" });
+    assert.deepEqual(finishes("Drop the notes."), { words: "", end: "drop" });
+    for (const text of ["Once that's done we test it", "The board should show what is done", "I'm done with the old design", "Forget the old board"]) assert.deepEqual(finishes(text), { words: text });
   });
 });
 
