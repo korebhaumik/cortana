@@ -329,7 +329,7 @@ function footer(task: HubTask, { state, branch, commits, files, uncommitted, pr,
   const changed = commits || files.length ? `${count(commits, "commit")} · ${count(files.length, "file")} changed` : "nothing committed";
   return [
     ...(shortened ? [`Shortened. The full answer is in ${LONG_ANSWER}`] : []),
-    ...(planned && state === "done" ? ["Nothing is changed yet. Write here to change the plan."] : []),
+    ...(planned && state === "done" ? ["Nothing changes until you say so. Write here to change the plan."] : []),
     ...(task.kind === "review" && state === "done" ? [`Reviewed by ${plain(task.model)}, ${plain(task.reasoning)}`] : []),
     ...(branch && !planned
       ? [

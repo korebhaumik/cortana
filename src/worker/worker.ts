@@ -261,6 +261,9 @@ export class Worker {
       case "reasoning":
         this.#runner.setReasoning(message.taskId, message.level);
         break;
+      case "mode":
+        this.#runner.setMode(message.taskId, message.mode);
+        break;
       case "build":
         this.#runner.build(message.taskId, message.text ?? "");
         break;

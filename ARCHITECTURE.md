@@ -62,7 +62,9 @@ A message in a thread goes to that thread's task, also while a review of it runs
 
 A reply that is nothing but a wish for another reasoning level doesn't reach the agent either. The hub sends `reasoning`, as `/mode` does, and the worker saves the level. Each run resumes the session and applies the saved settings, so it counts from the next run on.
 
-A task that plans first runs steps 4 to 7 without the setup command, commits or a pull request, in the same read-only session as a review. Its worker keeps the `phase`, and only the hub's `build` message ends the planning. The hub sends that for the button, for Cortana's `build_plan`, or for a reply that is nothing but a go-ahead. The same session then goes on with write access.
+A task that plans first runs steps 4 to 7 without the setup command, commits or a pull request, in the same read-only session as a review. Its worker keeps the `phase`, and only the hub's `build` and `mode` messages end the planning. The hub sends that for the button, for Cortana's `build_plan`, or for a reply that is nothing but a go-ahead. The same session then goes on with write access.
+
+A `mode` message switches a task to planning or back. The worker saves it as `next_mode` and applies it when the next run starts, because a running session can't lose or gain its limits. The first message after a switch tells the session about it, and `built` keeps the setup command from running twice.
 
 Work for the project `personal` skips steps 4 and 6. It runs in `~/.cortana/personal`, a plain folder that every worker offers and all such tasks share, so it has no branch, diff, review or pull request.
 

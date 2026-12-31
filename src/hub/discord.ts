@@ -110,7 +110,8 @@ export const COMMANDS = [
   new SlashCommandBuilder()
     .setName("mode")
     .setDescription("Change how the agent in this thread works, from its next run on")
-    .addStringOption((o) => o.setName("reasoning").setDescription("How hard it thinks").setRequired(true).addChoices(...choices([...REASONING]))),
+    .addStringOption((o) => o.setName("reasoning").setDescription("How hard it thinks").addChoices(...choices([...REASONING])))
+    .addBooleanOption((o) => o.setName("plan").setDescription("On: only plan until you say so. Off: change files again")),
   new SlashCommandBuilder()
     .setName("stop")
     .setDescription("Stop a task")
