@@ -36,3 +36,15 @@ export function nextTime(first: Date, repeat: Repeat, after: number): number {
     if (next.getTime() > after) return next.getTime();
   }
 }
+
+/** A moment in everyday words, on the clock of the Mac that runs the hub, such as "tomorrow 08:00". */
+export function clock(at: number, now = Date.now()): string {
+  const [date, today] = [new Date(at), new Date(now)];
+  const time = writeTime(date).slice(-5);
+  const midnight = (day: Date) => new Date(day.getFullYear(), day.getMonth(), day.getDate()).getTime();
+  const days = Math.round((midnight(date) - midnight(today)) / (24 * HOUR)); // Rounded, since a change of the clocks makes a day longer or shorter.
+  const near = { "-1": "yesterday", 0: "today", 1: "tomorrow" }[days];
+  if (near) return `${near} ${time}`;
+  const form = days > 1 && days < 7 ? { weekday: "long" as const } : { day: "numeric" as const, month: "long" as const, ...(date.getFullYear() === today.getFullYear() ? {} : { year: "numeric" as const }) };
+  return `${date.toLocaleDateString("en-GB", form)} ${time}`;
+}

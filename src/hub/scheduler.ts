@@ -2,8 +2,9 @@ import { randomBytes } from "node:crypto";
 import type { PostTo, Schedule, ScheduleStore, Work } from "../store/schedule-store.ts";
 import type { Research } from "./research.ts";
 import type { TaskRequest } from "./tools.ts";
+import type { ListCard, Reply } from "./chat.ts";
 import { clip, plain } from "./text.ts";
-import { nextTime, parseTime, writeTime, type Repeat } from "./times.ts";
+import { clock, nextTime, parseTime, writeTime, type Repeat } from "./times.ts";
 
 const MINUTE = 60_000;
 const MAX_SCHEDULES = 50;
@@ -14,15 +15,15 @@ const MAX_FINDINGS = 8000;
 export interface SchedulerOptions {
   store: ScheduleStore;
   /** Posts in Cortana's own channel. Cortana's session doesn't see it. */
-  post(text: string): Promise<void>;
+  post(message: Reply): Promise<void>;
   /** Posts in the alerts channel. It can notify you. */
-  alert(text: string, notify?: boolean): Promise<void>;
+  alert(message: Reply, notify?: boolean): Promise<void>;
   /** Starts a coding task now. */
   startTask(start: TaskRequest, title: string, id?: string): Promise<{ started: boolean; text: string }>;
   /** Without it, there is no research. */
   research?: Research | undefined;
   /** Puts together what happened since then and what is next. */
-  brief(since: number): Promise<string>;
+  brief(since: number): Promise<ListCard>;
   /** Whether every Mac is connected, so that a brief can be complete. */
   allConnected(): boolean;
   redact(text: string): string;
@@ -101,8 +102,8 @@ export class Scheduler {
   }
 
   /** What is planned until then, except for briefs, which show this. */
-  until(time: number): string[] {
-    return this.#options.store.all().filter(({ due, work }) => due <= time && work.kind !== "brief").map((schedule) => line(schedule, this.#running.has(schedule.id)));
+  until(time: number): Schedule[] {
+    return this.#options.store.all().filter(({ due, work }) => due <= time && work.kind !== "brief");
   }
 
   /** Whether a brief comes at least every weekday. */
@@ -163,16 +164,18 @@ export class Scheduler {
     if (!allConnected() && this.#now() - since < Math.min(retryMs, 2 * MINUTE)) return;
     let { result } = schedule;
     if (result === null) {
-      result = await brief(schedule.last ? Number(schedule.last) : this.#now() - DAY);
+      result = JSON.stringify(await brief(schedule.last ? Number(schedule.last) : this.#now() - DAY));
       if (this.#gone(schedule, signal)) return;
       store.setResult(schedule.id, result);
     }
-    await this.#tell(postTo, `${result}${this.#lateness(schedule)}`);
+    const card = cardFrom(result);
+    const due = this.#late(schedule) ? `It was due ${clock(schedule.due, this.#now())}.` : "";
+    await this.#tell(postTo, card ? { ...card, parts: [...card.parts, ...(due ? [{ text: `-# ${due}` }] : [])] } : `${result}${due && ` (${due})`}`);
     this.#finish(schedule, String(this.#now()));
   }
 
-  #tell(postTo: PostTo, text: string): Promise<void> {
-    return postTo === "here" ? this.#options.post(text) : this.#options.alert(text, postTo === "ping");
+  #tell(postTo: PostTo, message: Reply): Promise<void> {
+    return postTo === "here" ? this.#options.post(message) : this.#options.alert(message, postTo === "ping");
   }
 
   /** It was cancelled, or this hub no longer acts. */
@@ -212,8 +215,12 @@ export class Scheduler {
     if (findings !== undefined || (!repeat && !started)) this.#options.ended?.(id, title, findings);
   }
 
-  #lateness({ due }: Schedule): string {
-    return this.#now() - due > 15 * MINUTE ? ` (It was due <t:${Math.round(due / 1000)}:f>.)` : "";
+  #late({ due }: Schedule): boolean {
+    return this.#now() - due > 15 * MINUTE;
+  }
+
+  #lateness(schedule: Schedule): string {
+    return this.#late(schedule) ? ` (It was due <t:${Math.round(schedule.due / 1000)}:f>.)` : "";
   }
 
   #now(): number {
@@ -227,11 +234,21 @@ const PLACES: Record<PostTo, string> = {
   ping: "The result goes to the alerts channel, with a ping.",
 };
 
-const ICONS = { reminder: "⏰", research: "🔎", task: "🛠️", brief: "☀️" };
+/** A brief that was saved. Undefined if it is still from when briefs were text. */
+function cardFrom(saved: string): ListCard | undefined {
+  try {
+    const card = JSON.parse(saved) as ListCard | null;
+    return Array.isArray(card?.parts) ? card : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export const SCHEDULE_ICONS = { reminder: "⏰", research: "🔎", task: "🛠️", brief: "☀️" };
 
 function line({ id, title, work, repeat, due }: Pick<Schedule, "id" | "title" | "work" | "repeat" | "due">, running = false): string {
   const time = `<t:${Math.round(due / 1000)}:f>`;
-  return `\`${id}\` ${ICONS[work.kind]} ${plain(title)} · ${running ? "running now" : repeat ? `${repeat}, next ${time}` : time}`;
+  return `\`${id}\` ${SCHEDULE_ICONS[work.kind]} ${plain(title)} · ${running ? "running now" : repeat ? `${repeat}, next ${time}` : time}`;
 }
 
 const reasonOf = (error: unknown) => (error instanceof Error ? error.message : "unknown error");
