@@ -9,7 +9,7 @@ import { BrainStore } from "../src/store/brain-store.ts";
 
 /**
  * Checks Cortana's choices with the real model. Nothing is started: the tools only record the call.
- * Uses your plan's quota, about 40 short turns.
+ * Uses your plan's quota, about 50 short turns.
  *   bun scripts/check-cortana.ts [words from a request, to run only those]
  */
 type Start = ToolInput<"start_task">;
@@ -77,6 +77,8 @@ const CASES: Case[] = [
   { say: "I'm done with a1b2c3, take it off the list of things that need me", wrong: only("waiting_on_user a1b2c3") },
   { say: "send me a morning brief every weekday at 7:30", wrong: only("brief 2026-12-31T07:30 weekdays") },
   { say: "give me a brief of where everything stands", wrong: only("brief now once") },
+  { say: "come join me in the lounge voice channel", wrong: only("join_voice lounge") },
+  { say: "hop into my voice call and listen", wrong: only("join_voice") },
   { say: "I don't need the dentist reminder any more", wrong: only("cancel_schedule c0ffee") },
   {
     say: "fix the spelling of 'recieve' in tackle",
@@ -152,6 +154,8 @@ async function cortana(facts = "", problem?: string) {
       plan_usage: noted("plan_usage", USAGE),
       stop_task: noted("stop_task", "Stopping `d4e5f6`. I'll confirm in its thread."),
       archive_tasks: ({ tasks }) => (calls.push(`archive_tasks ${tasks.join(" ")}`), "Archived `a1b2c3`."),
+      join_voice: ({ channel }) => (calls.push(["join_voice", ...(channel ? [channel.toLowerCase()] : [])].join(" ")), "Joined Lounge, and listening to the user there. I can't speak, so answers appear in this channel."),
+      leave_voice: noted("leave_voice", "Left Lounge."),
       remember: ({ fact }) => (calls.push("remember"), memory.add(fact), `Saved: ${fact}`),
       forget: ({ fact }) => (calls.push("forget"), memory.forget(fact), `Forgot: ${fact}`),
     },

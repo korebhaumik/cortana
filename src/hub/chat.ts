@@ -1,4 +1,5 @@
 import type { FileLink } from "../protocol.ts";
+import type { Recording } from "./voice.ts";
 
 export interface TextFile {
   name: string;
@@ -12,6 +13,19 @@ export const LONG_ANSWER = "answer.md";
 export interface Said {
   by: "user" | "agent";
   text: string;
+}
+
+/** A voice channel that Cortana is in. */
+export interface Call {
+  channel: string;
+  leave(): void;
+}
+
+export interface CallEvents {
+  /** You said something, up to a pause. `others` says whether more people are there. */
+  heard(speech: Recording, others: boolean): void;
+  /** The call is over. It has a reason unless Cortana was told to leave. */
+  ended(why?: string): void;
 }
 
 /** The bot lacks the permission for this. */
@@ -45,6 +59,8 @@ export interface Chat {
   /** Deletes a thread and the post it hangs from, for good. False if the thread was already gone. */
   deleteThread(threadId: string, messageId: string): Promise<boolean>;
   onButton(handler: (press: ButtonPress) => Promise<string>): void;
+  /** Joins a voice channel by its name, or the one you are in, and listens only to you. */
+  joinVoice(channel: string | undefined, events: CallEvents): Promise<Call | { problem: string }>;
 }
 
 export interface ButtonPress {

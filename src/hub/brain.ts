@@ -30,6 +30,8 @@ export interface Heard {
   files: FileLink[];
   /** You said it in a voice message, which was written down for you. */
   spoken?: boolean;
+  /** You said it in a voice channel, where Cortana listens as you talk. */
+  live?: boolean;
   /** What is said in the recordings among the files. */
   transcripts?: { file: FileLink; text: string }[];
 }
@@ -123,9 +125,9 @@ export class Brain {
     return id;
   }
 
-  /** Answers in the main channel, one message at a time. */
-  hear(message: Heard): void {
-    this.#add(() => this.#answer(message));
+  /** Answers in the main channel, one message at a time. Resolves once this one is dealt with. */
+  hear(message: Heard): Promise<void> {
+    return this.#add(() => this.#answer(message));
   }
 
   async close(): Promise<void> {
@@ -141,13 +143,13 @@ export class Brain {
     return this.#waiting > 0;
   }
 
-  #add(work: () => Promise<void>): void {
+  #add(work: () => Promise<void>): Promise<void> {
     this.#waiting++;
-    this.#queue = this.#queue.then(async () => {
+    return (this.#queue = this.#queue.then(async () => {
       if (!this.#closing) await work();
     }).catch((error: unknown) => {
       if (!this.#closing) this.#options.log(`Cortana: ${reasonOf(error)}`);
-    }).finally(() => this.#waiting--);
+    }).finally(() => void this.#waiting--));
   }
 
   async #answer(message: Heard): Promise<void> {
@@ -163,7 +165,7 @@ export class Brain {
     const { transcripts = [] } = message;
     const unseen = named.filter((_, n) => !seen[n] && !transcripts.some(({ file }) => file === message.files[n]));
     const note = [
-      ...(message.spoken ? ["[A voice message, written down by speech recognition. Names and technical words may be wrong.]"] : []),
+      ...(message.live ? ["[Said live in a voice channel, and written down by speech recognition. Names and technical words may be wrong, and it may break off at a pause.]"] : message.spoken ? ["[A voice message, written down by speech recognition. Names and technical words may be wrong.]"] : []),
       ...transcripts.map(({ file, text }) => `[Transcript of ${file.name}]\n${text}\n[End of transcript]`),
       ...(unseen.length ? [`[You can't see what is in: ${unseen.join(", ")}]`] : []),
     ].map((line) => `\n${line}`).join("");

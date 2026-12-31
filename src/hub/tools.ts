@@ -94,6 +94,11 @@ export const TOOLS = {
     description: "Closes the Discord threads of finished tasks. Branches and work are kept, and writing in a thread opens it again. Only when the user asks for it.",
     input: z.object({ tasks: z.array(z.string()).min(1).describe('Task IDs, or ["all"] for every finished task') }),
   },
+  join_voice: {
+    description: "Joins a voice channel and listens to the user there until they leave. What they say arrives as messages. Only when the user asks for it.",
+    input: z.object({ channel: z.string().optional().describe("The voice channel's name. Leave out for the one the user is in") }),
+  },
+  leave_voice: { description: "Leaves the voice channel and stops listening.", input: z.object({}) },
   remember: {
     description: "Saves one lasting fact.",
     input: z.object({ fact: z.string().describe(`One short sentence, under ${MAX_FACT_LENGTH} characters`) }),

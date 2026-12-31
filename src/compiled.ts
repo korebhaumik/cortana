@@ -155,6 +155,8 @@ export class Build {
       // What `withBun` does for plain Bun. A compiled program ignores those options.
       "--no-compile-autoload-dotenv",
       "--no-compile-autoload-bunfig",
+      // An optional part of the voice package, which only looks for it.
+      "--external=ffmpeg-static",
       `--metafile=${list}`,
       `--outfile=${file}`,
     ]);

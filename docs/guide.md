@@ -92,7 +92,7 @@ Cortana picks the model and the Mac, opens a thread, and gives its reason in one
 
 Sonnet and OpenCode run only when you name them.
 
-**Cortana's own session** runs in Claude Code on the hub's Mac, on Opus at medium reasoning, and uses your Claude plan. It can only start, message, stop and list tasks, read their threads, plan things for later, start web research, look up your plan usage and what needs you, and save facts. It starts a clean session after 40 messages or 6 idle hours and carries a short summary over. If it stops working, it tells you why and offers another model, and the commands below still work.
+**Cortana's own session** runs in Claude Code on the hub's Mac, on Opus at medium reasoning, and uses your Claude plan. It can only start, message, stop and list tasks, read their threads, plan things for later, start web research, look up your plan usage and what needs you, listen in a voice channel, and save facts. It starts a clean session after 40 messages or 6 idle hours and carries a short summary over. If it stops working, it tells you why and offers another model, and the commands below still work.
 
 **It reads a task's thread when it needs to,** such as when you ask how something went. It then sees the latest messages there, yours included, up to about 16,000 characters. Otherwise it only knows each task's state.
 
@@ -152,6 +152,14 @@ Things can repeat hourly, daily, on weekdays, weekly or monthly, in the local ti
 - It needs macOS 26 and Apple's command line tools (`xcode-select --install`) on that Mac. The first message takes a few seconds longer.
 - It listens for the language that Mac is set to. If macOS doesn't have the speech model for it yet, it downloads that once.
 - Names can be misheard. Cortana knows your projects and usually works out which one you mean, but an agent in a thread gets the words as they were heard.
+
+**Talking in a voice channel.** Say "join my voice channel" or "join General" in Cortana's channel. It then listens as you talk, and does what you say as if you had typed it. It can't speak, so what it heard and its answers appear in Cortana's channel.
+
+- **It acts at each pause** of about a second. What you add while it is still working on an answer goes to it as one message afterwards, so you can correct yourself.
+- **It hears only you.** What others say isn't recorded or written down. When someone else is in the channel, it acts only on sentences with "Cortana" in them, and doesn't show the rest.
+- **It asks first** before it stops a task, builds a plan, cancels something planned, archives threads or forgets a fact, because it may have misheard you. This is an instruction to its model, not a lock.
+- **It leaves** when you do, when you say so, or if you don't come within 5 minutes. A restart, or a sudden move of the hub to another Mac, also ends it, and you have to ask again. A planned move waits until the call is over.
+- **It needs** what voice messages need. The bot's role also needs the **Connect** permission. If it can't join, turn that on under Server Settings → Roles. Stage channels don't work.
 
 **Pictures and files.** Cortana can see pictures you send, so you can ask about a screenshot directly. Of a recording you attach, such as an `.mp3` or `.m4a`, it gets the words. For other files it only sees the name, and an agent has to open them. You can also refer to a file from an earlier message, such as "send that screenshot to the to-do task".
 
