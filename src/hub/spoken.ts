@@ -24,6 +24,15 @@ const BACK = new RegExp(
 );
 const SWITCH = new RegExp(`^${FILLER}(?:(?:can|could) you )?(?:(?:put|patch) me through|connect me (?:to|with)|switch me (?:over )?to)\\b`, "i");
 
+const MUTE = new RegExp(
+  `^${FILLER}(?:(?:can|could|will) you |you can |just )*(?:stop listening|pause listening|don't listen|mute(?: yourself)?|take a break|go to sleep)(?: to (?:me|us|this))?(?: for (?:a |an |one )?(?:bit|little|while|moment|minute|second|sec|now)| until i (?:say|call) your name)?(?:[\\s,]+(?:cortana|please|now|thanks|thank you))*[\\s.!?]*$`,
+  "i",
+);
+/** The name as you would call someone, at the start or the end of a sentence. */
+const CALL = new RegExp(String.raw`(?:^|[.!?…]\s+)(?:(?:hey|hi|ok|okay|so|alright|right|and)[\s,]+)*cortana\b(?!'s)[\s,.!?]*|[\s,]cortana[\s.!?]*$`, "i");
+/** All that is left of "Cortana, are you there?" means nothing more than the name. */
+const ONLY_WAKING = /^(?:(?:you can |please )?(?:start listening|listen|unmute(?: yourself)?|wake up|come back|i'm back|are you (?:there|listening|awake))(?: again| now)?)?[\s.!?]*$/i;
+
 const straight = (text: string) => text.replaceAll("’", "'");
 
 /** Whether you leave a task's agent to talk to Cortana again, with what you said before and after that. */
@@ -37,6 +46,20 @@ export function comesBack(said: string): { before: string; after: string } | und
 
 /** You want to talk to another task, which Cortana has to find. */
 export const switchesTask = (text: string) => SWITCH.test(straight(text));
+
+/** You want Cortana to ignore what comes next. */
+export const mutes = (text: string) => MUTE.test(straight(text));
+
+/** What you said along with Cortana's name, or undefined if you didn't call it. */
+export function calls(said: string): string | undefined {
+  const text = straight(said).trim();
+  // "Back to Cortana" has a meaning of its own, and has to stay whole.
+  if (comesBack(text)) return text;
+  const found = CALL.exec(text);
+  if (!found) return undefined;
+  const rest = text.slice(found.index + found[0].length).trim() || text.slice(0, found.index).replace(/[\s,]+$/, "");
+  return ONLY_WAKING.test(rest) ? "" : rest;
+}
 
 /** You are about to think out loud. */
 export const startsNotes = (text: string) => THINKING.test(straight(text));

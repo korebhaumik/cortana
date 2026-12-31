@@ -161,6 +161,10 @@ Things can repeat hourly, daily, on weekdays, weekly or monthly, in the local ti
 - **It leaves** when you do, when you say so, or if you don't come within 5 minutes. A restart, or a sudden move of the hub to another Mac, also ends it, and you have to ask again. A planned move waits until the call is over.
 - **It needs** what voice messages need. The bot's role also needs the **Connect** permission. If it can't join, turn that on under Server Settings → Roles. Stage channels don't work.
 
+**Muting it by voice.** Say "stop listening", "mute yourself" or "take a break", and Cortana stays in the call but ignores you. "Cortana" at the start or end of a sentence wakes it, and you can go on in the same breath: "Cortana, what's running?". While you take notes or talk to a task, say "Cortana, stop listening", so that it knows you mean it. Both carry on once you wake it.
+
+Your Mac still turns what you say into text while it's muted, only to notice the name. The rest is dropped and not shown.
+
 **Thinking out loud.** In a voice channel, start with something like "hear my plan", "hear me out", "I'm thinking about ..." or "take notes". Cortana then only writes down what you say, however long you pause. Say "done" or "that's it" on its own when you've finished. It answers with a plan or a set of tasks, and starts nothing until you agree.
 
 - **To throw the notes away,** say "drop the notes". If you leave the channel without saying "done", it makes a proposal of what it has.

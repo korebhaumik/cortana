@@ -6,7 +6,7 @@ import { pickRoom } from "../src/hub/discord-voice.ts";
 import type { HubOptions } from "../src/hub/hub.ts";
 import { Listener } from "../src/hub/listener.ts";
 import { oggFile, Sentences, SILENCE } from "../src/hub/speech.ts";
-import { comesBack, finishes, startsNotes, switchesTask } from "../src/hub/spoken.ts";
+import { calls, comesBack, finishes, mutes, startsNotes, switchesTask } from "../src/hub/spoken.ts";
 import { NoWords, transcriber, type Transcribe } from "../src/hub/voice.ts";
 import { connected, FAKE_AGENTS, FakeChat, setUp, until } from "./helpers.ts";
 
@@ -358,6 +358,62 @@ describe("talking to one task", { concurrency: 4 }, () => {
     for (const text of ["I'll get back to Cortana later", "Change the name back to Cortana", "Go back to the old header"]) assert.equal(comesBack(text), undefined, text);
     for (const text of ["Put me through to the export task", "Okay, can you connect me with dark mode?", "Switch me over to the other one"]) assert.ok(switchesTask(text), text);
     for (const text of ["Put the button through a review", "Connect the form to the API", "Switch to blue"]) assert.ok(!switchesTask(text), text);
+  });
+});
+
+describe("muting by voice", { concurrency: 4 }, () => {
+  it("ignores you until you say its name, and shows nothing of it", async () => {
+    const { chat, heard, listener: each } = listener();
+    assert.match(each.mute(true), /not in a voice channel/);
+    await each.join();
+    for (const text of ["Stop listening for a bit.", "my private call", "I asked Cortana about it", "Hey Cortana, what's running?", "thanks"]) chat.call!.heard(speech(text), false);
+    await until(() => heard.map(({ text }) => text).join().includes("thanks"), "the rest");
+    assert.equal(heard.map(({ text }) => text).join("\n"), "what's running?\nthanks");
+    assert.match(chat.posts[0]!, /stopped listening/);
+    assert.match(chat.posts[1]!, /listening again\.$/);
+    assert.equal(chat.posts.length, 4);
+  });
+
+  it("wakes for the name alone, also with others there", async () => {
+    const { chat, heard, listener: each } = listener();
+    await each.join();
+    for (const text of ["mute yourself", "Cortana, mute yourself", "Cortana?", "chatting", "Cortana, stop listening", "Cortana, what's next?"]) chat.call!.heard(speech(text), true);
+    await until(() => heard.length === 1, "the question");
+    assert.equal(heard[0]!.text, "what's next?");
+    assert.equal(each.muted, false);
+  });
+
+  it("goes on with notes and with a task where you left off", async () => {
+    const { chat, heard, told, listener: each } = listener();
+    await each.join();
+    const say = (...all: string[]) => all.forEach((text) => chat.call!.heard(speech(text), false));
+    say("hear me out", "mute the button", "stop listening", "Cortana, stop listening", "secret", "Cortana, are you there?", "last thought", "done");
+    await until(() => heard.length === 1, "the notes");
+    assert.equal(heard[0]!.text, "hear me out\nmute the button\nstop listening\nlast thought");
+    each.connect("aaaaaa");
+    say("Cortana, take a break", "secret", "Cortana, use blue", "Cortana, stop listening", "back to Cortana, what's running?");
+    await until(() => heard.length === 2, "the question");
+    assert.deepEqual(told, ["aaaaaa: use blue"]);
+    assert.equal(heard[1]!.text, "what's running?");
+  });
+
+  it("listens again in the next call", async () => {
+    const { chat, listener: each } = listener();
+    await each.join();
+    each.mute(true);
+    chat.call!.ended("you left");
+    await until(() => !each.muted, "the end");
+  });
+
+  it("knows the words for it", () => {
+    for (const text of ["Stop listening.", "Cortana, stop listening for a bit", "Okay, you can take a break now, thanks", "Could you mute yourself, please?", "Don't listen to this for a minute", "Stop listening until I say your name"]) assert.ok(mutes(text), text);
+    for (const text of ["Stop listening to the event bus", "Mute the button", "Don't listen on port 80", "Stop the task"]) assert.ok(!mutes(text), text);
+    assert.equal(calls("Are you there, Cortana?"), "");
+    assert.equal(calls("Cortana."), "");
+    assert.equal(calls("That's settled. Okay Cortana, start it"), "start it");
+    assert.equal(calls("What's running, Cortana?"), "What's running");
+    assert.equal(calls("Cortana's voice is fine"), undefined);
+    assert.equal(calls("I told Cortana to stop"), undefined);
   });
 });
 
