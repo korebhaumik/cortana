@@ -17,7 +17,7 @@ export interface OpenSession {
   /** Lets it search and read the web, and nothing else. Only Claude Code can be limited like this. */
   web?: boolean;
   /** Turns a coding agent into one that can only use the tools of one server. */
-  only?: { instructions: string; server: acp.McpServerStdio };
+  only?: { instructions: string; background: string; server: acp.McpServerStdio };
 }
 
 /** One agent process holding one conversation. */
@@ -29,7 +29,7 @@ export class AgentSession {
   readonly canSteer: boolean;
   readonly #process: AgentProcess;
   readonly #ctx: acp.ClientContext;
-  /** Instructions the agent couldn't take as a system prompt, to go with the first message. */
+  /** Goes with the first message: the background, and instructions the agent couldn't take as a system prompt. */
   #preface = "";
   #refusals = { count: 0 };
 
@@ -109,7 +109,7 @@ export class AgentSession {
             : {}),
           ...limits,
         });
-        if (only && !takesPrompt) preface = `<instructions>\n${only.instructions}\n</instructions>\n\n`;
+        if (only) preface = `${takesPrompt ? "" : `<instructions>\n${only.instructions}\n</instructions>\n\n`}${only.background}\n\n`;
         id = created.sessionId;
         options = created.configOptions ?? [];
       }

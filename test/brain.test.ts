@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it } from "node:test";
+import { INSTRUCTIONS } from "../src/hub/instructions.ts";
 import type { HubOptions } from "../src/hub/hub.ts";
 import { FAKE_AGENTS, setUp, until, type FakeChat } from "./helpers.ts";
 
@@ -32,6 +33,9 @@ async function online(chat: FakeChat) {
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
 }
+
+/** Longer than what a new session is given of a message, so that it needs a summary. */
+const LONG = `SAY ${"x".repeat(1100)}`;
 
 /** Says something in the main channel and returns the answer. */
 async function ask(chat: FakeChat, text: string): Promise<string> {
@@ -254,6 +258,7 @@ describe("Cortana", { concurrency: 4 }, () => {
     assert.match(recalled, /# Saved facts\n- The board means tackle/);
     assert.match(recalled, /User: SAY we like pears\nCortana: we like pears/);
 
+    await ask(chat, LONG);
     assert.match(await chat.command("brain", { model: "sol", reasoning: "high" }), /now run on sol at high/);
     const onSol = await ask(chat, "RECALL");
     assert.equal(sessions().at(-1).kind, "codex");
@@ -281,7 +286,7 @@ describe("Cortana", { concurrency: 4 }, () => {
 
   it("carries a summary over when you edit the facts by hand", async (t) => {
     const { chat, dir, sessions } = await withBrain(t);
-    await ask(chat, "SAY one");
+    await ask(chat, LONG);
     writeFileSync(join(dir, "memory.md"), "- The board means scratch\n");
     assert.match(await ask(chat, "RECALL"), /- The board means scratch[^]*SUMMARY: we discussed apples/);
     assert.equal(sessions().length, 2);
@@ -325,9 +330,32 @@ describe("Cortana", { concurrency: 4 }, () => {
   it("starts a clean session after a while, and carries a summary over", async (t) => {
     const { chat, sessions } = await withBrain(t, { turnsPerSession: 2 });
     await ask(chat, "SAY one");
-    await ask(chat, "SAY two");
+    await ask(chat, LONG);
     await until(() => sessions().length === 2, "the new session");
     assert.match(await ask(chat, "RECALL"), /SUMMARY: we discussed apples/);
+  });
+
+  it("sums up only what the saved messages don't hold", async (t) => {
+    const { chat, dir, sessions } = await withBrain(t, { turnsPerSession: 2 });
+    const summarised = () => existsSync(join(dir, "brain.summarised"));
+    await ask(chat, "SAY one");
+    await ask(chat, "SAY two");
+    await until(() => sessions().length === 2, "the new session");
+    assert.equal(summarised(), false);
+    assert.match(await ask(chat, "RECALL"), /# Summary of earlier conversation\nNone yet\.[^]*User: SAY one\nCortana: one\nUser: SAY two\nCortana: two\n/);
+    // It read a thread, and Cortana's answer needn't say everything that was in there.
+    await ask(chat, 'TOOL read_task {"task":"nope"}');
+    await until(() => sessions().length === 3, "the next session");
+    assert.equal(summarised(), true);
+  });
+
+  it("gives every session the same standing instructions, so that their cached copy is reused", async (t) => {
+    const { chat, dir, sessions } = await withBrain(t);
+    await ask(chat, "SAY one");
+    writeFileSync(join(dir, "memory.md"), "- Tea is best\n");
+    assert.match(await ask(chat, "RECALL"), /<background>\n# Saved facts\n- Tea is best\n[^]*User: SAY one[^]*<\/background>/);
+    assert.equal(sessions().length, 2);
+    for (const { instructions } of sessions()) assert.equal(instructions, INSTRUCTIONS);
   });
 
   it("recovers from a crash without repeating work", async (t) => {

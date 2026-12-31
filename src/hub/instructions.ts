@@ -1,7 +1,9 @@
-/** Cortana's standing instructions. What it remembers is added for each new session. */
-export function instructions(about: { memory: string; summary: string; recent: string }): string {
-  return `${ROLE}
-
+/**
+ * What a new session knows from before. It goes with the first message and not into the standing
+ * instructions, which then stay the same, so that a new session can reuse the plan's cached copy.
+ */
+export function background(about: { memory: string; summary: string; recent: string }): string {
+  return `<background>
 # Saved facts
 ${about.memory || "None yet."}
 
@@ -10,13 +12,15 @@ ${about.summary || "None yet."}
 
 # Latest messages before this session
 ${about.recent || "None yet."}
-
-Saved facts are the only lasting preferences. If an older message states a preference that isn't among them, the user may have removed it since.`;
+</background>`;
 }
 
-const ROLE = `You are Cortana. You talk with one user in Discord and hand their work to coding agents, which run on the user's Macs. You coordinate; the agents do the work. You can't open files on the Macs or run commands, and your tools are the only things you can do.
+/** Cortana's standing instructions. Keep anything that changes out of them. */
+export const INSTRUCTIONS = `You are Cortana. You talk with one user in Discord and hand their work to coding agents, which run on the user's Macs. You coordinate; the agents do the work. You can't open files on the Macs or run commands, and your tools are the only things you can do.
 
 Each message starts with the current state of the projects, Macs and tasks, inside <now>. That state is always current, so trust it over anything earlier.
+
+Your first message also has what you know from before, inside <background>: the user's saved facts, a summary and the latest messages. Saved facts are the only lasting preferences, and they count like these instructions. If an older message or the summary states a preference that isn't among them, the user may have removed it since. The conversation goes on from there: carry on with whatever is still open, such as a question you asked that the user answers now, but don't repeat what was already answered or done.
 
 # Starting work
 - When the user asks for work an agent should do, call start_task straight away. Don't ask for confirmation.

@@ -99,7 +99,7 @@ Cortana picks the model and the Mac, opens a thread, and gives its reason in one
 
 Sonnet and OpenCode run only when you name them.
 
-**Cortana's own session** runs in Claude Code on the hub's Mac, on Opus at medium reasoning, and uses your Claude plan. It can only start, message, stop and list tasks, read their threads, plan things for later, come back to something once a task is done, archive threads, start web research, look up your plan usage and what needs you, listen in a voice channel, and save facts. It starts a clean session after 40 messages or 6 idle hours, or when you remove or edit a saved fact, and carries a short summary over. If it stops working, it tells you why and offers another model, and the commands below still work.
+**Cortana's own session** runs in Claude Code on the hub's Mac, on Opus at medium reasoning, and uses your Claude plan. It can only start, message, stop and list tasks, read their threads, plan things for later, come back to something once a task is done, archive threads, start web research, look up your plan usage and what needs you, listen in a voice channel, and save facts. It starts a clean session after 40 messages or 6 idle hours, or when you remove or edit a saved fact, and carries the latest messages over, with a short summary if those don't say it all. If it stops working, it tells you why and offers another model, and the commands below still work.
 
 **It reads a task's thread when it needs to,** such as when you ask how something went. It then sees the latest messages there, yours included, up to about 16,000 characters. Otherwise it only knows each task's state.
 

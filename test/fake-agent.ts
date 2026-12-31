@@ -67,7 +67,7 @@ acp
     given = (params._meta?.claudeCode as { options?: { tools?: unknown } } | undefined)?.options?.tools;
     const block = params.systemPrompt?.content[0];
     instructions = block?.type === "text" ? block.text : "";
-    if (tools) appendFileSync(`${cwd}.sessions`, `${JSON.stringify({ pid: process.pid, kind, meta: params._meta })}\n`);
+    if (tools) appendFileSync(`${cwd}.sessions`, `${JSON.stringify({ pid: process.pid, kind, meta: params._meta, instructions })}\n`);
     return { sessionId: "fake-session", configOptions };
   })
   .onRequest(acp.methods.agent.session.resume, ({ params }) => {
@@ -101,8 +101,10 @@ acp
         resolve();
       };
     });
-    const text = params.prompt.map((block) => (block.type === "text" ? block.text : "")).join("\n");
-    if (text.includes("<instructions>")) instructions = text;
+    const sent = params.prompt.map((block) => (block.type === "text" ? block.text : "")).join("\n");
+    if (sent.includes("<instructions>")) instructions = sent;
+    else if (sent.includes("<background>")) instructions += sent;
+    const text = sent.replace(/<background>[^]*?<\/background>\s*/, ""); // Orders in earlier messages were carried out already.
     if (text.includes("<earlier>")) writeFileSync(`${cwd}.told`, text); // For tests of work that follows on.
     if (text.startsWith("Your session is about to be replaced")) {
       writeFileSync(`${cwd}.summarised`, text);
