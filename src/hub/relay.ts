@@ -3,7 +3,7 @@ import { isActive, type TaskEvent } from "../protocol.ts";
 import { randomBytes } from "node:crypto";
 import { threadOf, type Action, type HubTask } from "../store/hub-store.ts";
 import { LONG_ANSWER, type BinaryFile, type Chat, type Said, type TextFile } from "./chat.ts";
-import { clip, plain, split, withoutLocalLinks } from "./text.ts";
+import { clip, closed, forDiscord, plain, split, withoutLocalLinks } from "./text.ts";
 
 const ICONS = { queued: "⏳", running: "⚙️", waiting: "⏸️", done: "✅", failed: "❌", stopped: "⏹️", interrupted: "⚠️" };
 
@@ -89,12 +89,15 @@ export class Relay {
   }
 
   #finished(task: HubTask, event: Extract<TaskEvent, { kind: "finished" }>): void {
-    const answer = this.#redact(withoutLocalLinks(`${event.planned && event.state === "done" ? "📝" : ICONS[event.state]} ${event.text}`));
+    const icon = event.planned && event.state === "done" ? "📝" : ICONS[event.state];
+    const answer = this.#redact(withoutLocalLinks(event.text));
+    const readable = forDiscord(answer);
     const files: (TextFile | BinaryFile)[] = [];
-    let shown = answer;
-    if (answer.length > LONG) {
-      shown = `${clip(answer, 1500)}\n\n*The full answer is attached.*`;
-      files.push({ name: LONG_ANSWER, text: answer });
+    // Discord only knows a heading, list, quote or code block at the start of a line.
+    let shown = `${icon}${/^\s*(?:#|>|```|[-*+] |\d+[.)] )/.test(readable) ? "\n" : " "}${closed(readable)}`;
+    if (readable.length > LONG) {
+      shown = `${closed(clip(shown, 1500))}\n\n*The full answer is attached.*`;
+      files.push({ name: LONG_ANSWER, text: `${icon} ${answer}` });
     }
     if (event.diff) files.push({ name: "changes.diff", text: this.#redact(event.diff) });
     for (const { name, data } of event.attached) {
@@ -119,7 +122,7 @@ export class Relay {
   }
 
   say(task: HubTask, text: string): void {
-    for (const part of split(this.#redact(text))) this.#queue(() => this.#chat.send(threadOf(task), part));
+    for (const part of split(forDiscord(this.#redact(text)))) this.#queue(() => this.#chat.send(threadOf(task), part));
   }
 
   /** Posts buttons in the task's thread, after everything already said there. */

@@ -13,10 +13,13 @@ import { newest } from "../src/agents/profiles.ts";
 import { daysLeft } from "../src/agents/readiness.ts";
 import { branchName } from "../src/branch-name.ts";
 import { discordFrom, Home } from "../src/config.ts";
+import type { BinaryFile, Chat, TextFile } from "../src/hub/chat.ts";
 import { Memory } from "../src/hub/memory.ts";
-import { redactor, split, withoutLocalLinks } from "../src/hub/text.ts";
-import { taskStart } from "../src/protocol.ts";
+import { Relay } from "../src/hub/relay.ts";
+import { closed, forDiscord, redactor, split, withoutLocalLinks } from "../src/hub/text.ts";
+import { taskStart, type TaskEvent } from "../src/protocol.ts";
 import { withBun } from "../src/runtime.ts";
+import type { HubTask } from "../src/store/hub-store.ts";
 
 it("names branches by the kind of change", () => {
   assert.equal(branchName("Fix the login redirect bug"), "fix/login-redirect-bug");
@@ -84,6 +87,44 @@ it("splits text without losing any, and keeps code blocks closed", () => {
   }
   for (let n = 0; n < 200; n++) assert.ok(parts.some((part) => part.includes(`const line${n} = ${n};`)));
   assert.deepEqual(split(""), []);
+});
+
+it("rewrites the Markdown that Discord can't show", () => {
+  assert.equal(
+    forDiscord("Done.\n\n| File | Change | Why |\n|:---|:---:|---|\n| `a.ts` | new \\| old | |\n| **b.ts** | gone | unused |\n\nAfter"),
+    "Done.\n\n- **`a.ts`** · Change: new | old\n- **b.ts** · Change: gone · Why: unused\n\nAfter",
+  );
+  assert.equal(forDiscord("Name | Size\n--- | ---\na | 1\nAfter"), "- **a** · Size: 1\nAfter");
+  assert.equal(forDiscord("### Kept\n#### Small ##\n#### In C#\n##### **Bold**"), "### Kept\n**Small**\n**In C#**\n**Bold**");
+  assert.equal(forDiscord("One\n\n---\n\nTwo\n***\nThree"), "One\n\nTwo\n\nThree");
+  assert.equal(forDiscord("- [x] built\n  - [ ] shipped\n- [link](https://example.com)"), "- ✅ built\n  - ⬜ shipped\n- [link](https://example.com)");
+  assert.equal(forDiscord("Use a | b\n--- or not"), "Use a | b\n--- or not");
+  const code = "```md\n#### Raw\n| a | b |\n|---|---|\n---\n- [ ] x\n```";
+  assert.equal(forDiscord(`${code}\n#### After`), `${code}\n**After**`);
+});
+
+it("ends a code block that was cut off", () => {
+  assert.equal(closed("Before\n```ts\nconst a"), "Before\n```ts\nconst a\n```");
+  assert.equal(closed("- Item\n  ```ts\n  const a"), "- Item\n  ```ts\n  const a\n```");
+  assert.equal(closed("```\na\n```\nAfter"), "```\na\n```\nAfter");
+});
+
+it("keeps the links below a long answer out of its code", async () => {
+  const sent: { text: string; files: (TextFile | BinaryFile)[] }[] = [];
+  const chat = { send: async (_: string, text: string, files: (TextFile | BinaryFile)[] = []) => void sent.push({ text, files }), editStatus: async () => {} };
+  const relay = new Relay(chat as unknown as Chat, (text) => text, () => {});
+  const task = { id: "a1", project: "scratch", host: "mini", prompt: "x", model: "opus", reasoning: "medium", state: "done", thread_id: "1", status_id: "2" } as HubTask;
+  const finish = async (text: string) => {
+    relay.show(task, { kind: "finished", state: "done", text, branch: "feat/x", commits: 1, files: ["a"], uncommitted: 0, attached: [] } as unknown as TaskEvent);
+    await relay.settle();
+    return sent.splice(0);
+  };
+  const text = `#### Result\n\`\`\`ts\n${"const a = 1;\n".repeat(600)}\`\`\``;
+  const [long] = await finish(text);
+  assert.match(long!.text, /^✅ \*\*Result\*\*\n```ts\n[^`]*…\n```\n\n\*The full answer is attached\.\*\n\nBranch `feat\/x`/);
+  assert.deepEqual(long!.files, [{ name: "answer.md", text: `✅ ${text}` }]); // The file keeps the agent's own Markdown.
+  const [table] = await finish("| File | Change |\n|---|---|\n| a.ts | new |");
+  assert.match(table!.text, /^✅\n- \*\*a\.ts\*\* · Change: new\n\nBranch/);
 });
 
 it("takes Discord IDs from .env before saved ones", (t) => {

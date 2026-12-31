@@ -42,10 +42,75 @@ export const withoutLocalLinks = (text: string) =>
     return path === undefined ? link : words || path.split("/").at(-1)!;
   });
 
+/** A line that starts or ends a code block. */
+const FENCE = /^[ \t]*(`{3,}|~{3,})([^`\n]*)$/;
+const HEADING = /^ {0,3}#{4,6}[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$/;
+const RULE = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
+const CHECKBOX = /^([ \t]*(?:[-*+]|\d+[.)])[ \t]+)\[([ xX])\][ \t]+/;
+/** The line below a table's header. */
+const COLUMNS = /^[ \t]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
+
+/** Rewrites the Markdown that Discord shows as raw symbols: tables, small headings, lines and checkboxes. Code blocks stay as they are. */
+export function forDiscord(text: string): string {
+  const lines = text.split(/\r?\n/);
+  const shown: string[] = [];
+  let fence = "";
+  for (let n = 0; n < lines.length; n++) {
+    const line = lines[n]!;
+    const [, mark, info] = FENCE.exec(line) ?? [];
+    if (fence) {
+      if (mark?.startsWith(fence) && !info!.trim()) fence = "";
+      shown.push(line);
+    } else if (mark) {
+      fence = mark;
+      shown.push(line);
+    } else if (line.includes("|") && COLUMNS.test(lines[n + 1] ?? "") && cells(line).length === cells(lines[n + 1]!).length) {
+      const names = cells(line);
+      const indent = /^[ \t]*/.exec(line)![0];
+      const rows: string[] = [];
+      for (n += 2; lines[n]?.includes("|"); n++) rows.push(indent + row(names, cells(lines[n]!)));
+      n--; // The loop goes on with the line after the table.
+      shown.push(...(rows.length ? rows : [indent + names.join(" · ")]));
+    } else if (RULE.test(line)) {
+      if (shown.at(-1)?.trim()) shown.push("");
+      while (lines[n + 1]?.trim() === "") n++;
+    } else {
+      const heading = HEADING.exec(line);
+      shown.push(heading ? bold(heading[1]!) : line.replace(CHECKBOX, (_, bullet: string, done: string) => `${bullet}${done === " " ? "⬜" : "✅"} `));
+    }
+  }
+  return shown.join("\n");
+}
+
+const cells = (line: string) =>
+  line
+    .trim()
+    .replace(/^\||(?<!\\)\|$/g, "")
+    .split(/(?<!\\)\|/)
+    .map((cell) => cell.trim().replaceAll("\\|", "|").replace(/<br\s*\/?>/gi, "; "));
+
+/** A table's row as one list item, which also fits on a phone. */
+function row(names: string[], [first = "", ...rest]: string[]): string {
+  const facts = rest.flatMap((cell, n) => (cell ? [names[n + 1] ? `${names[n + 1]}: ${cell}` : cell] : []));
+  return `- ${[...(first ? [bold(first)] : []), ...facts].join(" · ")}`;
+}
+
+/** Text that already has bold parts stays as it is, since Discord can't nest them. */
+const bold = (text: string) => (text.includes("**") ? text : `**${text}**`);
+
 export function clip(text: string, max: number): string {
   if (text.length <= max) return text;
   return `${text.slice(0, max - 1).replace(/[\uD800-\uDBFF]$/, "")}…`;
 }
+
+/** The line that starts a code block which never ends, if there is one. */
+function openFence(text: string): string | undefined {
+  const fences = text.match(/^[ \t]*`{3,}[^`\n]*$/gm) ?? [];
+  return fences.length % 2 ? fences.at(-1)!.trim() : undefined;
+}
+
+/** Ends a code block that is still open, so that it doesn't swallow what comes after the text. */
+export const closed = (text: string) => (openFence(text) ? `${text}\n\`\`\`` : text);
 
 /** Disk space, as Finder counts it. */
 export function space(bytes: number): string {
@@ -75,10 +140,9 @@ export function split(text: string, limit = DISCORD_LIMIT): string[] {
     }
     rest = rest.slice(piece.length).replace(/^\n/, "");
     const body = reopen + piece;
-    const fences = body.match(/^```.*$/gm) ?? [];
-    const open = fences.length % 2 === 1;
-    parts.push(open ? `${body}\n\`\`\`` : body);
-    reopen = open && rest ? `${clip(fences.at(-1)!, 40)}\n` : "";
+    const open = openFence(body);
+    parts.push(closed(body));
+    reopen = open && rest ? `${clip(open, 40)}\n` : "";
   }
   return parts;
 }
