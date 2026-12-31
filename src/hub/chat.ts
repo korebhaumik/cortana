@@ -62,13 +62,15 @@ export interface StatusCard {
 
 /** A list that a command shows. */
 export interface ListCard {
+  /** The color of its edge, if it has one. */
+  tone?: StatusCard["tone"];
   parts: ListPart[];
 }
 
 /** Some text, with a button beside it if it has one, or a line between two parts. */
 export type ListPart = "line" | { text: string; button?: Button };
 
-/** An answer that only you see. */
+/** Plain text, or a list. */
 export type Reply = string | ListCard;
 
 /** Starts the ID of a button that changes the list it is on. */
@@ -102,9 +104,9 @@ export interface Chat {
   /** The latest messages in a thread, oldest first, with long answers in full. Fails if the thread is gone. */
   history(threadId: string): Promise<Said[]>;
   /** Posts in the main channel. */
-  post(text: string): Promise<void>;
-  /** Posts in the alerts channel, or the main one if there is none. It can notify you. */
-  alert(text: string, notify?: boolean): Promise<void>;
+  post(message: Reply): Promise<void>;
+  /** Posts in the alerts channel, or the main one if there is none. It can notify you, but not with a list. */
+  alert(message: Reply, notify?: boolean): Promise<void>;
   /** Shows that Cortana is writing in the main channel, for about 10 seconds. */
   typing(): Promise<void>;
   /** Posts a message with buttons, in a thread or else the main channel, and returns its ID. It can notify you. */

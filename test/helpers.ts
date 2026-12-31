@@ -149,15 +149,15 @@ export class FakeChat implements Chat {
   refusesFiles = false;
   /** What Cortana said in the main channel. */
   posts: string[] = [];
-  async post(text: string) {
-    this.posts.push(text);
+  async post(message: Reply) {
+    this.posts.push(wordsOf(message));
   }
   /** What went to the alerts channel, with a ping marked by a bell. */
   alerts: string[] = [];
   refusesAlerts = false;
-  async alert(text: string, notify = false) {
+  async alert(message: Reply, notify = false) {
     if (this.refusesAlerts) throw new Error("Discord is down");
-    this.alerts.push(`${notify ? "🔔 " : ""}${text}`);
+    this.alerts.push(`${notify ? "🔔 " : ""}${wordsOf(message)}`);
   }
   async typing() {}
   files: TextFile[] = [];

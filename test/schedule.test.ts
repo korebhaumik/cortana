@@ -7,16 +7,29 @@ import type { AgentId } from "../src/agents/commands.ts";
 import type { HubOptions } from "../src/hub/hub.ts";
 import type { Topic } from "../src/hub/research.ts";
 import { Scheduler, type SchedulerOptions } from "../src/hub/scheduler.ts";
-import { nextTime, parseTime, writeTime, type Repeat } from "../src/hub/times.ts";
+import { clock, nextTime, parseTime, writeTime, type Repeat } from "../src/hub/times.ts";
 import { BrainStore } from "../src/store/brain-store.ts";
 import { ScheduleStore } from "../src/store/schedule-store.ts";
-import { FAKE_AGENTS, setUp, until } from "./helpers.ts";
+import { FAKE_AGENTS, setUp, until, wordsOf } from "./helpers.ts";
 
 type Test = Parameters<typeof setUp>[0];
 const MINUTE = 60_000;
 const at = (text: string) => parseTime(text)!.getTime();
 
+const says = (text: string) => ({ parts: [{ text }] });
+
 describe("times", () => {
+  it("says a moment in everyday words", () => {
+    const from = (time: string, now = "2026-12-31T14:00") => clock(at(time), at(now));
+    assert.equal(from("2026-12-31T09:05"), "today 09:05");
+    assert.equal(from("2026-12-30T23:59"), "yesterday 23:59");
+    assert.equal(from("2027-01-01T00:00"), "tomorrow 00:00");
+    assert.equal(from("2027-01-06T08:00"), "Wednesday 08:00");
+    assert.equal(from("2027-01-07T08:00"), "7 January 2027 08:00");
+    assert.equal(from("2026-12-24T08:00"), "24 December 08:00");
+    assert.equal(from("2027-03-29T01:00", "2027-03-28T01:00"), "tomorrow 01:00"); // The clocks may change in between.
+  });
+
   it("reads only real local times", () => {
     assert.equal(writeTime(parseTime("2026-12-31T09:05")!), "2026-12-31T09:05");
     for (const wrong of ["2026-02-30T09:00", "2026-12-31T24:00", "2026-12-31T09:60", "tomorrow", "2026-12-31"]) assert.equal(parseTime(wrong), undefined, wrong);
@@ -47,10 +60,10 @@ function scheduler(t: Test, more: Partial<SchedulerOptions> = {}) {
   const make = () =>
     new Scheduler({
       store,
-      post: async (text) => void posts.push(text),
-      alert: async (text, notify) => void alerts.push(`${notify ? "🔔 " : ""}${text}`),
+      post: async (message) => void posts.push(wordsOf(message)),
+      alert: async (message, notify) => void alerts.push(`${notify ? "🔔 " : ""}${wordsOf(message)}`),
       startTask: async () => ({ started: true, text: "Started" }),
-      brief: async () => "brief",
+      brief: async () => says("brief"),
       allConnected: () => true,
       redact: (text) => text,
       mayAct: () => true,
@@ -120,7 +133,7 @@ describe("the scheduler", () => {
   it("keeps a reminder until Discord takes it", async (t) => {
     let down = true;
     const sent: string[] = [];
-    const { made, to } = scheduler(t, { alert: async (text) => { if (down) throw new Error("down"); sent.push(text); } });
+    const { made, to } = scheduler(t, { alert: async (message) => { if (down) throw new Error("down"); sent.push(wordsOf(message)); } });
     made.add("Call", remind("Call"), "2026-12-30T15:00");
     await to("2026-12-30T15:00");
     down = false;
@@ -145,7 +158,7 @@ describe("the scheduler", () => {
   it("gives a brief about the time since the last one, once every Mac had a chance to connect", async (t) => {
     const since: string[] = [];
     let connected = false;
-    const { made, alerts, posts, to } = scheduler(t, { brief: async (from) => (since.push(writeTime(new Date(from))), "all quiet"), allConnected: () => connected });
+    const { made, alerts, posts, to } = scheduler(t, { brief: async (from) => (since.push(writeTime(new Date(from))), says("all quiet")), allConnected: () => connected });
     assert.match(made.add("Brief", { kind: "brief", postTo: "alerts" }, "2026-12-31T08:00", "daily"), /☀️ Brief · daily, next <t:\d+:f>\. The result goes to the alerts channel/);
     assert.equal(made.hasBrief, true);
     assert.deepEqual(made.until(at("2027-01-05T00:00")), []);
@@ -165,12 +178,23 @@ describe("the scheduler", () => {
   it("doesn't put a brief together again when only the post failed", async (t) => {
     let [made_, down] = [0, true];
     const sent: string[] = [];
-    const { made, to } = scheduler(t, { brief: async () => `brief ${++made_}`, alert: async (text) => { if (down) throw new Error("down"); sent.push(text); } });
+    const { made, to } = scheduler(t, { brief: async () => says(`brief ${++made_}`), alert: async (message) => { if (down) throw new Error("down"); sent.push(wordsOf(message)); } });
     made.add("Brief", { kind: "brief", postTo: "alerts" }, "2026-12-30T15:00");
     await to("2026-12-30T15:00");
     down = false;
     await to("2026-12-30T15:01");
     assert.deepEqual(sent, ["brief 1"]);
+  });
+
+  it("says when a brief was due, and still posts one that was saved as text", async (t) => {
+    const { made, store, alerts, to } = scheduler(t);
+    made.add("Brief", { kind: "brief", postTo: "alerts" }, "2026-12-30T15:00");
+    await to("2026-12-30T17:00");
+    assert.deepEqual(alerts, ["brief\n-# It was due today 15:00."]);
+    made.add("Brief", { kind: "brief", postTo: "alerts" }, "2026-12-30T18:00");
+    store.setResult(store.all()[0]!.id, "☀️ an older brief");
+    await to("2026-12-30T18:00");
+    assert.equal(alerts[1], "☀️ an older brief");
   });
 
   it("tells research what it found before, and stays quiet if nothing is new", async (t) => {
@@ -198,7 +222,7 @@ describe("the scheduler", () => {
   it("doesn't research again when only the post failed", async (t) => {
     let [runs, down] = [0, true];
     const sent: string[] = [];
-    const { made, to } = scheduler(t, { research: async () => `found ${++runs}`, alert: async (text) => { if (down) throw new Error("down"); sent.push(text); } });
+    const { made, to } = scheduler(t, { research: async () => `found ${++runs}`, alert: async (message) => { if (down) throw new Error("down"); sent.push(wordsOf(message)); } });
     made.add("Bun", topic());
     await to("2026-12-30T14:01");
     down = false;
@@ -308,14 +332,14 @@ describe("schedules in the hub", { concurrency: 4 }, () => {
     await until(() => !!brief(), "the brief");
     assert.match(
       brief(),
-      /^☀️ \*\*Your brief\*\*\nTasks since <t:\d+:f>: 1 finished\.\n\n\*\*Waiting on you: 1\*\*\n📬 \*\*Finished\*\*\n- `\w{6}` SAY \\\[hidden\\\] · <#thread-1> · <t:\d+:R>\n\n📅 \*\*Next 24 hours\*\*\n`\w{6}` ⏰ Renew the passport · <t:\d+:f>\n\n📊 \*\*Plan usage\*\*\n- \*\*air\*\*: Claude 5 hours 91% \(resets <t:1798632000:R>\), Week 20%$/,
+      /^☀️ \*\*Your brief\*\*\n-# Since yesterday \d\d:\d\d · 1 finished\n\*\*Waiting on you: 1\*\*\n✅ \*\*SAY \\\[hidden\\\]\*\*\n-# demo · finished \w+ \d\d:\d\d\n\*\*Next 24 hours\*\*\n(?:tomorrow )?\d\d:\d\d · ⏰ Renew the passport\n\*\*Plan usage\*\*\nClaude · 5 hours \*\*91%\*\* ⚠️ · resets [^\n]+\n▰{15}▱$/,
     );
     assert.deepEqual(chat.alerts, []);
     await chat.command("waiting", { clear: "all" });
     await chat.command("task", { project: "demo", prompt: "HANG" });
     await until(() => chat.status(2).startsWith("⚙️"), "the second task");
     const shown = await chat.command("brief");
-    assert.match(shown, /1 finished\.\n\nNothing is waiting on you\.\n\n⚙️ \*\*In progress\*\*\n- `\w{6}` HANG · <#thread-2> · running\n/);
+    assert.match(shown, / · 1 finished\n✅ Nothing is waiting on you\.\n\*\*In progress\*\*\n⚙️ <#thread-2> · demo\n/);
     await ask("brief", { at: now() });
     await until(() => chat.alerts.length === 1, "the brief in the alerts channel");
     assert.match(chat.alerts[0]!, /^☀️/);

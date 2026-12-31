@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
+import { writeBrief } from "../src/hub/brief.ts";
 import { layOutList } from "../src/hub/discord.ts";
 import { bar, fromNow, statusCard, usageCard } from "../src/hub/lists.ts";
 import { Waiting } from "../src/hub/waiting.ts";
@@ -89,5 +90,22 @@ describe("lists", () => {
     assert.match(wordsOf(card), /Waiting on you: 60/);
     assert.equal(card.parts.filter((part) => part !== "line" && part.button).length, 7);
     fits(card);
+
+    const now = Date.now();
+    const limits = [{ name: "5 hours", used: 40 }, { name: "Week", used: 90, resets: now + 60_000 }];
+    const brief = writeBrief({
+      since: now - 86_400_000,
+      ended: [],
+      active: tasks.active().map((task) => ({ ...task, question: null })),
+      waiting: await list.forBrief(),
+      planned: Array.from({ length: 20 }, () => ({ title: "_".repeat(100), due: now, work: { kind: "reminder" as const, text: "x" } })),
+      usage: Array.from({ length: 5 }, (_, n) => ({ host: `mac-${n}`, agents: ["Claude", "Codex", "Antigravity"].map((name) => ({ name, limits })) })),
+    });
+    assert.equal(brief.tone, "yellow");
+    assert.match(wordsOf(brief), /And 55 more in `\/waiting`/);
+    assert.match(wordsOf(brief), /Claude on mac-0 · Week \*\*90%\*\* ⚠️ · resets/);
+    // Questions and plans come first, even if other work has waited longer.
+    assert.match(brief.parts.flatMap((part) => (part !== "line" && part.button ? [[...part.text][0]] : [])).join(""), /^(?:❓|📝){5}$/u);
+    fits(brief);
   });
 });

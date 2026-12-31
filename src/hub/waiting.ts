@@ -1,8 +1,9 @@
 import type { PullState } from "../protocol.ts";
 import { threadOf, type HubStore, type HubTask } from "../store/hub-store.ts";
 import { CLEAR, type ListCard, type ListPart } from "./chat.ts";
-import { ago, planReady } from "./relay.ts";
+import { ago, iconOf, planReady } from "./relay.ts";
 import { clip, plain } from "./text.ts";
+import { clock } from "./times.ts";
 
 const HOUR = 3_600_000;
 /** More than this in one group is only counted. */
@@ -10,6 +11,8 @@ const MAX_SHOWN = 10;
 /** Discord allows 40 parts in a card, and each button takes 3. The rest come without one. */
 const MAX_BUTTONS = 7;
 const MAX_PLAIN = 10;
+/** A brief has more to show than this list. */
+const MAX_BRIEF = 5;
 
 export interface WaitingOptions {
   store: HubStore;
@@ -39,6 +42,8 @@ const GROUPS: Record<Kind, string> = {
   finished: "📬 **Finished**",
 };
 
+const HAPPENED: Record<Kind, string> = { question: "asked", plan: "plan ready", broken: "ended", pull: "finished", finished: "finished" };
+
 /** What needs you: questions, and finished work until you go on with it, merge it, archive it or clear it. */
 export class Waiting {
   readonly #options: WaitingOptions;
@@ -58,15 +63,15 @@ export class Waiting {
     await this.#checking;
   }
 
-  /** Without the hint about what to do with it, if that is enough. */
-  async list(hint = true): Promise<string> {
+  /** In plain text, for Cortana to read. */
+  async list(): Promise<string> {
     const { tasks, unsure } = await this.#settle(this.#options.store.waitingOnYou());
     if (!tasks.length) return "Nothing is waiting on you.";
     return [
       `**Waiting on you: ${tasks.length}**`,
       this.#show(tasks),
       ...(unsure.size ? ["I couldn't check every pull request, so some may already be merged or closed."] : []),
-      ...(hint ? ["Reply in a thread to go on with it. To take something off this list, use `/waiting clear`."] : []),
+      "Reply in a thread to go on with it. To take something off this list, use `/waiting clear`.",
     ].join("\n");
   }
 
@@ -99,6 +104,29 @@ export class Waiting {
       "Reply in a thread to go on with it. `/waiting clear` takes several off this list at once.",
     ];
     return { parts: [{ text: `**Waiting on you: ${tasks.length}**` }, ...groups, "line", { text: notes.map((note) => `-# ${note}`).join("\n") }] };
+  }
+
+  /** The few that matter most: what an agent or a plan waits for, then what has waited longest. */
+  async forBrief(now = Date.now()): Promise<{ parts: ListPart[]; any: boolean }> {
+    const { tasks, unsure } = await this.#settle(this.#options.store.waitingOnYou());
+    if (!tasks.length) return { parts: [{ text: "✅ Nothing is waiting on you." }], any: false };
+    const first = [...tasks.filter((task) => opens(kindOf(task))), ...tasks.filter((task) => !opens(kindOf(task)))].slice(0, MAX_BRIEF);
+    const more = tasks.length - first.length;
+    const notes = [
+      ...(more ? [`And ${more} more in \`/waiting\`.`] : []),
+      ...(unsure.size ? ["I couldn't check every pull request, so some may already be merged or closed."] : []),
+    ];
+    return {
+      any: true,
+      parts: [
+        { text: `**Waiting on you: ${tasks.length}**` },
+        ...first.map((task): ListPart => {
+          const facts = [plain(clip(task.project, 40)), `${HAPPENED[kindOf(task)]} ${clock(task.waits!, now)}`, ...(kindOf(task) === "pull" ? [`[Pull request](<${task.pr}>)`] : [])];
+          return { text: `${iconOf(task)} **${plain(clip(this.#options.redact(task.title ?? task.prompt), 80))}**\n-# ${facts.join(" · ")}`, button: { label: "Open", threadId: threadOf(task) } };
+        }),
+        ...(notes.length ? [{ text: notes.map((note) => `-# ${note}`).join("\n") }] : []),
+      ],
+    };
   }
 
   /** Clears what a button was made for, unless something new has happened since. */

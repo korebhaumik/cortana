@@ -67,7 +67,7 @@ describe("voice messages", { concurrency: 4 }, () => {
     const { chat } = await withBrain(t, says("SAY good morning"));
     const post = chat.post.bind(chat);
     chat.post = async (text) => {
-      if (text.includes("I heard")) throw new Error("Discord is busy");
+      if (typeof text === "string" && text.includes("I heard")) throw new Error("Discord is busy");
       await post(text);
     };
     await chat.reply("main", "", voice);

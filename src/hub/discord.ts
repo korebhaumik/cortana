@@ -125,8 +125,9 @@ export function layOut({ tone, head, body, foot, buttons }: StatusCard, guildId:
 }
 
 /** What a command shows, with each button beside what it is for. */
-export function layOutList({ parts }: ListCard, guildId: string): ContainerBuilder {
+export function layOutList({ parts, tone }: ListCard, guildId: string): ContainerBuilder {
   const card = new ContainerBuilder();
+  if (tone) card.setAccentColor(TONES[tone]);
   for (const part of parts) {
     if (part === "line") card.addSeparatorComponents((line) => line);
     else if (!part.button) card.addTextDisplayComponents((text) => text.setContent(part.text));
@@ -310,13 +311,13 @@ export class DiscordChat implements Chat {
     return deleted;
   }
 
-  async post(text: string): Promise<void> {
-    await (await this.#channel()).send(text);
+  async post(message: Reply): Promise<void> {
+    await (await this.#channel()).send(typeof message === "string" ? message : this.#list(message));
   }
 
-  async alert(text: string, notify = false): Promise<void> {
+  async alert(reply: Reply, notify = false): Promise<void> {
     const { channelId, alertsChannelId = channelId } = this.#place;
-    const message = this.#toYou(text, notify);
+    const message = typeof reply === "string" ? this.#toYou(reply, notify) : this.#list(reply);
     if (alertsChannelId !== channelId) {
       try {
         return void (await (await this.#channel(alertsChannelId)).send(message));

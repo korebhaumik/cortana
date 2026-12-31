@@ -132,7 +132,7 @@ Sonnet and OpenCode run only when you name them.
 - "check every morning if a new Bun version is out, only tell me if there is one" stays quiet until there's news. If it keeps failing, you hear so once a day.
 - "every weekday night, update the scratch dependencies" starts a normal task, with its own thread and draft pull request, and says in the alerts channel how it ended.
 
-- "send me a brief every weekday at 8" posts how many tasks ended since the last one, what needs you, what is running and planned, and how much of your plans is used. "Give me a brief" shows it now, in Cortana's channel. It is put together without a model, so it uses none of your plan. It doesn't cover news, email or a calendar.
+- "send me a brief every weekday at 8" posts a card with how many tasks ended since the last one, the five most pressing things that need you, what is running and planned, and the fullest limit of each plan. Its times follow the clock of the Mac that runs the hub. "Give me a brief" shows it now, in Cortana's channel. It is put together without a model, so it uses none of your plan. It doesn't cover news, email or a calendar.
 
 Things can repeat hourly, daily, on weekdays, weekly or monthly, in the local time of the Mac that runs the hub. "Tonight" means 02:00 unless you say otherwise. Each research run and task uses your plan, so don't repeat them more often than you need.
 

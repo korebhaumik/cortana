@@ -122,8 +122,8 @@ export class Hub {
     this.#schedules = new ScheduleStore(options.database);
     this.#scheduler = new Scheduler({
       store: this.#schedules,
-      post: (text) => this.#post(redactor(options.secrets)(text)),
-      alert: (text, notify) => this.#alert(text, notify),
+      post: (message) => (typeof message === "string" ? this.#post(redactor(options.secrets)(message)) : options.chat.post(message)),
+      alert: (message, notify) => (typeof message === "string" ? this.#alert(message, notify) : options.chat.alert(message)),
       startTask: async (start, title, id) => {
         const text = await this.#startNow(start, [], { scheduled: title, id });
         return { started: /^(Started|Queued)/.test(text), text };
@@ -835,20 +835,18 @@ export class Hub {
   }
 
   /** What happened since then, what needs you and what is next. */
-  async #brief(since: number): Promise<string> {
+  async #brief(since: number): Promise<ListCard> {
     const [waiting, usage] = await Promise.all([
-      this.#waitingOnYou.list(false),
+      this.#waitingOnYou.forBrief(),
       this.#usageByHost(),
     ]);
-    const redact = redactor(this.#options.secrets);
     return writeBrief({
       since,
       ended: this.#store.endedSince(since),
       active: this.#store.active(),
       waiting,
       planned: this.#scheduler.until(Date.now() + DAY),
-      usage: usage.map(({ host, agents = [] }) => ({ host, agents })),
-      redact,
+      usage,
     });
   }
 
