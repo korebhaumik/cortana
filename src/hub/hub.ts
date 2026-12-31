@@ -1202,6 +1202,7 @@ export class Hub {
         if (!id) return this.#listener.disconnect();
         return withTask(id, (task) => (this.#deleting.has(threadTask(task)) ? BEING_DELETED : `${this.#listener.connect(task.id)} Its thread: <#${threadOf(task)}>`));
       },
+      mute_voice: ({ on }) => this.#listener.mute(on),
       leave_voice: () => this.#listener.leave(),
       remember: ({ fact }) => {
         const result = this.#memory.add(fact);
@@ -1338,7 +1339,7 @@ export class Hub {
           agents?.join(", ") ?? "models still being checked",
         ].join("; ")}`;
       }),
-      ...(this.#listener.channel ? [`Voice: you are listening to the user in ${plain(this.#listener.channel)}${this.#listener.takesNotes ? ", and only taking notes while they think out loud" : ""}${this.#listener.talksTo ? `, but what they say there goes straight to task ${this.#listener.talksTo}` : ""}`] : []),
+      ...(this.#listener.channel ? [`Voice: you are ${this.#listener.muted ? "muted, so you hear nothing," : "listening to the user"} in ${plain(this.#listener.channel)}${this.#listener.takesNotes ? ", and only taking notes while they think out loud" : ""}${this.#listener.talksTo ? `, but what they say there goes straight to task ${this.#listener.talksTo}` : ""}`] : []),
       "Tasks in progress:",
       ...(active.length ? active.map(describe) : ["none"]),
       ...(plans.length ? ["Plans that wait for the user's go-ahead:", ...plans.map(describe)] : []),

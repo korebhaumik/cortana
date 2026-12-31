@@ -121,6 +121,7 @@ The hub turns speech into text before anything else sees a message, so Cortana's
 - **`listener.ts` decides what counts.** With other people there, only sentences with Cortana's name do. The rest is dropped without being shown, stored or logged.
 - **Sentences said during an answer wait together** and become one message. A turn is never cut off, because its tool calls may already have started something.
 - **Notes are proposals only.** `spoken.ts` recognises the phrases that start and end them, so that takes no model and works at once. Cortana's session gets finished notes as one message, and `brain.ts` refuses every tool that starts or changes something while it answers.
+- **Muting is not deafness.** The hub still transcribes what you say to notice Cortana's name, and drops everything else.
 - **Risky requests wait for a button.** While `brain.ts` answers something said live, `liveTools` replaces the tools that are hard to undo. They post a Yes/No question and return at once, so only a press can run the real tool.
 - **Talking to a task skips Cortana's session.** Only `talk_to_task`, which finds the task, goes through it. `listener.ts` then hands each sentence to the hub, which treats it like a message in the task's thread. Sentences that wait while the task is being found go to it as well.
 - **A call keeps the hub busy,** so a planned handover waits for its end. The call isn't saved, so it doesn't survive a restart or a sudden failure.

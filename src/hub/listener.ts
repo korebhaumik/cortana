@@ -1,6 +1,6 @@
 import type { Heard } from "./brain.ts";
 import type { Call, Chat } from "./chat.ts";
-import { comesBack, finishes, startsNotes, switchesTask } from "./spoken.ts";
+import { calls, comesBack, finishes, mutes, startsNotes, switchesTask } from "./spoken.ts";
 import { clip, plain } from "./text.ts";
 import { NoWords, type Recording, type Transcribe } from "./voice.ts";
 
@@ -28,6 +28,8 @@ export class Listener {
   /** Sentences are written down one by one, in order. */
   #hearing: Promise<void> = Promise.resolve();
   #said: string[] = [];
+  /** Ignores you until you say Cortana's name. */
+  #muted = false;
   /** The task whose agent you talk to, instead of Cortana. */
   #task: string | undefined;
   /** What you said since you began to think out loud. */
@@ -49,6 +51,17 @@ export class Listener {
   /** In a call, or still passing on what was said there. */
   get busy(): boolean {
     return !!this.#call || this.#joining || this.#passing || !!this.#notes;
+  }
+
+  get muted(): boolean {
+    return this.#muted;
+  }
+
+  /** Stays in the call, but ignores what you say. Notes and the task you talk to wait. */
+  mute(on: boolean): string {
+    if (!this.#call) return "I'm not in a voice channel.";
+    this.#muted = on;
+    return on ? "Ignoring what the user says in the voice channel, until they say your name." : "Listening again.";
   }
 
   get talksTo(): string | undefined {
@@ -112,6 +125,7 @@ export class Listener {
       this.#call?.leave();
       this.#call = undefined;
       this.#task = undefined;
+      this.#muted = false;
       this.#problem = "";
       const number = ++this.#number;
       let ended = false;
@@ -126,6 +140,7 @@ export class Listener {
           this.#hearing = this.#hearing.then(() => {
             if (number !== this.#number) return;
             this.#task = undefined;
+            this.#muted = false;
             if (this.#options.mayAct()) this.finishNotes();
           });
           if (why && channel && mayAct()) post(`👋 I left **${plain(channel)}**, because ${why}.`).catch(() => log("could not say that I left a voice channel"));
@@ -160,15 +175,32 @@ export class Listener {
     } catch (error) {
       const reason = error instanceof Error ? error.message : "unknown error";
       // Noise has no words, and the same fault with every sentence is worth saying only once.
-      if (error instanceof NoWords || reason === this.#problem || !mayAct()) return;
+      if (error instanceof NoWords || reason === this.#problem || this.#muted || !mayAct()) return;
       this.#problem = reason;
       await post(`⚠️ I couldn't make out what you said: ${plain(reason)}.`).catch(() => log("could not say that listening failed"));
       return;
     }
     this.#problem = "";
+    if (!mayAct()) return;
+    if (this.#muted) {
+      const called = calls(text);
+      if (called === undefined) return;
+      this.#muted = false;
+      const where = this.#notes ? " and still taking notes" : this.#task ? ", and you're still talking to the task" : "";
+      await post(`👂 I'm listening again${where}.`).catch(() => log("could not say that I listen again"));
+      if (!called) return;
+      text = called;
+      others = false; // You just called Cortana.
+    }
+    // Notes and an agent can be about muting something, so there you have to say who you mean.
+    if (mutes(text) && ((!this.#notes && !this.#task && !others) || /\bcortana\b/i.test(text))) {
+      this.#muted = true;
+      await post("🔇 I've stopped listening. Say \"Cortana\" when you need me.").catch(() => log("could not say that I stopped listening"));
+      return;
+    }
     // With others there, you may be talking to them.
     // Notes are the exception: you asked for them, and nothing happens until you agree to it.
-    if (!mayAct() || (others && !this.#notes && !/\bcortana\b/i.test(text))) return;
+    if (others && !this.#notes && !/\bcortana\b/i.test(text)) return;
     if (this.#task && !this.#notes) {
       const rest = this.#route(others ? text.replace(/^(?:(?:hey|okay|ok)[\s,]+)?cortana[\s,.!?]+/i, "") : text);
       if (rest === undefined) return;
