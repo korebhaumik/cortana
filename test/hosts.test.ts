@@ -72,7 +72,7 @@ describe("adding and removing hosts", { concurrency: 4 }, () => {
     mini.start({ log: (line) => lines.push(line) });
     await until(() => lines.includes("connected to the hub"), "the mini");
     await chat.command("task", { project: "demo", prompt: "SLEEP 97541" });
-    await until(() => chat.status().includes("Now: sleep"), "the task");
+    await until(() => chat.status().includes("**Now** · sleep"), "the task");
     assert.match(await chat.command("hosts", { action: "remove", host: "Mini" }), /Removed mini/);
     await until(() => lines.some((line) => line.includes("doesn't accept this Mac")), "the refusal");
     assert.match(chat.said(), /⚠️ mini was removed\. I told it to stop/);
@@ -187,10 +187,10 @@ describe("two Macs", { concurrency: 4 }, () => {
     t.after(() => void link.close());
     await second.add({ hubUrl: link.url });
     await chat.command("task", { project: "demo", prompt: "WRITE one.txt\nSLEEP 1\nWRITE two.txt", host: "mini" });
-    await until(() => chat.status().includes("Now: sleep"), "the task to work");
+    await until(() => chat.status().includes("**Now** · sleep"), "the task to work");
     link.cut();
     await until(() => chat.said().includes("mini is offline"), "the notice");
-    assert.match(chat.status(), /Running ·[\s\S]*mini is offline/);
+    assert.match(chat.status(), /^⚙️[^]*\*\*Status\*\* · 🔌 mini is offline/);
     assert.match(await chat.command("task", { project: "demo", prompt: "x", host: "mini" }), /mini is offline/);
     await new Promise((resolve) => setTimeout(resolve, 1500)); // It finishes while cut off.
     assert.doesNotMatch(chat.said(), /✅/);
@@ -208,7 +208,7 @@ describe("two Macs", { concurrency: 4 }, () => {
     t.after(() => void link.close());
     await env.secondMac().add({ hubUrl: link.url });
     await env.chat.command("task", { project: "demo", prompt: "SLEEP 1\nWRITE one.txt", host: "mini" });
-    await until(() => env.chat.status().includes("Now: sleep"), "the task to work");
+    await until(() => env.chat.status().includes("**Now** · sleep"), "the task to work");
     link.cut();
     setTimeout(link.mend, 200);
     await until(() => env.chat.said().includes("✅"), "the result");
@@ -222,7 +222,7 @@ describe("two Macs", { concurrency: 4 }, () => {
     t.after(() => void link.close());
     await env.secondMac().add({ hubUrl: link.url });
     await chat.command("task", { project: "demo", prompt: "SLEEP 97542", host: "mini" });
-    await until(() => chat.status().includes("Now: sleep"), "the task to work");
+    await until(() => chat.status().includes("**Now** · sleep"), "the task to work");
     link.cut();
     await until(() => chat.said().includes("mini is offline"), "the notice");
     assert.match(await chat.command("stop", {}, { channelId: "thread-1" }), /as soon as it's back/);

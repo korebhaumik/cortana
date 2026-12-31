@@ -35,7 +35,7 @@ describe("attachments", { concurrency: 4 }, () => {
     const slow: Fetch = async (url, init) => (await new Promise((resolve) => setTimeout(resolve, 300)), discord(url, init));
     const { chat } = await setUp(t, {}, undefined, {}, { fetch: slow });
     await chat.command("task", { project: "demo", prompt: "PAUSE" });
-    await until(() => chat.status().includes("Now:"), "the agent to listen");
+    await until(() => chat.working(), "the agent to listen");
     await chat.reply("thread-1", "first", { files: [link("a.txt")] });
     await chat.reply("thread-1", "second");
     await until(() => chat.said().includes("Heard:"), "the message");

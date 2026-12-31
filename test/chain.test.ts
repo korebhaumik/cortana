@@ -9,7 +9,7 @@ import { FAKE_AGENTS, setUp, until, type FakeChat } from "./helpers.ts";
 type Test = Parameters<typeof setUp>[0];
 const idOf = (chat: FakeChat, n = 1) => /`(\w{6})`/.exec(chat.status(n))![1]!;
 const waiting = (text: string) => /Waiting: `(\w{6})`/.exec(text)?.[1] ?? assert.fail(text);
-const finished = (chat: FakeChat, n = 1) => until(() => chat.status(n).includes("Done ·"), () => `${n}: ${chat.status(n)}\n${chat.said(n)}`);
+const finished = (chat: FakeChat, n = 1) => until(() => chat.status(n).startsWith("✅"), () => `${n}: ${chat.status(n)}\n${chat.said(n)}`);
 
 async function withBrain(t: Test) {
   const options: Partial<HubOptions> = { scheduleEveryMs: 20 };
@@ -40,7 +40,7 @@ describe("chains", { concurrency: 4 }, () => {
   it("starts the next task when the one before is done, on its branch and with its report", async (t) => {
     const { chat, dir, git } = await setUp(t);
     await chat.command("task", { project: "demo", prompt: "WRITE a.txt\nPAUSE" });
-    await until(() => chat.status().includes("Now: waiting"), "the first task to run");
+    await until(() => chat.status().includes("**Now** · waiting"), "the first task to run");
     const id = waiting(await chat.command("task", { project: "demo", prompt: "WRITE b.txt", after: idOf(chat) }));
     const last = waiting(await chat.command("task", { project: "demo", prompt: "WRITE c.txt", after: id }));
     assert.match(await chat.command("schedules"), new RegExp(`\`${id}\`.*starts after \`${idOf(chat)}\`\n\`${last}\`.*starts after \`${id}\``));
@@ -62,7 +62,7 @@ describe("chains", { concurrency: 4 }, () => {
   it("keeps waiting while the earlier task is stopped, and starts once it is finished after all", async (t) => {
     const { chat } = await setUp(t);
     await chat.command("task", { project: "demo", prompt: "SLEEP 97701" });
-    await until(() => chat.status().includes("Now:"), "the first task to run");
+    await until(() => chat.working(), "the first task to run");
     waiting(await chat.command("task", { project: "demo", prompt: "WRITE b.txt", after: idOf(chat) }));
     await chat.command("stop", { task: idOf(chat) });
     await until(() => /⏸️ This is stopped, so .*WRITE b\.txt.* keeps waiting/.test(chat.said()), () => chat.said());
@@ -86,7 +86,7 @@ describe("chains", { concurrency: 4 }, () => {
   it("drops what waits when you cancel it, with everything after it", async (t) => {
     const { chat } = await setUp(t);
     await chat.command("task", { project: "demo", prompt: "WRITE a.txt\nPAUSE" });
-    await until(() => chat.status().includes("Now: waiting"), "the first task");
+    await until(() => chat.status().includes("**Now** · waiting"), "the first task");
     const id = waiting(await chat.command("task", { project: "demo", prompt: "WRITE b.txt", after: idOf(chat) }));
     waiting(await chat.command("task", { project: "demo", prompt: "WRITE c.txt", after: id }));
     assert.match(await chat.command("schedules", { cancel: id }), /Cancelled: WRITE b\.txt, WRITE c\.txt/);
@@ -154,7 +154,7 @@ describe("chains", { concurrency: 4 }, () => {
   it("still starts the next task when the hub restarted in between", async (t) => {
     const { chat, ask, restart } = await withBrain(t);
     await ask("start_task", task({ title: "First", prompt: "WRITE a.txt\nPAUSE", model: "opus" }));
-    await until(() => chat.status().includes("Now: waiting"), "the first task");
+    await until(() => chat.status().includes("**Now** · waiting"), "the first task");
     const id = waiting(await ask("start_task", task({ after: idOf(chat) })));
     await restart();
     await chat.reply("thread-1", "go on");
@@ -166,7 +166,7 @@ describe("chains", { concurrency: 4 }, () => {
   it("reviews the task before it once that is done", async (t) => {
     const { chat, ask } = await withBrain(t);
     await ask("start_task", task({ title: "First", prompt: "WRITE a.txt\nPAUSE", model: "opus" }));
-    await until(() => chat.status().includes("Now: waiting"), "the first task");
+    await until(() => chat.status().includes("**Now** · waiting"), "the first task");
     waiting(await ask("start_task", task({ title: "Check it", prompt: "SAY fine", kind: "review", model: "sol", after: idOf(chat) })));
     await chat.reply("thread-1", "go on");
     await until(() => chat.said().includes("is reviewing this"), () => chat.said());

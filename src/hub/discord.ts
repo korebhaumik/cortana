@@ -110,14 +110,18 @@ export const COMMANDS = [
 ];
 
 /** A task's post, with a colored edge. Discord allows no text of its own beside this. */
-export function layOut({ tone, head, body, buttons }: StatusCard, guildId: string): ContainerBuilder {
+export function layOut({ tone, head, body, foot, buttons }: StatusCard, guildId: string): ContainerBuilder {
   const card = new ContainerBuilder()
     .setAccentColor(TONES[tone])
     .addTextDisplayComponents((text) => text.setContent(head))
     .addSeparatorComponents((line) => line)
-    .addTextDisplayComponents((text) => text.setContent(body));
-  if (!buttons.length) return card;
-  return card.addActionRowComponents(...rowsOf(buttons, guildId, false));
+    .addTextDisplayComponents((text) => text.setContent(body))
+    .addSeparatorComponents((line) => line);
+  const rows = rowsOf(buttons, guildId, false);
+  // One button fits beside the last line. Discord has no room for more there.
+  if (buttons.length === 1) return card.addSectionComponents((part) => part.addTextDisplayComponents((text) => text.setContent(foot)).setButtonAccessory(rows[0]!.components[0]!));
+  card.addTextDisplayComponents((text) => text.setContent(foot));
+  return rows.length ? card.addActionRowComponents(...rows) : card;
 }
 
 /** Discord takes 5 rows of 5 buttons. The first one stands out if it is the one you most likely want. */

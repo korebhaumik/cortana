@@ -99,7 +99,7 @@ describe("/cleanup", { concurrency: 4 }, () => {
   it("leaves running tasks alone", async (t) => {
     const { chat, dir } = await setUp(t);
     await chat.command("task", { project: "personal", prompt: "PAUSE" });
-    await until(() => chat.status().includes("Now:"), "the task to run");
+    await until(() => chat.working(), "the task to run");
     writeFileSync(join(dir, "personal/draft.md"), "x");
     assert.match(await chat.command("cleanup"), /there is nothing to remove\.\nKept:\n- `personal` is in use by a task/);
     assert.equal(chat.cards.length, 0);

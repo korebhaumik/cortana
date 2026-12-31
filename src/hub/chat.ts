@@ -54,7 +54,9 @@ export interface StatusCard {
   /** Yellow needs you or waits, red went wrong. */
   tone: "gray" | "blue" | "yellow" | "green" | "red";
   head: string;
+  /** One labelled line for each detail. */
   body: string;
+  foot: string;
   buttons: Button[];
 }
 

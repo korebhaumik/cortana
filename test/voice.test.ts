@@ -88,7 +88,7 @@ describe("voice messages", { concurrency: 4 }, () => {
     const slow: Transcribe = async () => (await new Promise((resolve) => setTimeout(resolve, 300)), "first");
     const { chat } = await setUp(t, {}, undefined, { transcribe: slow });
     await chat.command("task", { project: "demo", prompt: "PAUSE" });
-    await until(() => chat.status().includes("Now:"), "the agent to listen");
+    await until(() => chat.working(), "the agent to listen");
     await Promise.all([chat.reply("thread-1", "", voice), chat.reply("thread-1", "second")]);
     await until(() => chat.said().includes("Heard:"), "the message");
     assert.match(chat.said(), /🎙️ I heard: first[^]*Heard: first/);

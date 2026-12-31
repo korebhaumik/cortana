@@ -82,7 +82,7 @@ describe("staying awake", () => {
 it("resumes an interrupted task with a button", async (t) => {
   const env = await setUp(t);
   await env.chat.command("task", { project: "demo", prompt: "SLEEP 300" });
-  await until(() => env.chat.status().includes("Now:"), "the command to run");
+  await until(() => env.chat.working(), "the command to run");
   await env.worker.close();
   await until(() => env.chat.said().includes("shut down while this was running"), "the interruption");
   assert.match(await env.chat.choose(1, "Resume"), /isn't connected/);

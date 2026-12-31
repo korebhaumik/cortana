@@ -213,7 +213,7 @@ describe("the hub on two Macs", () => {
     assert.equal(discord.notes.length, 0); // One Mac alone needs no claims.
     writeFileSync(join(air.dir, "memory.md"), "- likes tea\n");
     await command("task", { project: "air", prompt: "PAUSE" });
-    await until(() => room.status().includes("Now: waiting"), "the task");
+    await until(() => room.status().includes("**Now** · waiting"), "the task");
 
     assert.match(await command("hub", { action: "move", host: "mini" }), /main Mac now/);
     await runsOn("mini");
@@ -383,18 +383,18 @@ it("catches up on what went to a hub that was lost", async (t) => {
     execFileSync("sqlite3", [database, `VACUUM INTO '${database}.old'`]);
   };
   await chat.command("task", { project: "demo", prompt: "PAUSE" });
-  await until(() => chat.status().includes("Now:"), "the task to run");
+  await until(() => chat.working(), "the task to run");
   keep();
   await chat.reply("thread-1", "go");
   await until(() => chat.said().includes("Heard: go"), "the end");
   await wait(100);
   await goBack();
   await until(() => chat.said().includes("This is done. Its report went"), () => chat.said());
-  assert.match(chat.status(), /Done ·/);
+  assert.match(chat.status(), /^✅/);
 
   keep();
   await chat.command("task", { project: "demo", prompt: "SLEEP 300" });
-  await until(() => chat.status(2).includes("Now:"), "the second task");
+  await until(() => chat.working(2), "the second task");
   await goBack();
   await until(() => chat.posts.some((post) => /is working on `\w{6}` in demo, on the branch/.test(post)), "the note about it");
 });
