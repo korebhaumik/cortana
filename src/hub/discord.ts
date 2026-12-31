@@ -104,6 +104,10 @@ export const COMMANDS = [
     .addStringOption((o) => o.setName("task").setDescription("Task IDs. Default: every thread you archived with /archive")),
   new SlashCommandBuilder().setName("cleanup").setDescription("Show what finished tasks left on your Macs, and choose what to remove"),
   new SlashCommandBuilder()
+    .setName("steer")
+    .setDescription("Reach the agent or reviewer at work in this thread now, without queueing")
+    .addStringOption((o) => o.setName("message").setDescription("What to tell it").setRequired(true)),
+  new SlashCommandBuilder()
     .setName("stop")
     .setDescription("Stop a task")
     .addStringOption((o) => o.setName("task").setDescription("Task ID. Not needed inside the task's thread")),
@@ -328,8 +332,8 @@ export class DiscordChat implements Chat {
     await (await this.#channel()).send(message);
   }
 
-  async typing(): Promise<void> {
-    await (await this.#channel()).sendTyping();
+  async typing(threadId?: string): Promise<void> {
+    await (threadId ? await this.#thread(threadId) : await this.#channel()).sendTyping();
   }
 
   async sendCard(text: string, buttons: { id: string; label: string }[], threadId?: string, notify = false): Promise<string> {

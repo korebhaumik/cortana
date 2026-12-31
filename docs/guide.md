@@ -119,6 +119,7 @@ Sonnet and OpenCode run only when you name them.
 | `/archive [task]` | Closes the threads of finished tasks: several IDs, or `all`. Inside a thread, no ID is needed. Branches are kept, and writing in a thread opens it again. |
 | `/delete [task]` | Deletes archived threads for good, after asking you: several IDs, or without one every thread archived with `/archive`. The bot needs the **Manage Threads** permission for this. |
 | `/cleanup` | Shows what finished tasks left on each Mac, and removes what you choose |
+| `/steer message` | In a task's thread, reaches the agent or reviewer at work there now, without queueing. The same as starting a message with `!`. |
 | `/stop [task]` | Stops a task, or removes it from the queue. Inside its thread, no ID is needed. |
 
 **Deleting threads.** `/delete` removes the thread, its post in Cortana's channel and what Cortana knows about the task. Discord can't bring them back. Branches, pull requests and worktrees stay, but you can't go on with the task. Threads that Discord archived by itself only count once you use `/archive`. If you invited the bot before this existed, turn on **Manage Threads** for its role under Server Settings → Roles.
@@ -192,6 +193,8 @@ Your Mac still turns what you say into text while it's muted, only to notice the
 
 **The personal space.** Work that belongs to no project, such as research with a model you name, a plan or a comparison, runs in `~/.cortana/personal`. It is a plain folder without branches, reviews or pull requests, and the answer comes in the task's thread. Files stay there for later tasks, but each Mac has its own. In `/task`, use `personal` as the project.
 
+**While an agent works,** its thread shows that Cortana is typing. It stops while a question waits for you, and once the task ends.
+
 **When a task ends,** its answer, a small line with the branch and what changed, and the buttons that fit come in one message. Once you press a button or the task goes on, the message says so and only **Open pull request** stays. Results and failures notify you, and plans and questions ping you. Notes about progress, such as "Queued" or what the agent is going to do, arrive silently.
 
 **The latest code.** A new task first fetches the project's main branch, or the base you set for it, from `origin` and starts from there. Your own branch and files aren't touched. If your local branch has commits that aren't on `origin`, the task starts from your branch instead. If `origin` can't be reached, the task uses what the Mac already has and says so.
@@ -203,6 +206,13 @@ bun run cortana project scratch ~/dev/projects/scratch --setup "bun install"
 ```
 
 It runs once per task, not for reviews, and counts towards the task's time limit. If it fails or takes over 10 minutes, the agent starts anyway, and the thread shows the end of its output. `--setup ""` removes it.
+
+**Steering.** A message in a thread goes to the task's agent. If it is working, it sees the message after its current step, except for Helium and OpenCode, which get it when they are done. If the task is finished, the message is queued like any other work. When it can't wait, start it with `!`, such as `! only look at the login page`, or use `/steer`:
+
+- **It goes to whoever is at work in the thread,** which can be a reviewer. A reviewer still can't change files.
+- **Helium and OpenCode are interrupted,** and go on with your message in the same session.
+- **A queued task moves to the front of the queue.** It doesn't interrupt work in other threads.
+- **To stop, just write it,** such as "stop" or "stop the review now". This needs no `!`, but only works if the message says nothing else. In a voice message it goes to the agent instead, because it may have been misheard.
 
 **Plans.** For heavy work, the agent first says in the thread what it is going to do, and then goes ahead without waiting. Write in the thread if you want something else.
 

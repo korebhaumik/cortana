@@ -112,8 +112,8 @@ export interface Chat {
   post(message: Reply): Promise<void>;
   /** Posts in the alerts channel, or the main one if there is none. It can notify you, but not with a list. */
   alert(message: Reply, notify?: boolean): Promise<void>;
-  /** Shows that Cortana is writing in the main channel, for about 10 seconds. */
-  typing(): Promise<void>;
+  /** Shows that Cortana is writing, in a thread or else the main channel, for about 10 seconds or until it posts there. */
+  typing(threadId?: string): Promise<void>;
   /** Posts a message with buttons, in a thread or else the main channel, and returns its ID. It can notify you. */
   sendCard(text: string, buttons: { id: string; label: string }[], threadId?: string, notify?: boolean): Promise<string>;
   /** Replaces the message's text and its buttons. Its files stay. */

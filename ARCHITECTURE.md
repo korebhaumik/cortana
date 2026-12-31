@@ -58,6 +58,8 @@ Discord ── hub ──────── WebSocket ──┬── worker (th
 
 The worktree and the session ID are kept, so a later message continues the same conversation on the same branch. A review gets a detached worktree and a read-only session instead of a branch.
 
+A message in a thread goes to that thread's task, also while a review of it runs. One marked as urgent goes to whichever of them is at work: the hub picks it in `#atWork` and sets `urgent`. The runner then steers the running turn, or cancels it and starts the next with that message if the agent can't be steered. A reply that is nothing but a wish to stop never reaches an agent. The hub sends `stop` instead.
+
 A task that plans first runs steps 4 to 7 without the setup command, commits or a pull request, in the same read-only session as a review. Its worker keeps the `phase`, and only the hub's `build` message ends the planning. The hub sends that for the button, for Cortana's `build_plan`, or for a reply that is nothing but a go-ahead. The same session then goes on with write access.
 
 Work for the project `personal` skips steps 4 and 6. It runs in `~/.cortana/personal`, a plain folder that every worker offers and all such tasks share, so it has no branch, diff, review or pull request.
