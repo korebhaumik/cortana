@@ -1,14 +1,15 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { TaskRequest, ToolInput } from "../hub/tools.ts";
 import { openDatabase } from "./database.ts";
-import type { PostTo } from "./schedule-store.ts";
+import type { Asked, PostTo } from "./schedule-store.ts";
 
 /** What starts once the work before it is done. */
-export type NextWork =
+export type NextWork = Asked & (
   | { kind: "task"; start: TaskRequest }
   | { kind: "research"; prompt: string; model: ToolInput<"research">["model"]; postTo: PostTo }
   /** Wakes Cortana, which then does what you asked for. */
-  | { kind: "follow_up"; text: string };
+  | { kind: "follow_up"; text: string }
+);
 
 export interface Link {
   /** The ID it will have once it starts, so that more work can wait for it already. */

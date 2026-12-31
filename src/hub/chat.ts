@@ -49,7 +49,7 @@ export const YOU_LEFT = "you left";
 /** The bot lacks the permission for this. */
 export class NotAllowed extends Error {}
 
-/** A task's post in the main channel. */
+/** A task's post in the channel. */
 export interface StatusCard {
   /** Yellow needs you or waits, red went wrong. */
   tone: "gray" | "blue" | "yellow" | "green" | "red";
@@ -94,36 +94,36 @@ export interface Extras {
   silent?: boolean;
 }
 
-/** What the hub needs from Discord. Tests put a fake in its place. */
+/** What the hub needs from Discord. Without a `channelId`, it means the main channel. Tests put a fake in its place. */
 export interface Chat {
   onCommand(handler: (command: Command) => Promise<Reply>): void;
   onMessage(handler: (message: Message) => Promise<void>): void;
   start(): Promise<void>;
   stop(): Promise<void>;
-  /** Posts in the main channel and opens a thread on that post. */
-  openThread(title: string, card: StatusCard): Promise<{ threadId: string; messageId: string }>;
-  /** Edits the main channel post a thread hangs from. */
-  editStatus(messageId: string, card: StatusCard): Promise<void>;
+  /** Posts in a channel and opens a thread on that post. */
+  openThread(title: string, card: StatusCard, channelId?: string): Promise<{ threadId: string; messageId: string }>;
+  /** Edits the post a thread hangs from. */
+  editStatus(messageId: string, card: StatusCard, channelId?: string): Promise<void>;
   /** Posts in a thread, and returns the message's ID. */
   send(threadId: string, text: string, extras?: Extras): Promise<string>;
   /** The latest messages in a thread, oldest first, with long answers in full. Fails if the thread is gone. */
   history(threadId: string): Promise<Said[]>;
-  /** Posts in the main channel. */
-  post(message: Reply): Promise<void>;
+  /** Posts in a channel. */
+  post(message: Reply, channelId?: string): Promise<void>;
   /** Posts in the alerts channel, or the main one if there is none. It can notify you, but not with a list. */
   alert(message: Reply, notify?: boolean): Promise<void>;
-  /** Shows that Cortana is writing, in a thread or else the main channel, for about 10 seconds or until it posts there. */
-  typing(threadId?: string): Promise<void>;
-  /** Posts a message with buttons, in a thread or else the main channel, and returns its ID. It can notify you. */
-  sendCard(text: string, buttons: { id: string; label: string }[], threadId?: string, notify?: boolean): Promise<string>;
+  /** Shows that Cortana is writing, in a thread or channel, for about 10 seconds or until it posts there. */
+  typing(placeId?: string): Promise<void>;
+  /** Posts a message with buttons, in a thread or channel, and returns its ID. It can notify you. */
+  sendCard(text: string, buttons: { id: string; label: string }[], placeId?: string, notify?: boolean): Promise<string>;
   /** Replaces the message's text and its buttons. Its files stay. */
-  closeCard(messageId: string, text: string, threadId?: string, buttons?: Button[]): Promise<void>;
+  closeCard(messageId: string, text: string, placeId?: string, buttons?: Button[]): Promise<void>;
   /** Deletes a message in the main channel. Nothing happens if it is already gone. */
   deletePost(messageId: string): Promise<void>;
   /** Closes a thread. Writing in it opens it again. False if the thread is gone. */
   archive(threadId: string): Promise<boolean>;
   /** Deletes a thread and the post it hangs from, for good. False if the thread was already gone. */
-  deleteThread(threadId: string, messageId: string): Promise<boolean>;
+  deleteThread(threadId: string, messageId: string, channelId?: string): Promise<boolean>;
   /** What the handler returns is shown only to you. For Dismiss it can be empty, and a list replaces the one with the button. */
   onButton(handler: (press: ButtonPress) => Promise<Reply>): void;
   /** Finds a voice channel by its name, or the one you are in. */
@@ -155,6 +155,8 @@ export interface Message {
   guildId: string | null;
   channelId: string;
   files: FileLink[];
+  /** It mentions Cortana by name. */
+  called?: boolean;
   /** Recorded in Discord, so its only file is what you said. */
   voice?: boolean;
 }

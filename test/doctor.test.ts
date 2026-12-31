@@ -50,6 +50,9 @@ describe("cortana doctor", () => {
     const alerts = { ...PLACE, alertsChannelId: "4" };
     assert.equal(await check({ "/channels/4": { type: 0, guild_id: "1" } }, alerts), "");
     assert.match(await check({ "/channels/4": Object.assign(new Error("no"), { status: 403 }) }, alerts), /can't see the alerts channel/);
+    const general = { ...PLACE, generalChannelId: "5" };
+    assert.equal(await check({ "/channels/5": { type: 0, guild_id: "1" } }, general), "");
+    assert.match(await check({ "/channels/5": { ...hidden } }, general), /In the general channel, the bot lacks/);
   });
 
   it("works out permissions in Discord's order", () => {

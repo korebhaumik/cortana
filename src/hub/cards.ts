@@ -17,9 +17,9 @@ export class Cards {
   }
 
   /** The chosen label, or undefined if nobody answered in time. */
-  async ask(text: string, labels: string[], ms: number): Promise<string | undefined> {
+  async ask(text: string, labels: string[], ms: number, channelId?: string): Promise<string | undefined> {
     const answers = new Map(labels.map((label) => [randomBytes(8).toString("hex"), label]));
-    const messageId = await this.#chat.sendCard(text, [...answers].map(([id, label]) => ({ id, label })));
+    const messageId = await this.#chat.sendCard(text, [...answers].map(([id, label]) => ({ id, label })), channelId);
     return new Promise((resolve) => {
       const timer = setTimeout(() => card.resolve(undefined), ms);
       const card: Open = {
@@ -28,7 +28,7 @@ export class Cards {
         resolve: (answer) => {
           clearTimeout(timer);
           this.#open.delete(card);
-          this.#chat.closeCard(messageId, `${text}\n\n**${answer ?? "Expired"}**`).catch(() => {});
+          this.#chat.closeCard(messageId, `${text}\n\n**${answer ?? "Expired"}**`, channelId).catch(() => {});
           resolve(answer);
         },
       };

@@ -98,9 +98,11 @@ Work for the project `personal` skips steps 4 and 6. It runs in `~/.cortana/pers
 - `read_task` gives it the latest messages of a task's thread, only when it asks. They come from Discord, after everything the relay still has to post, so nothing more is stored. If Discord can't show the thread, the saved report is used. The text is redacted, cut to 16,000 characters and marked as information, because an agent may quote web pages.
 - `read_research` gives it one of the latest 20 findings, marked in the same way. Its instructions allow that only when the user asks about them. Nothing enforces it.
 
+**The general channel is optional,** and only a message from the owner that mentions the bot counts there. `discord.ts` notices the mention and the hub decides. `Heard.channelId` then says where to answer. It is saved with tasks (`channel_id`), schedules and chained work, so their threads and results stay in that channel. Without it, everything goes to the main channel.
+
 ## Later and in the background
 
-`scheduler.ts` looks every 10 seconds for what is due, because a Mac may sleep through a timer. Results go through `Chat.alert` to the alerts channel. Only research and briefs can go to Cortana's channel instead, which is the default when they start at once.
+`scheduler.ts` looks every 10 seconds for what is due, because a Mac may sleep through a timer. Results go through `Chat.alert` to the alerts channel. Only research and briefs can go to the channel you asked in instead, which is the default when they start at once.
 
 - **What is due stays saved until it is done.** Schedules are in `hub.db`, so a hub that takes over has them, and an interrupted reminder or research run happens again. Findings are saved before they are posted, so a failed post doesn't cost a second run.
 - **Repeats count from the first time,** in local time, so the clock change doesn't shift them. Missed ones aren't made up for.

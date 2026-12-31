@@ -30,8 +30,8 @@ export interface ChainOptions {
   goingOn(id: string): boolean;
   /** Has Cortana do a follow-up. Resolves once its turn is over, or if it couldn't have one. */
   wake(link: Link, before: Before, turn: Turn): Promise<void>;
-  /** Says something where you follow the earlier work: in its thread, or in Cortana's channel. */
-  tell(after: string, text: string): void;
+  /** Says something where you follow the earlier work: in its thread, or in a channel. */
+  tell(after: string, text: string, channelId?: string): void;
   redact(text: string): string;
   mayAct(): boolean;
   act(work: () => Promise<void>): Promise<void>;
@@ -166,10 +166,10 @@ export class Chain {
     if (started) {
       store.remove(link.id);
       this.#told.delete(link.id);
-      tell(link.after, `➡️ Next, **${plain(link.title)}**: ${text}`);
+      tell(link.after, `➡️ Next, **${plain(link.title)}**: ${text}`, link.work.channelId);
     } else if (this.#told.get(link.id) !== text) {
       this.#told.set(link.id, text);
-      tell(link.after, `⚠️ **${plain(link.title)}** should start now, but can't yet: ${text}\nI keep trying. To drop it, use \`/schedules\` with cancel: ${link.id}`);
+      tell(link.after, `⚠️ **${plain(link.title)}** should start now, but can't yet: ${text}\nI keep trying. To drop it, use \`/schedules\` with cancel: ${link.id}`, link.work.channelId);
     }
   }
 
@@ -188,7 +188,7 @@ export class Chain {
   /** The earlier work will never be done, so what waits for it goes too, and says so. */
   drop(id: string, why: string): void {
     const gone = this.#remove(id);
-    if (gone.length) this.#options.tell(id, `⚠️ ${gone.map(({ title }) => `**${plain(title)}**`).join(", ")} won't start, because ${why}.`);
+    if (gone.length) this.#options.tell(id, `⚠️ ${gone.map(({ title }) => `**${plain(title)}**`).join(", ")} won't start, because ${why}.`, gone[0]!.work.channelId);
   }
 
   /** Drops something that waits, and all that waits for it. Undefined if there is no such thing. */

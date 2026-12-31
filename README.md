@@ -22,7 +22,7 @@ You need [Bun](https://bun.com) 1.5 and at least one of the four agents installe
    USER_ID=...
    ```
 
-   Add `ALERTS_CHANNEL_ID=...` if reminders and background results should go to a channel of their own.
+   Add `ALERTS_CHANNEL_ID=...` if reminders and background results should go to a channel of their own, and `GENERAL_CHANNEL_ID=...` if Cortana should also answer in a shared channel when you mention it.
 
 4. **Connect it,** and add a git repository that has at least one commit:
 
