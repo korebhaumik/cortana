@@ -21,7 +21,7 @@ import {
 import { MODEL_NAMES } from "../agents/profiles.ts";
 import type { DiscordPlace } from "../config.ts";
 import { BRAIN_MODELS } from "./brain.ts";
-import { DISMISS, LONG_ANSWER, NotAllowed, type Button, type ButtonPress, type Call, type CallEvents, type Chat, type Room, type Command, type Extras, type Message, type Said, type StatusCard } from "./chat.ts";
+import { CLEAR, DISMISS, LONG_ANSWER, NotAllowed, type Button, type ButtonPress, type Call, type CallEvents, type Chat, type Room, type Command, type Extras, type ListCard, type Message, type Reply, type Said, type StatusCard } from "./chat.ts";
 import { findVoice, joinCall, watchArrivals } from "./discord-voice.ts";
 import { DISCORD_LIMIT, clip, split } from "./text.ts";
 
@@ -124,6 +124,20 @@ export function layOut({ tone, head, body, foot, buttons }: StatusCard, guildId:
   return rows.length ? card.addActionRowComponents(...rows) : card;
 }
 
+/** What a command shows, with each button beside what it is for. */
+export function layOutList({ parts }: ListCard, guildId: string): ContainerBuilder {
+  const card = new ContainerBuilder();
+  for (const part of parts) {
+    if (part === "line") card.addSeparatorComponents((line) => line);
+    else if (!part.button) card.addTextDisplayComponents((text) => text.setContent(part.text));
+    else {
+      const [row] = rowsOf([part.button], guildId, false);
+      card.addSectionComponents((section) => section.addTextDisplayComponents((text) => text.setContent(part.text)).setButtonAccessory(row!.components[0]!));
+    }
+  }
+  return card;
+}
+
 /** Discord takes 5 rows of 5 buttons. The first one stands out if it is the one you most likely want. */
 export function rowsOf(buttons: Button[], guildId: string, standOut = true): ActionRowBuilder<ButtonBuilder>[] {
   const all = buttons.map((button, n) => {
@@ -156,7 +170,7 @@ export class DiscordChat implements Chat {
     this.#client.on(Events.Error, (error) => log(`Discord: ${error.name}`));
   }
 
-  onCommand(handler: (command: Command) => Promise<string>): void {
+  onCommand(handler: (command: Command) => Promise<Reply>): void {
     this.#client.on(Events.InteractionCreate, (interaction) => {
       if (!interaction.isChatInputCommand()) return;
       const { commandName: name, guildId, channelId, user } = interaction;
@@ -168,12 +182,12 @@ export class DiscordChat implements Chat {
     });
   }
 
-  onButton(handler: (press: ButtonPress) => Promise<string>): void {
+  onButton(handler: (press: ButtonPress) => Promise<Reply>): void {
     this.#client.on(Events.InteractionCreate, (interaction) => {
       if (!interaction.isButton()) return;
       const { customId: id, message, user, guildId } = interaction;
       const press = () => handler({ id, messageId: message.id, userId: user.id, guildId });
-      void (id === DISMISS ? this.#dismiss(interaction, press) : this.#answer(interaction, press));
+      void (id === DISMISS || id.startsWith(CLEAR) ? this.#inPlace(interaction, press) : this.#answer(interaction, press));
     });
   }
 
@@ -327,25 +341,32 @@ export class DiscordChat implements Chat {
     await place.messages.edit(messageId, { content: clip(text, DISCORD_LIMIT), components: rowsOf(buttons, this.#place.guildId) });
   }
 
-  /** Says nothing if it works, or you would have an answer to dismiss instead. */
-  async #dismiss(interaction: ButtonInteraction, handler: () => Promise<string>): Promise<void> {
+  /** Changes the message with the button. It says nothing else if that works, or you would have one more answer to dismiss. */
+  async #inPlace(interaction: ButtonInteraction, handler: () => Promise<Reply>): Promise<void> {
     try {
       await interaction.deferUpdate();
-      const problem = await handler();
-      if (problem) await interaction.followUp({ content: problem, flags: MessageFlags.Ephemeral });
+      const reply = await handler();
+      if (typeof reply !== "string") await interaction.editReply(this.#list(reply));
+      else if (reply) await interaction.followUp({ content: reply, flags: MessageFlags.Ephemeral });
     } catch (error) {
-      this.#log(`could not dismiss a notice: ${nameOf(error)}`);
+      this.#log(`could not change a message: ${nameOf(error)}`);
       await interaction.followUp({ content: "I couldn't remove that. Try again.", flags: MessageFlags.Ephemeral }).catch(() => {});
     }
   }
 
+  #list(card: ListCard) {
+    return { components: [layOutList(card, this.#place.guildId)], flags: MessageFlags.IsComponentsV2 } as const;
+  }
+
   async #answer(
     interaction: ChatInputCommandInteraction | ButtonInteraction,
-    handler: () => Promise<string>,
+    handler: () => Promise<Reply>,
   ): Promise<void> {
     try {
       await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-      const [first = "Done.", ...rest] = split(await handler());
+      const reply = await handler();
+      if (typeof reply !== "string") return void (await interaction.editReply(this.#list(reply)));
+      const [first = "Done.", ...rest] = split(reply);
       await interaction.editReply(first);
       for (const part of rest) await interaction.followUp({ content: part, flags: MessageFlags.Ephemeral });
     } catch (error) {

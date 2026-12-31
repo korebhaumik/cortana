@@ -245,7 +245,7 @@ async function withBrain(t: Test, worker: Parameters<typeof setUp>[4] = {}) {
   await env.hub.close();
   options.brain = { dir: join(env.dir, "brain"), socket: join(env.dir, "c.sock"), agents: FAKE_AGENTS };
   env.hub = await env.startHub(port);
-  for (const end = Date.now() + 5000; !(await env.chat.command("status")).startsWith("**Connected:** air"); ) {
+  for (const end = Date.now() + 5000; !(await env.chat.command("status")).includes("🟢 **air**"); ) {
     if (Date.now() > end) throw new Error("the worker never came back");
     await new Promise((resolve) => setTimeout(resolve, 20));
   }

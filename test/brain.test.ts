@@ -27,7 +27,7 @@ async function withBrain(t: Test, brain: BrainSettings = {}, worker: Parameters<
 }
 
 async function online(chat: FakeChat) {
-  for (const end = Date.now() + 5000; !(await chat.command("status")).startsWith("**Connected:** air"); ) {
+  for (const end = Date.now() + 5000; !(await chat.command("status")).includes("🟢 **air**"); ) {
     if (Date.now() > end) throw new Error("the worker never came back");
     await new Promise((resolve) => setTimeout(resolve, 20));
   }

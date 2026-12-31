@@ -13,7 +13,7 @@ import { Lease, type Board, type Note } from "../src/hub/lease.ts";
 import { hashKey } from "../src/hub/worker-link.ts";
 import { HubStore } from "../src/store/hub-store.ts";
 import { Worker } from "../src/worker/worker.ts";
-import { cable, FAKE_AGENTS, FakeChat, nextPort, OWNER, setUp, until } from "./helpers.ts";
+import { cable, FAKE_AGENTS, FakeChat, nextPort, OWNER, setUp, until, wordsOf } from "./helpers.ts";
 
 /** The real times, about 200 times faster. */
 const TIMES: Times = { renewMs: 80, lookMs: 40, giveUpMs: 500, takeOverMs: 1200, releasedMs: 400, settleMs: 20, steadyMs: 150, pauseMs: 1500 };
@@ -56,7 +56,7 @@ class Discord {
       findVoice: async () => ({ problem: "not here" }),
       onArrival: () => {},
       joinVoice: async () => ({ problem: "not here" }),
-      onCommand: (handler) => void (handlers.command = handler),
+      onCommand: (handler) => void (handlers.command = async (command) => wordsOf(await handler(command))),
       onMessage: (handler) => void (handlers.message = handler),
       onButton: (_: (press: ButtonPress) => Promise<string>) => {},
       start: async () => (reach(), void online.set(chat, handlers)),
@@ -194,9 +194,7 @@ async function twoMacs(t: TestContext) {
   const bothWork = async () => {
     for (const deadline = Date.now() + 8000; ; await wait(20)) {
       const [first] = await discord.command("status");
-      // Only this line counts, since a task's line names its Mac too.
-      const connected = /^\*\*Connected:\*\*.*$/m.exec(first?.answer ?? "")?.[0] ?? "";
-      if (connected.includes("air") && connected.includes("mini")) return;
+      if (["air", "mini"].every((name) => first?.answer.includes(`🟢 **${name}**`))) return;
       if (Date.now() > deadline) throw new Error(`workers missing: ${first?.answer}`);
     }
   };
@@ -257,7 +255,7 @@ describe("the hub on two Macs", () => {
     assert.equal(room.posts.filter((post) => post === "finished first").length, 1);
     await until(() => room.posts.at(-1)!.includes("now run on **mini**"), "the announcement, after the answer");
     await bothWork();
-    assert.match(await command("status"), /done · air/);
+    assert.match(await command("status"), /✅ [^\n]* · air/);
   });
 
   it("stops by itself when only its Discord connection is lost", async (t) => {

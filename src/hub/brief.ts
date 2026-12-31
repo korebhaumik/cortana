@@ -1,12 +1,11 @@
 import type { AgentUsage } from "../protocol.ts";
 import { threadOf, type HubTask } from "../store/hub-store.ts";
+import { NEARLY_USED } from "./lists.ts";
 import { moment } from "./relay.ts";
 import { clip, plain } from "./text.ts";
 
 /** More than this in one group is only counted. */
 const MAX_SHOWN = 10;
-/** From here on, it matters when a plan's limit resets. */
-const NEARLY_USED = 80;
 
 export interface BriefParts {
   since: number;
