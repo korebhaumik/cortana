@@ -158,10 +158,10 @@ Things can repeat hourly, daily, on weekdays, weekly or monthly, in the local ti
 - **It acts at each pause** of about a second. What you add while it is still working on an answer goes to it as one message afterwards, so you can correct yourself.
 - **It hears only you.** What others say isn't recorded or written down. When someone else is in the channel, it acts only on sentences with "Cortana" in them, and doesn't show the rest.
 - **Some things need a button.** Cortana may have misheard you, so stopping a task, building a plan, cancelling something planned, archiving threads and forgetting a fact wait until you press **Yes** in its channel. The hub enforces that, whatever the model does. The question expires after 10 minutes. If you type the request instead, it happens at once.
-- **It leaves** when you do, when you say so, or if you don't come within 5 minutes. A restart, or a sudden move of the hub to another Mac, also ends it, and you have to ask again. A planned move waits until the call is over.
+- **It leaves** 1.5 seconds after you do, when you say so, or if you don't come within 5 minutes. A restart, or a sudden move of the hub to another Mac, also ends it, and you have to ask again. A planned move waits until the call is over.
 - **It needs** what voice messages need. The bot's role also needs the **Connect** permission. If it can't join, turn that on under Server Settings → Roles. Stage channels don't work.
 
-**Joining by itself.** Say "always join me in General", and Cortana comes along whenever you enter that voice channel. It says so in its own channel each time. There is one such channel at a time. "Stop joining by yourself" turns it off.
+**Joining by itself.** Say "always join me in General", and Cortana comes along 1.5 seconds after you enter that voice channel. If you only pass through, it stays out, and if you drop out and are back within 1.5 seconds, it stays in. It says so in its own channel each time. There is one such channel at a time. "Stop joining by yourself" turns it off.
 
 - **If you send it away** while you're still there, it stays away until you enter the channel again.
 - **After a restart** of the hub, it joins again if you're in that channel.

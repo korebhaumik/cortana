@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import { join } from "node:path";
 import { describe, it, type TestContext } from "node:test";
 import type { Heard } from "../src/hub/brain.ts";
-import { pickRoom } from "../src/hub/discord-voice.ts";
+import { ChannelType, Events, type Client } from "discord.js";
+import { Attendance, pickRoom, watchArrivals } from "../src/hub/discord-voice.ts";
 import type { HubOptions } from "../src/hub/hub.ts";
 import { Listener } from "../src/hub/listener.ts";
 import { oggFile, Sentences, SILENCE } from "../src/hub/speech.ts";
@@ -516,6 +518,61 @@ describe("risky requests in a voice channel", { concurrency: 4 }, () => {
     say('TOOL stop_task {"task":"nope"}');
     await posted("no task with that ID");
     assert.equal(chat.cards.length, 0);
+  });
+});
+
+describe("following you with a delay", { concurrency: 4 }, () => {
+  it("leaves a moment after you, unless you come back", async () => {
+    const ended: string[] = [];
+    const attendance = new Attendance("a", "a", (why) => ended.push(why), { leaveMs: 150, aloneMs: 60_000 });
+    attendance.you("a"); // You muted yourself, for example.
+    attendance.you(undefined);
+    await wait(50);
+    attendance.you("a");
+    await wait(200);
+    assert.deepEqual(ended, []);
+    attendance.you("b");
+    await wait(50);
+    attendance.you(undefined); // Doesn't start the wait again.
+    assert.deepEqual(ended, []);
+    await until(() => ended.length === 1, "the end");
+    assert.deepEqual(ended, ["you left"]);
+  });
+
+  it("stays if it is dragged to where you went, and waits longer where you never were", async () => {
+    const ended: string[] = [];
+    const end = (why: string) => ended.push(why);
+    const dragged = new Attendance("a", "a", end, { leaveMs: 100, aloneMs: 100 });
+    dragged.you("b");
+    dragged.moved("b");
+    const stopped = new Attendance("a", undefined, end, { leaveMs: 100, aloneMs: 100 });
+    stopped.stop();
+    await wait(200);
+    assert.deepEqual(ended, []);
+    new Attendance("a", undefined, end, { leaveMs: 60_000, aloneMs: 50 });
+    await until(() => ended.length === 1, "the end");
+    assert.deepEqual(ended, ["you didn't come"]);
+  });
+
+  it("comes a moment after you, unless you went on", async () => {
+    const state = (id: string, name?: string) => ({ id, guild: { id: "guild" }, channelId: name ?? null, channel: name ? { id: name, name, type: ChannelType.GuildVoice } : null });
+    const states = new Map([["owner", state("owner", "Start")]]);
+    const client = Object.assign(new EventEmitter(), { guilds: { cache: new Map([["guild", { voiceStates: { cache: states } }]]) } });
+    const arrived: string[] = [];
+    watchArrivals(client as unknown as Client<true>, { guildId: "guild", ownerId: "owner" }, ({ name }) => arrived.push(name), 150);
+    const go = (from?: string, to?: string, id = "owner") => client.emit(Events.VoiceStateUpdate, state(id, from), state(id, to));
+    assert.deepEqual(arrived, []);
+    await until(() => arrived.length === 1, "being there already");
+    go("Start", "Hall");
+    await wait(50);
+    go("Hall", "Lounge");
+    go("Lounge", "Lounge"); // You muted yourself, for example.
+    go(undefined, "Den", "stranger");
+    await until(() => arrived.length === 2, "the arrival");
+    go("Lounge", "Hall");
+    go("Hall", undefined);
+    await wait(250);
+    assert.deepEqual(arrived, ["Start", "Lounge"]);
   });
 });
 
