@@ -12,7 +12,7 @@ import { Brain, BRAIN_MODELS, type BrainOptions, type Heard } from "./brain.ts";
 import { writeBrief } from "./brief.ts";
 import { Cards } from "./cards.ts";
 import { Chain, follow, type Before } from "./chain.ts";
-import { NotAllowed, type ButtonPress, type Chat, type Command, type Message, type Said } from "./chat.ts";
+import { NotAllowed, type ButtonPress, type Chat, type Command, type Message, type Room, type Said } from "./chat.ts";
 import { chooseHost, findHost, type HostView } from "./choose-host.ts";
 import { Enrolment } from "./enrolment.ts";
 import { Listener } from "./listener.ts";
@@ -215,7 +215,10 @@ export class Hub {
     );
     options.chat.onMessage((message) => hub.#message(message));
     for (const { name } of hub.#store.hosts()) hub.#lost(name); // Until each one connects.
-    if (options.brain) await hub.#startBrain(options.brain);
+    if (options.brain) {
+      await hub.#startBrain(options.brain);
+      options.chat.onArrival((room) => void hub.#follow(room));
+    }
     hub.#scheduler.start();
     hub.#waitingOnYou.start();
     hub.#chain.start();
@@ -1202,6 +1205,7 @@ export class Hub {
         if (!id) return this.#listener.disconnect();
         return withTask(id, (task) => (this.#deleting.has(threadTask(task)) ? BEING_DELETED : `${this.#listener.connect(task.id)} Its thread: <#${threadOf(task)}>`));
       },
+      auto_join: ({ on, channel }) => this.#setAutoJoin(on, channel),
       mute_voice: ({ on }) => this.#listener.mute(on),
       leave_voice: () => this.#listener.leave(),
       remember: ({ fact }) => {
@@ -1262,6 +1266,35 @@ export class Hub {
   }
 
   /** What Cortana is shown with every message, so it never relies on an old picture. */
+  /** The voice channel that Cortana follows you into. */
+  get #autoJoin(): Room | undefined {
+    const saved = this.#store.setting("auto join");
+    return saved ? (JSON.parse(saved) as Room) : undefined;
+  }
+
+  async #setAutoJoin(on: boolean, channel?: string): Promise<string> {
+    if (!on) {
+      const room = this.#autoJoin;
+      this.#store.set("auto join", "");
+      return room ? `I no longer join ${room.name} by myself.` : "I wasn't joining any channel by myself.";
+    }
+    const room = await this.#options.chat.findVoice(channel);
+    if ("problem" in room) return room.problem;
+    this.#store.set("auto join", JSON.stringify(room));
+    return `From now on I join ${room.name} whenever the user enters it. If they are there already, use join_voice as well.`;
+  }
+
+  async #follow(room: Room): Promise<void> {
+    if (!this.#mayAct() || this.#autoJoin?.id !== room.id || this.#listener.joining || this.#listener.channel === room.name) return;
+    try {
+      const said = await this.#act(() => this.#listener.join(room.id));
+      if (!this.#mayAct()) return;
+      await this.#post(this.#listener.channel ? `🎧 I joined **${plain(room.name)}** and I'm listening.` : `⚠️ I couldn't join you: ${plain(said)}`);
+    } catch (error) {
+      this.#options.log?.(`could not follow into a voice channel: ${reasonOf(error)}`);
+    }
+  }
+
   /** What can't easily be undone waits for a button when you only said it, because it may have been misheard. */
   #confirming(tools: ToolHandlers): Partial<ToolHandlers> {
     const planned = (id: string) => [...this.#scheduler.list(), ...this.#chain.list()].find((line) => line.includes(`\`${id.trim()}\``));
@@ -1340,6 +1373,7 @@ export class Hub {
         ].join("; ")}`;
       }),
       ...(this.#listener.channel ? [`Voice: you are ${this.#listener.muted ? "muted, so you hear nothing," : "listening to the user"} in ${plain(this.#listener.channel)}${this.#listener.takesNotes ? ", and only taking notes while they think out loud" : ""}${this.#listener.talksTo ? `, but what they say there goes straight to task ${this.#listener.talksTo}` : ""}`] : []),
+      ...(this.#autoJoin ? [`Voice channel you join by yourself when the user enters it: ${plain(this.#autoJoin.name)}`] : []),
       "Tasks in progress:",
       ...(active.length ? active.map(describe) : ["none"]),
       ...(plans.length ? ["Plans that wait for the user's go-ahead:", ...plans.map(describe)] : []),

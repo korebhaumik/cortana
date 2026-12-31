@@ -28,6 +28,12 @@ export interface CallEvents {
   ended(why?: string): void;
 }
 
+/** A voice channel of the server. */
+export interface Room {
+  id: string;
+  name: string;
+}
+
 /** The bot lacks the permission for this. */
 export class NotAllowed extends Error {}
 
@@ -59,6 +65,10 @@ export interface Chat {
   /** Deletes a thread and the post it hangs from, for good. False if the thread was already gone. */
   deleteThread(threadId: string, messageId: string): Promise<boolean>;
   onButton(handler: (press: ButtonPress) => Promise<string>): void;
+  /** Finds a voice channel by its name, or the one you are in. */
+  findVoice(channel: string | undefined): Promise<Room | { problem: string }>;
+  /** Called when you enter a voice channel, and at once if you are in one already. */
+  onArrival(handler: (room: Room) => void): void;
   /** Joins a voice channel by its name, or the one you are in, and listens only to you. */
   joinVoice(channel: string | undefined, events: CallEvents): Promise<Call | { problem: string }>;
 }

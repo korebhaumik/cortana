@@ -48,6 +48,10 @@ export class Listener {
     return this.#call?.channel;
   }
 
+  get joining(): boolean {
+    return this.#joining;
+  }
+
   /** In a call, or still passing on what was said there. */
   get busy(): boolean {
     return !!this.#call || this.#joining || this.#passing || !!this.#notes;

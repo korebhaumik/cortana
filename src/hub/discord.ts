@@ -20,8 +20,8 @@ import {
 import { MODEL_NAMES } from "../agents/profiles.ts";
 import type { DiscordPlace } from "../config.ts";
 import { BRAIN_MODELS } from "./brain.ts";
-import { LONG_ANSWER, NotAllowed, type ButtonPress, type Call, type CallEvents, type Chat, type Command, type Message, type Said, type TextFile } from "./chat.ts";
-import { joinCall } from "./discord-voice.ts";
+import { LONG_ANSWER, NotAllowed, type ButtonPress, type Call, type CallEvents, type Chat, type Room, type Command, type Message, type Said, type TextFile } from "./chat.ts";
+import { findVoice, joinCall, watchArrivals } from "./discord-voice.ts";
 import { DISCORD_LIMIT, clip, split } from "./text.ts";
 
 const REASONING = ["low", "medium", "high"];
@@ -172,6 +172,15 @@ export class DiscordChat implements Chat {
   async stop(): Promise<void> {
     this.#call?.leave();
     await this.#client.destroy();
+  }
+
+  async findVoice(channel: string | undefined): Promise<Room | { problem: string }> {
+    if (!this.#client.isReady()) return { problem: "Discord isn't connected right now. Try again in a moment." };
+    return findVoice(this.#client, this.#place, channel);
+  }
+
+  onArrival(handler: (room: Room) => void): void {
+    if (this.#client.isReady()) watchArrivals(this.#client, this.#place, handler);
   }
 
   async joinVoice(channel: string | undefined, events: CallEvents): Promise<Call | { problem: string }> {

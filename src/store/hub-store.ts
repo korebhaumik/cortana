@@ -2,6 +2,9 @@ import type { DatabaseSync } from "node:sqlite";
 import type { AnswerMessage, TaskState } from "../protocol.ts";
 import { openDatabase } from "./database.ts";
 
+/** `auto join` is the voice channel that Cortana follows you into, as JSON, or empty. */
+type Setting = "term" | "main" | "led by" | "auto join";
+
 export interface HubTask {
   id: string;
   project: string;
@@ -331,12 +334,12 @@ export class HubStore {
     this.#db.prepare("UPDATE hosts SET address = ? WHERE name = ? AND address IS NOT ?").run(address, name, address);
   }
 
-  setting(name: "term" | "main" | "led by"): string | undefined {
+  setting(name: Setting): string | undefined {
     const row = this.#db.prepare("SELECT value FROM settings WHERE name = ?").get(name);
     return row && String(row.value);
   }
 
-  set(name: "term" | "main" | "led by", value: string): void {
+  set(name: Setting, value: string): void {
     this.#db.prepare("INSERT OR REPLACE INTO settings (name, value) VALUES (?, ?)").run(name, value);
   }
 

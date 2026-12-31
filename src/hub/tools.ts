@@ -106,6 +106,10 @@ export const TOOLS = {
     description: "In the voice channel, puts the user through to a task's agent. What they say then goes straight to it, until they say \"back to Cortana\". Only when the user asks to talk to it directly; use message_task to pass on a single thing.",
     input: z.object({ task: taskId.optional().describe("The task's 6-character ID. Leave out to have the user talk to you again") }),
   },
+  auto_join: {
+    description: "Sets one voice channel that you join by yourself whenever the user enters it, or turns that off. Only when the user asks for it.",
+    input: z.object({ on: z.boolean(), channel: z.string().optional().describe("With on: the voice channel's name. Leave out for the one the user is in") }),
+  },
   mute_voice: {
     description: "Stays in the voice channel but ignores what the user says there, until they say your name. Can also undo that.",
     input: z.object({ on: z.boolean().describe("true to stop listening for now, false to listen again") }),
