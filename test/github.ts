@@ -15,11 +15,21 @@ fs.appendFileSync(at("gh.log"), JSON.stringify(args) + "\\n");
 const state = JSON.parse(fs.readFileSync(at("gh.json"), "utf8"));
 const what = args.slice(0, 2).join(" ");
 if (state.down && what === "pr view") process.exit(1);
-if (what === "repo view") console.log(JSON.stringify({ defaultBranchRef: { name: "main" }, viewerPermission: state.permission }));
-else if (what === "pr view") console.log(JSON.stringify({ state: state.pr, closedAt: state.pr === "OPEN" ? null : (state.closedAt ?? new Date().toISOString()), body: state.body ?? (fs.existsSync(at("body")) ? fs.readFileSync(at("body"), "utf8").replace(/\\n/g, "\\r\\n") : "") }));
+const did = (name) => fs.existsSync(at(name));
+const head = () => did("head") ? require("node:child_process").execFileSync("git", ["rev-parse", fs.readFileSync(at("head"), "utf8")], { cwd: at("github.git"), encoding: "utf8" }).trim() : "";
+if (what === "repo view") console.log(JSON.stringify({ defaultBranchRef: { name: "main" }, viewerPermission: state.permission, squashMergeAllowed: true, mergeCommitAllowed: false, rebaseMergeAllowed: true, viewerDefaultMergeMethod: "MERGE", ...state.repo }));
+else if (what === "pr ready") fs.writeFileSync(at("ready"), "");
+else if (what === "pr merge") {
+  if (state.refuses) { console.error(state.refuses); process.exit(1); }
+  if (args[args.indexOf("--match-head-commit") + 1] !== head()) process.exit(1);
+  if (!state.queue) fs.writeFileSync(at("merged"), "");
+}
+else if (what === "pr view" && args[4].includes("headRefOid")) console.log(JSON.stringify({ title: "feat(demo): add a file", state: did("merged") ? "MERGED" : state.pr, isDraft: !did("ready"), baseRefName: "main", headRefOid: head(), mergeable: "MERGEABLE", statusCheckRollup: [], reviewDecision: "", ...state.pull }));
+else if (what === "pr view") console.log(JSON.stringify({ state: did("merged") ? "MERGED" : state.pr, closedAt: state.pr === "OPEN" ? null : (state.closedAt ?? new Date().toISOString()), body: state.body ?? (fs.existsSync(at("body")) ? fs.readFileSync(at("body"), "utf8").replace(/\\n/g, "\\r\\n") : "") }));
 else if (what === "pr list") console.log("[]");
 else if (what === "pr create" || what === "pr edit") {
   fs.writeFileSync(at("body"), args[args.indexOf("--body") + 1]);
+  if (args[1] === "create") fs.writeFileSync(at("head"), args[args.indexOf("--head") + 1]);
   console.log("${PR_URL}");
 }
 else process.exit(1);
@@ -61,5 +71,6 @@ export async function onGitHub(t: Parameters<typeof setUp>[0], project: { pullRe
     const answer = await env.chat.command("task", { project: "demo", prompt, ...(model ? { model } : {}) });
     assert.match(answer, /^(Started|Queued)/);
   };
-  return { ...env, set, remote, created, edited, branches, task };
+  const changed = () => calls().filter((args) => args[1] === "ready" || args[1] === "merge").map((args) => args.slice(1));
+  return { ...env, set, remote, changed, created, edited, branches, task };
 }

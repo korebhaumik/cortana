@@ -9,6 +9,8 @@ import {
   PROTOCOL,
   toHub,
   type AgentUsage,
+  type PullAnswer,
+  type PullChange,
   type PullState,
   type Cleaned,
   type Condition,
@@ -130,6 +132,12 @@ export class WorkerLink {
   async pulls(host: string, urls: string[]): Promise<PullState[] | undefined> {
     const reply = await this.#ask(host, { type: "pulls", id: randomUUID(), urls }, 20_000);
     return reply?.type === "pulls" ? reply.states : undefined;
+  }
+
+  /** Looks at a task's pull request, or changes it. Without an answer to a change, it may still have happened. */
+  async pull(host: string, taskId: string, change?: PullChange): Promise<PullAnswer | undefined> {
+    const reply = await this.#ask(host, { type: "pull", id: randomUUID(), taskId, ...(change && { change }) }, change ? 3 * 60_000 : 50_000);
+    return reply?.type === "pull" ? reply : undefined;
   }
 
   /** Undefined if the host isn't there, drops off or takes too long. */
