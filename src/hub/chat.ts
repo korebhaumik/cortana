@@ -67,7 +67,7 @@ export interface Chat {
   onButton(handler: (press: ButtonPress) => Promise<string>): void;
   /** Finds a voice channel by its name, or the one you are in. */
   findVoice(channel: string | undefined): Promise<Room | { problem: string }>;
-  /** Called when you enter a voice channel, and at once if you are in one already. */
+  /** Called shortly after you enter a voice channel, or if you are in one already. */
   onArrival(handler: (room: Room) => void): void;
   /** Joins a voice channel by its name, or the one you are in, and listens only to you. */
   joinVoice(channel: string | undefined, events: CallEvents): Promise<Call | { problem: string }>;

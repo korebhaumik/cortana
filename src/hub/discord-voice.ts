@@ -6,6 +6,8 @@ import { oggFile, Sentences } from "./speech.ts";
 const CONNECT_MS = 20_000;
 /** How long Cortana waits in a call for you. */
 const ALONE_MS = 5 * 60_000;
+/** How long Cortana waits before it follows you in or out, in case you only pass through or your connection drops. */
+const FOLLOW_MS = 1500;
 /** About 5 seconds of speech. Discord's encryption can fail for a moment when someone joins. */
 const MAX_UNREADABLE = 250;
 
@@ -37,11 +39,57 @@ export async function findVoice(client: Client<true>, { guildId, ownerId }: { gu
   return "problem" in room ? room : { id: room.id, name: room.name };
 }
 
-/** Tells when someone enters a voice channel, and at once if they are in one already. */
-export function watchArrivals(client: Client<true>, { guildId, ownerId }: { guildId: string; ownerId: string }, handler: (room: Room) => void): void {
+/** Decides when a call is over because you aren't there. */
+export class Attendance {
+  readonly #end: (why: string) => void;
+  readonly #leaveMs: number;
+  readonly #aloneMs: number;
+  #here: string;
+  #yours: string | undefined;
+  #timer: NodeJS.Timeout | undefined;
+
+  constructor(here: string, yours: string | undefined, end: (why: string) => void, { leaveMs = FOLLOW_MS, aloneMs = ALONE_MS } = {}) {
+    [this.#end, this.#leaveMs, this.#aloneMs] = [end, leaveMs, aloneMs];
+    [this.#here, this.#yours] = [here, yours];
+    this.moved(here);
+  }
+
+  /** The channel Cortana is in. */
+  get here(): string {
+    return this.#here;
+  }
+
+  /** You are in this channel now, or in none. */
+  you(channel: string | undefined): void {
+    const left = this.#yours === this.#here && channel !== this.#here;
+    this.#yours = channel;
+    if (channel === this.#here) this.stop();
+    else if (left) this.#wait(this.#leaveMs, "you left");
+  }
+
+  /** Someone dragged Cortana to this channel. */
+  moved(here: string): void {
+    this.#here = here;
+    if (this.#yours === here) this.stop();
+    else this.#wait(this.#aloneMs, "you didn't come");
+  }
+
+  stop(): void {
+    clearTimeout(this.#timer);
+  }
+
+  #wait(ms: number, why: string): void {
+    this.stop();
+    this.#timer = setTimeout(() => this.#end(why), ms);
+  }
+}
+
+/** Tells when someone has entered a voice channel and stayed for a moment. Being there already counts, too. */
+export function watchArrivals(client: Client<true>, { guildId, ownerId }: { guildId: string; ownerId: string }, handler: (room: Room) => void, waitMs = FOLLOW_MS): void {
+  let timer: NodeJS.Timeout | undefined;
   const arrived = ({ channel }: VoiceState) => {
-    // Later, so that a call you just left has ended by then.
-    if (channel?.type === ChannelType.GuildVoice) setImmediate(() => handler({ id: channel.id, name: channel.name }));
+    clearTimeout(timer); // You went on, or left again.
+    if (channel?.type === ChannelType.GuildVoice) timer = setTimeout(() => handler({ id: channel.id, name: channel.name }), waitMs).unref();
   };
   client.on(Events.VoiceStateUpdate, (before, now) => {
     if (now.guild.id === guildId && now.id === ownerId && now.channelId !== before.channelId) arrived(now);
@@ -76,43 +124,34 @@ export async function joinCall(
     return { problem: `Discord didn't connect me to ${room.name} in time. Try again in a moment.` };
   }
 
-  let here = room.id;
   let { name } = room;
   let over = false;
   let unreadable = 0;
-  let alone: NodeJS.Timeout | undefined;
   const sentences = new Sentences({
     done: (packets) => {
       // Someone whose account isn't known here counts as a person.
-      const others = states.some(({ channelId, id, member }) => channelId === here && id !== ownerId && id !== client.user.id && !member?.user.bot);
+      const others = states.some(({ channelId, id, member }) => channelId === attendance.here && id !== ownerId && id !== client.user.id && !member?.user.bot);
       events.heard({ name: "speech.ogg", bytes: oggFile(packets) }, others);
     },
   });
   const end = (why?: string) => {
     if (over) return;
     over = true;
-    clearTimeout(alone);
+    attendance.stop();
     client.off(Events.VoiceStateUpdate, moved);
     sentences.finish(); // What you said last still counts.
     leaveDiscord();
     events.ended(why);
   };
-  const waitForOwner = () => {
-    clearTimeout(alone);
-    if (states.get(ownerId)?.channelId !== here) alone = setTimeout(() => end("you didn't come"), ALONE_MS);
-  };
-  const moved = (before: VoiceState, now: VoiceState) => {
+  const attendance = new Attendance(room.id, states.get(ownerId)?.channelId ?? undefined, end);
+  const moved = (_: VoiceState, now: VoiceState) => {
     if (now.guild.id !== guildId) return;
     if (now.id === client.user.id) {
       if (!now.channelId) return end("Discord disconnected me");
-      if (now.channelId === here) return;
+      if (now.channelId === attendance.here) return;
       name = now.channel?.name ?? name;
-      here = now.channelId; // Someone dragged Cortana to another channel.
-      waitForOwner();
-    } else if (now.id === ownerId && before.channelId !== now.channelId) {
-      if (now.channelId === here) clearTimeout(alone);
-      else if (before.channelId === here) end("you left");
-    }
+      attendance.moved(now.channelId);
+    } else if (now.id === ownerId) attendance.you(now.channelId ?? undefined);
   };
   client.on(Events.VoiceStateUpdate, moved);
   let reconnecting = false;
@@ -139,7 +178,6 @@ export async function joinCall(
     stream.once("close", () => setImmediate(listen));
   };
   listen();
-  waitForOwner();
   return {
     get channel() {
       return name;
