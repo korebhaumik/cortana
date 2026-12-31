@@ -171,6 +171,7 @@ export class Hub {
       chat: options.chat,
       transcribe: options.transcribe && (async (speech) => clip(await options.transcribe!(speech), MAX_TRANSCRIPT)),
       hear: async (message) => this.#brain?.hear(message),
+      tell: (id, text) => this.#sayTo(id, text),
       post: (text) => this.#post(text),
       redact: redactor(options.secrets),
       mayAct: () => this.#mayAct(),
@@ -1193,6 +1194,10 @@ export class Hub {
       archive_tasks: ({ tasks }) => this.#archive(tasks),
       join_voice: ({ channel }) => this.#listener.join(channel),
       take_notes: ({ action }) => (action === "start" ? this.#listener.startNotes() : action === "finish" ? this.#listener.finishNotes() : this.#listener.dropNotes()),
+      talk_to_task: ({ task: id }) => {
+        if (!id) return this.#listener.disconnect();
+        return withTask(id, (task) => (this.#deleting.has(threadTask(task)) ? BEING_DELETED : `${this.#listener.connect(task.id)} Its thread: <#${threadOf(task)}>`));
+      },
       leave_voice: () => this.#listener.leave(),
       remember: ({ fact }) => {
         const result = this.#memory.add(fact);
@@ -1280,7 +1285,7 @@ export class Hub {
           agents?.join(", ") ?? "models still being checked",
         ].join("; ")}`;
       }),
-      ...(this.#listener.channel ? [`Voice: you are listening to the user in ${plain(this.#listener.channel)}${this.#listener.takesNotes ? ", and only taking notes while they think out loud" : ""}`] : []),
+      ...(this.#listener.channel ? [`Voice: you are listening to the user in ${plain(this.#listener.channel)}${this.#listener.takesNotes ? ", and only taking notes while they think out loud" : ""}${this.#listener.talksTo ? `, but what they say there goes straight to task ${this.#listener.talksTo}` : ""}`] : []),
       "Tasks in progress:",
       ...(active.length ? active.map(describe) : ["none"]),
       ...(plans.length ? ["Plans that wait for the user's go-ahead:", ...plans.map(describe)] : []),
@@ -1355,7 +1360,22 @@ export class Hub {
     if (!heard || !this.#mayAct()) return;
     const { files, transcripts = [] } = heard;
     const text = [heard.text, ...transcripts.map(({ file, text }) => `[Transcript of ${file.name}]\n${text}\n[End of transcript]`)].filter(Boolean).join("\n\n");
-    if (!text.trim() && !files.length) return;
+    if (text.trim() || files.length) this.#passOn(task, text, files);
+  }
+
+  /** What you say in a voice channel while you talk to a task. Returns why, if that isn't possible any more. */
+  #sayTo(id: string, text: string): string | undefined {
+    const task = this.#store.get(id);
+    if (!task) return "that task is gone.";
+    if (this.#deleting.has(threadTask(task))) return BEING_DELETED;
+    this.#store.setArchived(threadTask(task), false);
+    this.#relay.say(task, `🎙️ ${plain(clip(redactor(this.#options.secrets)(text), 1500))}`);
+    this.#passOn(task, text, []);
+    return undefined;
+  }
+
+  /** Gives a task's agent what you said to it, or builds its plan if that was a go-ahead. */
+  #passOn(task: HubTask, text: string, files: FileLink[]): void {
     if (planReady(task) && !files.length && GO_AHEAD.test(text)) {
       if (!this.#build(task)) this.#relay.say(task, `${task.host} isn't connected, so it can't start yet. Say it again later.`);
       return;

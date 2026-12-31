@@ -18,7 +18,25 @@ const last = (words: string) => new RegExp(`(?:^|[.!?…]\\s+)${FILLER}(?:${word
 const DONE = last("(?:i'm |i am |we're |and )?(?:done|finished)|that's (?:it|all|everything|the plan|the idea|my plan|my idea)(?: for now)?");
 const DROP = last("(?:drop|discard|cancel|delete|scrap|forget) (?:the|my|those|these) notes");
 
+const BACK = new RegExp(
+  String.raw`(?:^|[.!?…,]\s+)${FILLER}(?:(?:(?:take|put|bring|get|send|switch) me|let's|(?:i want to )?go|going|switch|return)\s+)*back to (?:cortana|kortana|cortona|cortina|katana)\b[\s,.!?]*`,
+  "i",
+);
+const SWITCH = new RegExp(`^${FILLER}(?:(?:can|could) you )?(?:(?:put|patch) me through|connect me (?:to|with)|switch me (?:over )?to)\\b`, "i");
+
 const straight = (text: string) => text.replaceAll("’", "'");
+
+/** Whether you leave a task's agent to talk to Cortana again, with what you said before and after that. */
+export function comesBack(said: string): { before: string; after: string } | undefined {
+  const text = straight(said);
+  const found = BACK.exec(text);
+  if (!found) return undefined;
+  const stop = /^[.!?…]/.test(found[0]) ? 1 : 0;
+  return { before: text.slice(0, found.index + stop).trim(), after: text.slice(found.index + found[0].length).trim() };
+}
+
+/** You want to talk to another task, which Cortana has to find. */
+export const switchesTask = (text: string) => SWITCH.test(straight(text));
 
 /** You are about to think out loud. */
 export const startsNotes = (text: string) => THINKING.test(straight(text));

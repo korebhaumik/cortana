@@ -1,6 +1,6 @@
 import type { Heard } from "./brain.ts";
 import type { Call, Chat } from "./chat.ts";
-import { finishes, startsNotes } from "./spoken.ts";
+import { comesBack, finishes, startsNotes, switchesTask } from "./spoken.ts";
 import { clip, plain } from "./text.ts";
 import { NoWords, type Recording, type Transcribe } from "./voice.ts";
 
@@ -10,6 +10,8 @@ export interface ListenerOptions {
   transcribe?: Transcribe | undefined;
   /** Passes on what you said, and returns once it is answered. */
   hear(message: Heard): Promise<void>;
+  /** Tells a task's agent what you said, and shows it in the thread. Returns why, if you can't talk to it any more. */
+  tell(taskId: string, text: string): string | undefined;
   post(text: string): Promise<void>;
   redact(text: string): string;
   mayAct(): boolean;
@@ -26,6 +28,8 @@ export class Listener {
   /** Sentences are written down one by one, in order. */
   #hearing: Promise<void> = Promise.resolve();
   #said: string[] = [];
+  /** The task whose agent you talk to, instead of Cortana. */
+  #task: string | undefined;
   /** What you said since you began to think out loud. */
   #notes: string[] | undefined;
   /** Notes you are done with, which Cortana hasn't seen yet. */
@@ -45,6 +49,30 @@ export class Listener {
   /** In a call, or still passing on what was said there. */
   get busy(): boolean {
     return !!this.#call || this.#joining || this.#passing || !!this.#notes;
+  }
+
+  get talksTo(): string | undefined {
+    return this.#task;
+  }
+
+  /** From now on, what you say goes straight to that task's agent. */
+  connect(taskId: string): string {
+    if (!this.#call) return "I'm not in a voice channel, so there is no one to put through. Use message_task to pass something on.";
+    if (this.#notes) return "The user is thinking out loud right now. They have to finish that first.";
+    this.#task = taskId;
+    // What you said while Cortana was still looking for the task was already meant for its agent.
+    for (const text of this.#said.splice(0)) {
+      const rest = this.#task ? this.#route(text) : text; // You may have come back already.
+      if (rest) this.#said.push(rest);
+    }
+    if (!this.#task) return "The user was put through, but is already back with you.";
+    return 'Connected. What the user says in the voice channel goes to that agent, word for word, until they say "back to Cortana".';
+  }
+
+  disconnect(): string {
+    if (!this.#task) return "The user is already talking to you.";
+    this.#task = undefined;
+    return "The user is talking to you again.";
   }
 
   get takesNotes(): boolean {
@@ -83,6 +111,7 @@ export class Listener {
     try {
       this.#call?.leave();
       this.#call = undefined;
+      this.#task = undefined;
       this.#problem = "";
       const number = ++this.#number;
       let ended = false;
@@ -93,8 +122,12 @@ export class Listener {
           if (number !== this.#number) return;
           const channel = this.#call?.channel;
           this.#call = undefined;
-          // Your last sentence is still being written down.
-          this.#hearing = this.#hearing.then(() => void (this.#options.mayAct() && number === this.#number && this.finishNotes()));
+          // Your last sentence is still being written down, and goes where the others went.
+          this.#hearing = this.#hearing.then(() => {
+            if (number !== this.#number) return;
+            this.#task = undefined;
+            if (this.#options.mayAct()) this.finishNotes();
+          });
           if (why && channel && mayAct()) post(`👋 I left **${plain(channel)}**, because ${why}.`).catch(() => log("could not say that I left a voice channel"));
         },
       });
@@ -136,11 +169,32 @@ export class Listener {
     // With others there, you may be talking to them.
     // Notes are the exception: you asked for them, and nothing happens until you agree to it.
     if (!mayAct() || (others && !this.#notes && !/\bcortana\b/i.test(text))) return;
+    if (this.#task && !this.#notes) {
+      const rest = this.#route(others ? text.replace(/^(?:(?:hey|okay|ok)[\s,]+)?cortana[\s,.!?]+/i, "") : text);
+      if (rest === undefined) return;
+      if (!this.#task && comesBack(text)) await post("↩️ You're back with me.").catch(() => log("could not say that the user is back"));
+      if (!rest) return;
+      text = rest;
+    }
     if (this.#notes || startsNotes(text)) return this.#note(text);
     // Cortana acts on this without asking, so you should see what was understood.
     await post(`🎙️ I heard: ${plain(clip(redact(text), 1500))}`).catch(() => log("could not show what was said"));
     this.#said.push(text);
     void this.#pass();
+  }
+
+  /** Tells the agent you are talking to. Returns what is for Cortana instead, which can be nothing but your return. */
+  #route(text: string): string | undefined {
+    const task = this.#task!;
+    const back = comesBack(text);
+    if (back || switchesTask(text)) this.#task = undefined;
+    const words = back ? back.before : this.#task ? text : "";
+    const problem = words && this.#options.tell(task, words);
+    if (problem) {
+      this.#task = undefined;
+      this.#options.post(`⚠️ I couldn't pass that on, so you're back with me: ${plain(problem)}`).catch(() => this.#options.log("could not say that a task is gone"));
+    }
+    return back ? back.after : this.#task || problem ? undefined : text;
   }
 
   async #note(text: string): Promise<void> {

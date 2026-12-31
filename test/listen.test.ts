@@ -6,9 +6,9 @@ import { pickRoom } from "../src/hub/discord-voice.ts";
 import type { HubOptions } from "../src/hub/hub.ts";
 import { Listener } from "../src/hub/listener.ts";
 import { oggFile, Sentences, SILENCE } from "../src/hub/speech.ts";
-import { finishes, startsNotes } from "../src/hub/spoken.ts";
+import { comesBack, finishes, startsNotes, switchesTask } from "../src/hub/spoken.ts";
 import { NoWords, transcriber, type Transcribe } from "../src/hub/voice.ts";
-import { FAKE_AGENTS, FakeChat, setUp, until } from "./helpers.ts";
+import { connected, FAKE_AGENTS, FakeChat, setUp, until } from "./helpers.ts";
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 /** Speech whose words are its bytes. */
@@ -18,7 +18,8 @@ const read: Transcribe = async (file) => ("bytes" in file ? Buffer.from(file.byt
 function listener(transcribe: Transcribe = read) {
   const chat = new FakeChat();
   const heard: Heard[] = [];
-  const state = { mayAct: true, answer: async () => {} };
+  const told: string[] = [];
+  const state = { mayAct: true, answer: async () => {}, gone: "" };
   const each = new Listener({
     chat,
     transcribe,
@@ -26,12 +27,13 @@ function listener(transcribe: Transcribe = read) {
       heard.push(message);
       await state.answer();
     },
+    tell: (id, text) => state.gone || void told.push(`${id}: ${text}`),
     post: (text) => chat.post(text),
     redact: (text) => text.replaceAll("secret", "[hidden]"),
     mayAct: () => state.mayAct,
     log: () => {},
   });
-  return { chat, heard, state, listener: each };
+  return { chat, heard, told, state, listener: each };
 }
 
 describe("listening in a voice channel", { concurrency: 4 }, () => {
@@ -249,6 +251,113 @@ describe("thinking out loud", { concurrency: 4 }, () => {
     assert.deepEqual(finishes("Actually, drop the notes"), { words: "", end: "drop" });
     assert.deepEqual(finishes("Drop the notes."), { words: "", end: "drop" });
     for (const text of ["Once that's done we test it", "The board should show what is done", "I'm done with the old design", "Forget the old board"]) assert.deepEqual(finishes(text), { words: text });
+  });
+});
+
+describe("talking to one task", { concurrency: 4 }, () => {
+  it("goes to the agent word for word, and back to Cortana at once", async () => {
+    const { chat, heard, told, listener: each } = listener();
+    assert.match(each.connect("aaaaaa"), /not in a voice channel/);
+    await each.join();
+    each.connect("aaaaaa");
+    for (const text of ["use CSS variables", "I'm thinking about blue", "done", "And fix the header. Okay, back to Cortana, what's running?", "thanks"]) chat.call!.heard(speech(text), false);
+    await until(() => heard.map(({ text }) => text).join("\n").includes("thanks"), "Cortana's part");
+    assert.deepEqual(told, ["aaaaaa: use CSS variables", "aaaaaa: I'm thinking about blue", "aaaaaa: done", "aaaaaa: And fix the header."]);
+    assert.equal(heard.map(({ text }) => text).join("\n"), "what's running?\nthanks");
+    assert.match(chat.posts[0]!, /back with me/);
+    assert.equal(each.takesNotes, false);
+  });
+
+  it("loses nothing you say while it connects or switches", async () => {
+    const { chat, heard, told, state, listener: each } = listener();
+    let answered = () => {};
+    state.answer = () => new Promise((resolve) => (answered = resolve));
+    await each.join();
+    const say = (text: string) => chat.call!.heard(speech(text), false);
+    ["Put me through to dark mode", "first", "second"].forEach(say);
+    await until(() => chat.posts.length === 3, "what was heard");
+    each.connect("aaaaaa"); // As its tool does.
+    answered();
+    say("third");
+    say("Put me through to the export task");
+    say("fourth");
+    await until(() => heard.length === 2 && chat.posts.length === 5, "the switch");
+    each.connect("bbbbbb");
+    answered();
+    assert.deepEqual(told, ["aaaaaa: first", "aaaaaa: second", "aaaaaa: third", "bbbbbb: fourth"]);
+    assert.deepEqual(heard.map(({ text }) => text), ["Put me through to dark mode", "Put me through to the export task"]);
+  });
+
+  it("sorts out a return that was said before it was connected", async () => {
+    const { chat, heard, told, state, listener: each } = listener();
+    let answered = () => {};
+    state.answer = () => new Promise((resolve) => (answered = resolve));
+    await each.join();
+    ["Put me through to dark mode", "use blue", "back to Cortana, what's running?", "and what's next?"].forEach((text) => chat.call!.heard(speech(text), false));
+    await until(() => chat.posts.length === 4, "what was heard");
+    assert.match(each.connect("aaaaaa"), /already back/);
+    state.answer = async () => {};
+    answered();
+    await until(() => heard.length === 2, "the question");
+    assert.deepEqual(told, ["aaaaaa: use blue"]);
+    assert.equal(heard[1]!.text, "what's running?\nand what's next?");
+    assert.equal(each.talksTo, undefined);
+  });
+
+  it("needs the name when others are there, but doesn't pass it on", async () => {
+    const { chat, told, listener: each } = listener();
+    await each.join();
+    each.connect("aaaaaa");
+    for (const text of ["shall we get lunch", "Cortana, use blue", "back to Cortana"]) chat.call!.heard(speech(text), true);
+    await until(() => each.talksTo === undefined, "the return");
+    assert.deepEqual(told, ["aaaaaa: use blue"]);
+  });
+
+  it("brings you back if the task is gone or the call ends, after your last sentence", async () => {
+    const { chat, told, state, listener: each } = listener();
+    await each.join();
+    each.connect("aaaaaa");
+    chat.call!.heard(speech("one last thing"), false);
+    chat.call!.ended("you left");
+    await until(() => each.talksTo === undefined, "the end");
+    assert.deepEqual(told, ["aaaaaa: one last thing"]);
+    await each.join();
+    each.connect("aaaaaa");
+    state.gone = "that task is gone.";
+    chat.call!.heard(speech("hello?"), false);
+    await until(() => each.talksTo === undefined, "the end");
+    assert.match(chat.posts.at(-1)!, /back with me: that task is gone/);
+  });
+
+  it("reaches a real agent through the hub, like a message in the thread", async (t) => {
+    const options: Partial<HubOptions> = { transcribe: read };
+    const env = await setUp(t, {}, undefined, options);
+    const { port } = env.hub;
+    await env.hub.close();
+    options.brain = { dir: join(env.dir, "brain"), socket: join(env.dir, "c.sock"), agents: FAKE_AGENTS };
+    env.hub = await env.startHub(port);
+    const { chat } = env;
+    await connected(chat);
+    await chat.command("task", { project: "demo", prompt: "PAUSE" });
+    await until(() => chat.status().includes("Now:"), "the agent to listen");
+    const id = /`([0-9a-f]{6})`/.exec(await chat.command("status"))![1]!;
+    await chat.reply("main", "TOOL join_voice {}");
+    await until(() => !!chat.call, "the call");
+    chat.call!.heard(speech(`TOOL talk_to_task {"task":"${id}"}`), false);
+    await until(() => chat.posts.some((post) => post.includes("Connected.")), () => JSON.stringify(chat.posts));
+    chat.call!.heard(speech("use blue"), false);
+    await until(() => chat.said().includes("Heard: use blue"), () => chat.said());
+    assert.match(chat.said(), /🎙️ use blue/);
+    assert.ok(!chat.posts.some((post) => post.includes("use blue")));
+  });
+
+  it("knows when you come back or switch", () => {
+    assert.deepEqual(comesBack("Back to Cortana."), { before: "", after: "" });
+    assert.deepEqual(comesBack("Okay, take me back to Cortana"), { before: "", after: "" });
+    assert.deepEqual(comesBack("Use blue, back to Cortona. What’s next?"), { before: "Use blue", after: "What's next?" });
+    for (const text of ["I'll get back to Cortana later", "Change the name back to Cortana", "Go back to the old header"]) assert.equal(comesBack(text), undefined, text);
+    for (const text of ["Put me through to the export task", "Okay, can you connect me with dark mode?", "Switch me over to the other one"]) assert.ok(switchesTask(text), text);
+    for (const text of ["Put the button through a review", "Connect the form to the API", "Switch to blue"]) assert.ok(!switchesTask(text), text);
   });
 });
 
