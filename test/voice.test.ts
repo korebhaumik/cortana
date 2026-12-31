@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { describe, it, type TestContext } from "node:test";
 import { Build } from "../src/compiled.ts";
 import type { HubOptions } from "../src/hub/hub.ts";
+import { spoken, withNames } from "../src/hub/names.ts";
 import { isRecording, transcriber, type Transcribe } from "../src/hub/voice.ts";
 import { FAKE_AGENTS, setUp, until, type FakeChat } from "./helpers.ts";
 
@@ -32,6 +33,14 @@ async function withBrain(t: TestContext, transcribe: Transcribe) {
 const posted = (chat: FakeChat, text: string) => until(() => chat.posts.some((post) => post.includes(text)), () => `${text} in ${JSON.stringify(chat.posts)}`);
 
 describe("voice messages", { concurrency: 4 }, () => {
+  it("are listened to with the names you may say", async (t) => {
+    let names: string[] = [];
+    const { chat } = await withBrain(t, async (_, known = []) => ((names = known), "SAY hi"));
+    await chat.reply("main", "", voice);
+    await posted(chat, "I heard");
+    for (const name of ["Cortana", "helium", "air"]) assert.ok(names.includes(name), names.join());
+  });
+
   it("count as what you said, and show what was heard", async (t) => {
     const secret = `ghp_${"a1B2".repeat(9)}`;
     const { chat } = await withBrain(t, says(`SAY good morning ${secret}`));
@@ -116,6 +125,41 @@ describe("the transcriber", () => {
     await assert.rejects(run("echo ''"), /no words/);
     await assert.rejects(run("echo 'macOS says no' >&2; exit 1"), /^Error: macOS says no$/);
     await assert.rejects(run("echo hi", async () => new Response("no", { status: 404 })), /couldn't be downloaded \(HTTP 404\)/);
+  });
+
+  it("passes names on as they are said, and puts them into the text", async (t) => {
+    const dir = folder(t);
+    const run = (script: string, names?: string[]) => transcriber(program(t, script), get)(link("a.ogg"), names);
+    assert.equal(await run(`shift; echo "$@" > "${dir}/names"; printf 'Fix cating. Now.\\036fix catan now'`, ["catan", "my-webApp", "🎉"]), "Fix catan. Now.");
+    assert.equal(readFileSync(join(dir, "names"), "utf8").trim(), "catan my web App");
+    assert.equal(await run("echo 'Just this.'", ["catan"]), "Just this");
+  });
+
+  it("takes only names from the dictation", () => {
+    const names = ["catan", "Tauri", "dark-mode", "tackle", "Cortana", "scratch"];
+    const merge = (text: string, hinted: string) => withNames(text, hinted, names);
+    assert.equal(merge("Start a task in Caton, to fix it.", "Start a task in catan to fix it"), "Start a task in catan, to fix it.");
+    assert.equal(merge("Update the tour I config in tackle.", "Not vague the Tauri config and tackle"), "Update the Tauri config in tackle.");
+    assert.equal(merge("Fix cating's header", "fix catan header"), "Fix catan's header");
+    assert.equal(merge("Open the dock mowed task", "open the dark mode task"), "Open the dark-mode task");
+    assert.equal(merge("Okay, that's it. Back to Cortana. What's next?", "OK that's it back to Cortana what's next"), "Okay, that's it. Back to Cortana. What's next?");
+    assert.equal(merge("Cutting costs.", "cutting cost"), "Cutting costs.");
+    assert.equal(merge("Use tackle for it", "use scratch for it"), "Use tackle for it"); // Both are names, so the better model wins.
+    assert.equal(merge("I said a whole lot of other things here", "catan"), "I said a whole lot of other things here");
+    assert.equal(merge("Hello.", ""), "Hello.");
+    assert.equal(merge("", "catan"), "");
+    assert.equal(spoken("Kores-MacBook-Air-4"), "Kores Mac Book Air 4");
+  });
+
+  it("finds names by their sound, but leaves real words alone", () => {
+    const hear = (text: string) => withNames(text, text, ["catan", "scratch", "tackle", "helium", "sol", "Cortana"]);
+    assert.equal(hear("What's the latest update on scratch and cut on?"), "What's the latest update on scratch and catan?"); // As it really happened.
+    for (const word of ["cutton", "Qton", "Caton", "Katan", "cartan"]) assert.equal(hear(`Is ${word}'s test green, or ${word}?`), "Is catan's test green, or catan?");
+    assert.equal(hear("Start a task in cut on to fix it"), "Start a task in catan to fix it");
+    assert.equal(hear("Any news about caught on?"), "Any news about catan?");
+    assert.equal(hear("Ask Kortana about it"), "Ask Cortana about it");
+    assert.equal(hear("Open the cut on project"), "Open the catan project");
+    for (const text of ["We cut on the dotted line.", "Measure and cut on the line.", "The power cut on Monday was long.", "Where do we cut on?", "She wore a cotton shirt, made of cotton.", "A kitten hid behind the curtain.", "Don't tickle it, he tackles it.", "The captain is certain.", "I cut. On Monday we ship."]) assert.equal(hear(text), text);
   });
 
   it("knows recordings by their name", () => {
