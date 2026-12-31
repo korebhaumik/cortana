@@ -17,14 +17,14 @@ describe("question cards", { concurrency: 7 }, () => {
     assert.match(card(chat)!.text, /Which colour\?\n- \*\*Red\*\*: Warm\n- \*\*Blue\*\*/);
     assert.deepEqual(card(chat)!.buttons.map(({ label }) => label), ["Red", "Blue", "Other", "Dismiss"]);
     assert.deepEqual([card(chat)!.notify, card(chat)!.thread], [true, "thread-1"]);
-    assert.match(chat.status(), /Waiting for your answer/);
+    assert.match(chat.status(), /Needs your answer/);
     const red = card(chat)!.buttons[0]!.id;
     assert.match(await chat.choose(1, "Red", { userId: "stranger" }), /someone else/);
     assert.equal(await chat.choose(1, "Blue"), "Got it.");
     assert.match(await chat.press(1, red), /already closed/);
     await until(() => chat.said().includes('Got {"action":"accept","content":{"question_0":"Blue"}}'), "the answer");
     assert.match(card(chat)!.text, /\*\*Blue\*\*$/);
-    assert.doesNotMatch(chat.status(), /Waiting/);
+    assert.doesNotMatch(chat.status(), /Needs your answer/);
   });
 
   it("takes a typed answer, and a refusal to answer", async (t) => {
@@ -76,7 +76,7 @@ describe("question cards", { concurrency: 7 }, () => {
     await chat.command("task", { project: "demo", prompt: ask() });
     await shown(chat);
     await new Promise((resolve) => setTimeout(resolve, 8500)); // Longer than a task may work.
-    assert.match(chat.status(), /Waiting/);
+    assert.match(chat.status(), /Needs your answer/);
     await chat.command("stop", {}, { channelId: "thread-1" });
     await until(() => chat.said().includes("⏹️"), "the stop");
     await until(() => card(chat)!.buttons.length === 0, "the card to close");

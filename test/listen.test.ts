@@ -534,7 +534,7 @@ describe("risky requests in a voice channel", { concurrency: 4 }, () => {
     assert.match(await chat.press(1, chat.cards[0]!.buttons[0]!.id, { userId: "stranger" }), /someone else/);
     assert.match(await chat.command("status"), /running/);
     await chat.choose(1, "Yes");
-    await until(() => chat.status().includes("stopped") || chat.said().includes("topped"), () => `${chat.status()} ${chat.said()}`);
+    await until(() => chat.status().includes("Stopped") || chat.said().includes("topped"), () => `${chat.status()} ${chat.said()}`);
   });
 
   it("don't happen after a No, and aren't asked twice at a time", async (t) => {

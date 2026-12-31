@@ -49,7 +49,7 @@ describe("Cortana", { concurrency: 4 }, () => {
     const { chat, git } = await withBrain(t);
     assert.match(await ask(chat, start()), /Started `\w{6}` on air in <#thread-1>/);
     await until(() => chat.said().includes("Branch"), "the task to finish");
-    assert.match(chat.status(), /haiku, medium · done[^]*`fix\/login-redirect`/);
+    assert.match(chat.status(), /Done · [^\n]*haiku, medium[^]*`fix\/login-redirect`/);
     assert.match(git("log", "--format=%s", "fix/login-redirect"), /feat: add a.txt/);
 
     const id = /`(\w{6})`/.exec(chat.status())![1]!;
@@ -119,7 +119,7 @@ describe("Cortana", { concurrency: 4 }, () => {
     // Writing in it opens it again, so it can be archived again.
     await chat.reply("thread-1", "WRITE b.txt");
     await until(() => chat.said().includes("Wrote b.txt"), "the follow-up");
-    await until(() => chat.status().includes("· done"), "the end");
+    await until(() => chat.status().includes("Done ·"), "the end");
     chat.threads.delete("thread-2"); // As if you had deleted it.
     const all = await chat.command("archive", { task: "all" });
     assert.match(all, new RegExp(`Archived \`${done}\`\\.[^]*\`${running}\` no longer exists`));
@@ -130,7 +130,7 @@ describe("Cortana", { concurrency: 4 }, () => {
     const { chat } = await withBrain(t);
     await ask(chat, start());
     await until(() => chat.said().includes("Branch"), "the task to finish");
-    await until(() => chat.status().includes("· done"), "the end");
+    await until(() => chat.status().includes("Done ·"), "the end");
     assert.match(await chat.command("archive", {}, { channelId: "thread-1" }), /Archiving this thread/);
     assert.deepEqual(chat.archived, []);
     await until(() => chat.archived.length === 1, "the archiving");
@@ -236,7 +236,7 @@ describe("Cortana", { concurrency: 4 }, () => {
     await chat.reply("main", `TOOL message_task ${JSON.stringify({ task: id, text: "SAY more" })}`, { files: [{ name: "b.log", url: "https://cdn.discordapp.com/attachments/b.log" }] });
     await until(() => chat.posts.length > posts, "the answer");
     assert.match(chat.posts.at(-1)!, /Delivered/);
-    assert.match(chat.status(), /done/); // The file is still on its way.
+    assert.match(chat.status(), /Done ·/); // The file is still on its way.
     await chat.choose(1, "Delete for good");
     await until(() => chat.posts.some((post) => post.startsWith("🗑️")), "the result");
     assert.match(chat.posts.at(-1)!, /Deleted 0 threads[^]*in use again/);

@@ -147,7 +147,7 @@ describe("/cleanup", { concurrency: 4 }, () => {
     await until(() => chat.said().includes("✅"), "the task");
     await chat.command("cleanup");
     await remove(chat, "Remove worktrees");
-    git("branch", "-D", /Branch `([^`]+)`/.exec(chat.status())![1]!);
+    git("branch", "-D", /`((?:feat|fix|docs|chore|test)\/[^`]+)`/.exec(chat.status())![1]!);
     await chat.reply("thread-1", "SAY again");
     await until(() => chat.said().includes("no longer exists, so this can't go on"), () => chat.said());
   });

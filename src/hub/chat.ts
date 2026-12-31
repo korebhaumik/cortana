@@ -49,6 +49,18 @@ export const YOU_LEFT = "you left";
 /** The bot lacks the permission for this. */
 export class NotAllowed extends Error {}
 
+/** A task's post in the main channel. */
+export interface StatusCard {
+  /** Yellow needs you or waits, red went wrong. */
+  tone: "gray" | "blue" | "yellow" | "green" | "red";
+  head: string;
+  body: string;
+  buttons: StatusButton[];
+}
+
+/** One that does something, or one that leads to a page or a thread. */
+export type StatusButton = { label: string } & ({ id: string } | { url: string } | { threadId: string });
+
 /** What the hub needs from Discord. Tests put a fake in its place. */
 export interface Chat {
   onCommand(handler: (command: Command) => Promise<string>): void;
@@ -56,9 +68,9 @@ export interface Chat {
   start(): Promise<void>;
   stop(): Promise<void>;
   /** Posts in the main channel and opens a thread on that post. */
-  openThread(title: string, text: string): Promise<{ threadId: string; messageId: string }>;
+  openThread(title: string, card: StatusCard): Promise<{ threadId: string; messageId: string }>;
   /** Edits the main channel post a thread hangs from. */
-  editStatus(messageId: string, text: string): Promise<void>;
+  editStatus(messageId: string, card: StatusCard): Promise<void>;
   send(threadId: string, text: string, files?: (TextFile | BinaryFile)[]): Promise<void>;
   /** The latest messages in a thread, oldest first, with long answers in full. Fails if the thread is gone. */
   history(threadId: string): Promise<Said[]>;

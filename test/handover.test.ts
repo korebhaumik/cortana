@@ -390,7 +390,7 @@ it("catches up on what went to a hub that was lost", async (t) => {
   await wait(100);
   await goBack();
   await until(() => chat.said().includes("This is done. Its report went"), () => chat.said());
-  assert.match(chat.status(), /· done/);
+  assert.match(chat.status(), /Done ·/);
 
   keep();
   await chat.command("task", { project: "demo", prompt: "SLEEP 300" });

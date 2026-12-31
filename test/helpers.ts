@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { AgentCommand, AgentId } from "../src/agents/commands.ts";
-import { NotAllowed, type BinaryFile, type ButtonPress, type Call, type CallEvents, type Chat, type Room, type Command, type Message, type Said, type TextFile } from "../src/hub/chat.ts";
+import { NotAllowed, type BinaryFile, type ButtonPress, type Call, type CallEvents, type Chat, type Room, type Command, type Message, type Said, type StatusCard, type TextFile } from "../src/hub/chat.ts";
 import { Hub, type HubOptions } from "../src/hub/hub.ts";
 import { join as joinHub } from "../src/worker/join.ts";
 import { Worker, type WorkerOptions } from "../src/worker/worker.ts";
@@ -49,7 +49,7 @@ export class FakeChat implements Chat {
   threads = new Map<string, string[]>();
   /** The same with what you wrote there. */
   readonly #talk = new Map<string, Said[]>();
-  statuses = new Map<string, string>();
+  statuses = new Map<string, StatusCard>();
   cards: { text: string; buttons: { id: string; label: string }[]; thread?: string | undefined; notify?: boolean | undefined }[] = [];
   #button!: (press: ButtonPress) => Promise<string>;
   #command!: (command: Command) => Promise<string>;
@@ -88,14 +88,14 @@ export class FakeChat implements Chat {
   }
   async start() {}
   async stop() {}
-  async openThread(_title: string, text: string) {
+  async openThread(_title: string, card: StatusCard) {
     const n = this.threads.size + 1;
     this.threads.set(`thread-${n}`, []);
-    this.statuses.set(`status-${n}`, text);
+    this.statuses.set(`status-${n}`, card);
     return { threadId: `thread-${n}`, messageId: `status-${n}` };
   }
-  async editStatus(messageId: string, text: string) {
-    this.statuses.set(messageId, text);
+  async editStatus(messageId: string, card: StatusCard) {
+    this.statuses.set(messageId, card);
   }
   archived: string[] = [];
   async archive(threadId: string) {
@@ -174,7 +174,19 @@ export class FakeChat implements Chat {
     return this.#message({ text, userId: "owner", guildId: "guild", channelId, files: [], ...from });
   }
   said = (n = 1) => this.threads.get(`thread-${n}`)?.join("\n") ?? "";
-  status = (n = 1) => this.statuses.get(`status-${n}`) ?? "";
+  /** The words on the nth task's post. */
+  status = (n = 1) => {
+    const card = this.statuses.get(`status-${n}`);
+    return card ? `${card.head}\n${card.body}` : "";
+  };
+  /** The labels of its buttons. */
+  statusButtons = (n = 1) => this.statuses.get(`status-${n}`)?.buttons.map(({ label }) => label) ?? [];
+  /** Presses one of them. */
+  pressStatus(n: number, label: string, from: Partial<ButtonPress> = {}) {
+    const button = this.statuses.get(`status-${n}`)?.buttons.find((b) => b.label === label);
+    if (!button || !("id" in button)) throw new Error(`no button ${label} on ${this.status(n)}`);
+    return this.#button({ id: button.id, messageId: `status-${n}`, userId: "owner", guildId: "guild", ...from });
+  }
 }
 
 export async function until(check: () => boolean, what: string | (() => string), ms = 15_000): Promise<void> {

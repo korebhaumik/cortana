@@ -41,10 +41,10 @@ describe("what waits on you", { concurrency: 5 }, () => {
     assert.ok(left.includes(idOf(chat, 3)));
 
     await chat.reply("thread-3", "HANG");
-    await until(() => chat.status(3).includes("running"), "the task to go on");
+    await until(() => chat.status(3).includes("Running"), "the task to go on");
     assert.equal(await waiting(chat), NOTHING);
     await chat.command("stop", { task: idOf(chat, 3) });
-    await until(() => chat.status(3).includes("stopped"), "the stop");
+    await until(() => chat.status(3).includes("Stopped"), "the stop");
     assert.equal(await waiting(chat), NOTHING);
   });
 
@@ -99,7 +99,7 @@ describe("what waits on you", { concurrency: 5 }, () => {
       store.close();
       rmSync(dir, { recursive: true });
     });
-    for (const id of ["aaaaaa", "bbbbbb"]) store.add({ id, project: "demo", host: "air", prompt: id, model: "haiku", reasoning: "medium", kind: "light", review_of: null, thread_id: id, status_id: id });
+    for (const id of ["aaaaaa", "bbbbbb"]) store.add({ id, project: "demo", host: "air", prompt: id, title: id, model: "haiku", reasoning: "medium", kind: "light", review_of: null, thread_id: id, status_id: id });
     store.setState("aaaaaa", "done");
     store.setQuestion("bbbbbb", "q");
     list.start();

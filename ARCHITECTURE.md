@@ -34,7 +34,7 @@ Discord ── hub ──────── WebSocket ──┬── worker (th
 | `src/hub/notices.ts` | Messages that you can dismiss, or that go away by themselves |
 | `src/hub/scheduler.ts`, `times.ts`, `research.ts`, `brief.ts` | What happens later: reminders, research, tasks and briefs |
 | `src/hub/waiting.ts` | What needs you: questions, plans, failed tasks, pull requests and finished work |
-| `src/hub/relay.ts`, `cards.ts` | Task progress and answers in threads, and questions with buttons |
+| `src/hub/relay.ts`, `cards.ts` | A post for each task with its state and buttons, answers in threads, and questions with buttons |
 | `src/hub/worker-link.ts`, `enrolment.ts` | Worker connections, and one-time codes for new Macs |
 | `src/hub/choose-host.ts` | Picks a Mac for a task |
 | `src/hub/keeper.ts`, `lease.ts`, `standbys.ts`, `state.ts` | Which hub is active, and copies for the others |

@@ -13,7 +13,7 @@ describe("the personal space", { concurrency: 4 }, () => {
     assert.match(await chat.command("task", { project: "personal", prompt: "Compare tents\nMESS tents.md" }), /^Started/);
     await until(() => /✅/.test(chat.said()), "the result");
     assert.ok(existsSync(join(dir, "personal", "tents.md")));
-    await until(() => chat.status().includes("· done"), "the status post");
+    await until(() => chat.status().includes("Done ·"), "the status post");
     assert.doesNotMatch(chat.said() + chat.status(), /Branch|uncommitted|pull request/i);
     assert.equal(chat.files.length, 0);
     assert.equal(existsSync(join(dir, "personal", ".git")), false);

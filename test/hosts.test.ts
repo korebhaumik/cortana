@@ -190,7 +190,7 @@ describe("two Macs", { concurrency: 4 }, () => {
     await until(() => chat.status().includes("Now: sleep"), "the task to work");
     link.cut();
     await until(() => chat.said().includes("mini is offline"), "the notice");
-    assert.match(chat.status(), /· running[\s\S]*mini is offline/);
+    assert.match(chat.status(), /Running ·[\s\S]*mini is offline/);
     assert.match(await chat.command("task", { project: "demo", prompt: "x", host: "mini" }), /mini is offline/);
     await new Promise((resolve) => setTimeout(resolve, 1500)); // It finishes while cut off.
     assert.doesNotMatch(chat.said(), /✅/);

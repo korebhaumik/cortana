@@ -7,7 +7,7 @@ import { onGitHub } from "./github.ts";
 
 const idOf = (chat: FakeChat, n = 1) => /`(\w{6})`/.exec(chat.status(n))![1]!;
 const plan = (chat: FakeChat, prompt: string, more: Record<string, string> = {}) => chat.command("task", { project: "demo", prompt, plan: "true", ...more });
-const ready = (chat: FakeChat, n = 1) => until(() => chat.cards.filter((card) => card.buttons.some(({ label }) => label === "Build it")).length === n && chat.status().includes("plan ready"), () => chat.said());
+const ready = (chat: FakeChat, n = 1) => until(() => chat.cards.filter((card) => card.buttons.some(({ label }) => label === "Build it")).length === n && chat.status().includes("Plan ready"), () => chat.said());
 
 describe("planning first", { concurrency: 4 }, () => {
   it("changes nothing until the go-ahead, however long you talk about the plan", async (t) => {
@@ -27,7 +27,7 @@ describe("planning first", { concurrency: 4 }, () => {
       const { chat, dir, git, created } = await onGitHub(t);
       await plan(chat, "WRITE a.txt", { model });
       await ready(chat);
-      assert.match(chat.status(), /📝 .*WRITE[^]*plan ready, waiting for your go-ahead/);
+      assert.match(chat.status(), /📝 .*WRITE[^]*Plan ready, waiting for your go-ahead/);
       assert.match(await chat.command("waiting"), /Waiting on you: 1\*\*\n📝 \*\*Plans that need your go-ahead/);
       assert.ok(chat.cards[0]!.notify);
       assert.doesNotMatch(chat.said(), /commits?,/);
@@ -39,8 +39,8 @@ describe("planning first", { concurrency: 4 }, () => {
       assert.deepEqual(readdirSync(tree).sort(), [".git", "README.md"]);
       assert.equal(git("rev-list", "--count", "main..feat/write-txt"), "0");
       await chat.reply("thread-1", "Looks good, go ahead!");
-      await until(() => created().length === 1 && chat.status().includes("· done"), () => chat.said());
-      assert.doesNotMatch(chat.status(), /plan/);
+      await until(() => created().length === 1 && chat.status().includes("Done ·"), () => chat.said());
+      assert.doesNotMatch(chat.status(), /plan/i);
       assert.ok(existsSync(join(tree, "a.txt")));
       await chat.reply("thread-1", "WRITE b.txt"); // An ordinary reply from now on.
       await until(() => chat.said().includes("Wrote b.txt"), () => chat.said());
@@ -74,7 +74,7 @@ describe("planning first", { concurrency: 4 }, () => {
     assert.equal(existsSync(file), false);
     await restart();
     await chat.choose(1, "Build it");
-    await until(() => chat.status().includes("· done"), () => chat.status());
+    await until(() => chat.status().includes("Done ·"), () => chat.status());
     assert.equal(readFileSync(file, "utf8"), "ran\n");
   });
 
@@ -94,10 +94,10 @@ describe("planning first", { concurrency: 4 }, () => {
     await until(() => chat.cards.some(({ buttons }) => buttons.some(({ label }) => label === "Use Sol instead")), () => chat.said());
     const card = chat.cards.findIndex(({ buttons }) => buttons.some(({ label }) => label === "Use Sol instead")) + 1;
     await chat.choose(card, "Use Sol instead");
-    await until(() => chat.status().includes("plan ready"), () => chat.said());
+    await until(() => chat.status().includes("Plan ready"), () => chat.said());
     const told = readFileSync(join(dir, "worktrees/demo", `${idOf(chat)}.planned`), "utf8");
     assert.match(told, /^Another agent \(opus\)[^]*latest plan[^]*Plan 1: WRITE a\.txt[^]*asked for:\n\nWRITE a\.txt[^]*only the planning/);
-    assert.match(chat.status(), /sol[^\n]*plan ready/);
+    assert.match(chat.status(), /Plan ready[^\n]*sol/);
   });
 });
 

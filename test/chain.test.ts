@@ -9,7 +9,7 @@ import { FAKE_AGENTS, setUp, until, type FakeChat } from "./helpers.ts";
 type Test = Parameters<typeof setUp>[0];
 const idOf = (chat: FakeChat, n = 1) => /`(\w{6})`/.exec(chat.status(n))![1]!;
 const waiting = (text: string) => /Waiting: `(\w{6})`/.exec(text)?.[1] ?? assert.fail(text);
-const finished = (chat: FakeChat, n = 1) => until(() => chat.status(n).includes("· done"), () => `${n}: ${chat.status(n)}\n${chat.said(n)}`);
+const finished = (chat: FakeChat, n = 1) => until(() => chat.status(n).includes("Done ·"), () => `${n}: ${chat.status(n)}\n${chat.said(n)}`);
 
 async function withBrain(t: Test) {
   const options: Partial<HubOptions> = { scheduleEveryMs: 20 };
@@ -76,7 +76,7 @@ describe("chains", { concurrency: 4 }, () => {
   it("waits for the go-ahead when the earlier task only has a plan", async (t) => {
     const { chat } = await setUp(t);
     await chat.command("task", { project: "demo", prompt: "WRITE a.txt", plan: "true" });
-    await until(() => chat.status().includes("plan ready"), () => chat.status());
+    await until(() => chat.status().includes("Plan ready"), () => chat.status());
     assert.match(await chat.command("task", { project: "demo", prompt: "WRITE b.txt", after: idOf(chat) }), /waits for your go-ahead/);
     await chat.reply("thread-1", "go ahead");
     await until(() => chat.threads.size === 2, () => chat.said());

@@ -27,7 +27,7 @@ describe("plan limits", { concurrency: 4 }, () => {
     const { chat, git } = await start(t);
     await chat.command("task", { project: "demo", prompt: "WRITE one.txt\nLIMIT 4" });
     await until(() => chat.said().includes("⏸️ Claude's plan limit is used up, so this waits until <t:"), () => chat.said());
-    await until(() => /⏸️[^]*· waiting[^]*goes on <t:\d+:f>/.test(chat.status()), () => chat.status());
+    await until(() => /⏸️[^]*Waiting for a plan limit[^]*Goes on <t:\d+:f>/.test(chat.status()), () => chat.status());
     assert.match(await chat.command("hosts", { action: "list" }), /0 of 1 running · 1 waiting for a plan limit/);
     assert.match(await chat.command("archive", {}, { channelId: "thread-1" }), /is still waiting/);
     await chat.reply("thread-1", "SAY also this");
@@ -56,7 +56,7 @@ describe("plan limits", { concurrency: 4 }, () => {
     env.worker = env.startWorker();
     await connected(chat);
     await wait(300);
-    assert.match(chat.status(), /· waiting/);
+    assert.match(chat.status(), /Waiting for a plan limit/);
     assert.equal(await chat.choose(2, "Try now"), "Trying again.");
     await until(() => chat.said().includes("✅"), "the end");
   });
@@ -120,7 +120,7 @@ describe("plan limits", { concurrency: 4 }, () => {
     assert.equal(told.match(/working unattended/g)!.length, 1);
     assert.equal(told.match(/SAY one/g)!.length, 1);
     assert.equal(git("branch", "--list", "feat/*").split("\n").length, 1);
-    assert.match(chat.status(), /· opus, medium · done/);
+    assert.match(chat.status(), /Done · [^\n]*opus, medium/);
   });
 
   it("only offers a model that is ready, and includes the first request after a later message", async (t) => {
@@ -155,7 +155,7 @@ describe("plan limits", { concurrency: 4 }, () => {
     await until(() => chat.said().includes("Codex's plan limit is used up, so the review waits"), () => chat.said());
     await until(() => chat.cards.some(({ text }) => text.includes("work through this review")), "the findings");
     assert.match(chat.said(), /codex carried on/);
-    assert.match(chat.status(), /· done/);
+    assert.match(chat.status(), /Done ·/);
   });
 
   it("says in the alerts channel that a scheduled task waits", async (t) => {
@@ -190,7 +190,7 @@ describe("plan limits", { concurrency: 4 }, () => {
     copyFileSync(`${database}.old`, database);
     env.hub = await env.startHub(port);
     await until(() => chat.cards.length === 2, "the buttons again");
-    assert.match(chat.status(), /· waiting/);
+    assert.match(chat.status(), /Waiting for a plan limit/);
     assert.match(chat.cards[1]!.text, /once the limit resets/);
     assert.match(await chat.choose(2, "Stop"), /^Stopping/);
     await until(() => chat.said().includes("Stopped while it waited"), "the stop");
