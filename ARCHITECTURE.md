@@ -30,6 +30,7 @@ Discord ── hub ──────── WebSocket ──┬── worker (th
 | `src/hub/brain.ts`, `instructions.ts`, `tools.ts` | Cortana's own session, its standing instructions and its tools |
 | `src/hub/chat.ts`, `discord.ts` | What the hub needs from a chat, and Discord's version of it |
 | `src/hub/voice.ts`, `transcribe.swift` | Turns recordings into text, with the speech model of macOS |
+| `src/hub/listener.ts`, `discord-voice.ts`, `speech.ts` | Listening in a voice channel: what is passed on, the connection, and cutting speech into sentences |
 | `src/hub/scheduler.ts`, `times.ts`, `research.ts`, `brief.ts` | What happens later: reminders, research, tasks and briefs |
 | `src/hub/waiting.ts` | What needs you: questions, plans, failed tasks, pull requests and finished work |
 | `src/hub/relay.ts`, `cards.ts` | Task progress and answers in threads, and questions with buttons |
@@ -114,6 +115,13 @@ The hub turns speech into text before anything else sees a message, so Cortana's
 - **A voice message is what you said.** Its transcript replaces the message, and is shown to you, because agents act on it without asking.
 - **Any other recording is a file.** Its transcript goes along as information, not as instructions.
 - **Messages in a channel stay in order.** One that you write while the hub listens waits its turn.
+
+**In a voice channel,** `join_voice` makes the hub listen live. `discord-voice.ts` subscribes only to the owner's audio, which arrives as Opus packets. `speech.ts` cuts them at pauses and wraps each sentence in an Ogg file, so the same transcriber reads it and nothing needs decoding.
+
+- **`listener.ts` decides what counts.** With other people there, only sentences with Cortana's name do. The rest is dropped without being shown, stored or logged.
+- **Sentences said during an answer wait together** and become one message. A turn is never cut off, because its tool calls may already have started something.
+- **A call keeps the hub busy,** so a planned handover waits for its end. The call isn't saved, so it doesn't survive a restart or a sudden failure.
+- **Discord doesn't document receiving audio.** `@discordjs/voice` does it anyway, including Discord's end-to-end encryption. A packet that can't be decrypted ends the stream, so the hub subscribes again.
 
 ## Which hub is active
 

@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { AgentCommand, AgentId } from "../src/agents/commands.ts";
-import { NotAllowed, type ButtonPress, type Chat, type Command, type Message, type Said, type TextFile } from "../src/hub/chat.ts";
+import { NotAllowed, type ButtonPress, type Call, type CallEvents, type Chat, type Command, type Message, type Said, type TextFile } from "../src/hub/chat.ts";
 import { Hub, type HubOptions } from "../src/hub/hub.ts";
 import { join as joinHub } from "../src/worker/join.ts";
 import { Worker, type WorkerOptions } from "../src/worker/worker.ts";
@@ -105,6 +105,19 @@ export class FakeChat implements Chat {
     if (!this.mayDelete) throw new NotAllowed();
     this.deleted.push(`${threadId} ${messageId}`);
     return this.threads.delete(threadId);
+  }
+  /** The voice channel Cortana is in, with what a call reports. */
+  call: (CallEvents & { channel: string }) | undefined;
+  async joinVoice(channel: string | undefined, events: CallEvents): Promise<Call | { problem: string }> {
+    if (channel === "nowhere") return { problem: 'There\'s no voice channel called "nowhere".' };
+    const call = { ...events, channel: channel ?? "General" };
+    this.call = call;
+    const leave = () => {
+      if (this.call !== call) return;
+      this.call = undefined;
+      events.ended();
+    };
+    return { channel: call.channel, leave };
   }
   refusesFiles = false;
   /** What Cortana said in the main channel. */

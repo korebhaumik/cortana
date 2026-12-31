@@ -53,6 +53,7 @@ class Discord {
     const reach = () => this.#reach(host);
     const handlers: { host: string; command?: (c: Command) => Promise<string>; message?: (m: Message) => Promise<void> } = { host };
     const chat: Chat = {
+      joinVoice: async () => ({ problem: "not here" }),
       onCommand: (handler) => void (handlers.command = handler),
       onMessage: (handler) => void (handlers.message = handler),
       onButton: (_: (press: ButtonPress) => Promise<string>) => {},

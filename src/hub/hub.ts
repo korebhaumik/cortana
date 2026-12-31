@@ -15,6 +15,7 @@ import { Chain, follow, type Before } from "./chain.ts";
 import { NotAllowed, type ButtonPress, type Chat, type Command, type Message, type Said } from "./chat.ts";
 import { chooseHost, findHost, type HostView } from "./choose-host.ts";
 import { Enrolment } from "./enrolment.ts";
+import { Listener } from "./listener.ts";
 import { MAX_FACTS, Memory } from "./memory.ts";
 import { moment, planReady, Relay } from "./relay.ts";
 import { researcher } from "./research.ts";
@@ -85,6 +86,7 @@ export class Hub {
   #link!: WorkerLink;
   #brain: Brain | undefined;
   #brainStore: BrainStore | undefined;
+  readonly #listener: Listener;
   #offering = false;
   readonly #missing = new Map<string, NodeJS.Timeout>();
   #looking: NodeJS.Timeout | undefined;
@@ -165,6 +167,15 @@ export class Hub {
       log: options.log ?? (() => {}),
       everyMs: options.scheduleEveryMs,
     });
+    this.#listener = new Listener({
+      chat: options.chat,
+      transcribe: options.transcribe && (async (speech) => clip(await options.transcribe!(speech), MAX_TRANSCRIPT)),
+      hear: async (message) => this.#brain?.hear(message),
+      post: (text) => this.#post(text),
+      redact: redactor(options.secrets),
+      mayAct: () => this.#mayAct(),
+      log: options.log ?? (() => {}),
+    });
     this.#state = new State(options.database, options.memory);
     this.standbys = new Standbys(this.#state, options.copyEveryMs ?? 2000, (host, address) => {
       this.#store.setAddress(host, address);
@@ -238,6 +249,7 @@ export class Hub {
 
   async #fallSilent(): Promise<void> {
     this.#closing = true;
+    this.#listener.leave();
     clearInterval(this.#looking);
     this.#cards.close();
     for (const timer of this.#missing.values()) clearTimeout(timer);
@@ -274,9 +286,9 @@ export class Hub {
     return this.#store.setting("main");
   }
 
-  /** Cortana is working on an answer, or on a command. */
+  /** Cortana is working on an answer or a command, or listens to you in a voice channel. */
   get busy(): boolean {
-    return !!this.#brain?.busy || this.#acting > 0;
+    return !!this.#brain?.busy || this.#listener.busy || this.#acting > 0;
   }
 
   announce(text: string): void {
@@ -1179,6 +1191,8 @@ export class Hub {
       plan_usage: () => this.#usage(),
       stop_task: ({ task: id }) => this.#chain.cancel(id) ?? withTask(id, (task) => this.#stopTask(task)),
       archive_tasks: ({ tasks }) => this.#archive(tasks),
+      join_voice: ({ channel }) => this.#listener.join(channel),
+      leave_voice: () => this.#listener.leave(),
       remember: ({ fact }) => {
         const result = this.#memory.add(fact);
         return "saved" in result ? `Saved: ${result.saved}` : result.problem;
@@ -1265,6 +1279,7 @@ export class Hub {
           agents?.join(", ") ?? "models still being checked",
         ].join("; ")}`;
       }),
+      ...(this.#listener.channel ? [`Voice: you are listening to the user in ${plain(this.#listener.channel)}`] : []),
       "Tasks in progress:",
       ...(active.length ? active.map(describe) : ["none"]),
       ...(plans.length ? ["Plans that wait for the user's go-ahead:", ...plans.map(describe)] : []),

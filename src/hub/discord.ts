@@ -20,7 +20,8 @@ import {
 import { MODEL_NAMES } from "../agents/profiles.ts";
 import type { DiscordPlace } from "../config.ts";
 import { BRAIN_MODELS } from "./brain.ts";
-import { LONG_ANSWER, NotAllowed, type ButtonPress, type Chat, type Command, type Message, type Said, type TextFile } from "./chat.ts";
+import { LONG_ANSWER, NotAllowed, type ButtonPress, type Call, type CallEvents, type Chat, type Command, type Message, type Said, type TextFile } from "./chat.ts";
+import { joinCall } from "./discord-voice.ts";
 import { DISCORD_LIMIT, clip, split } from "./text.ts";
 
 const REASONING = ["low", "medium", "high"];
@@ -112,9 +113,11 @@ export class DiscordChat implements Chat {
   readonly #log: (line: string) => void;
   // No message can ping anyone, whatever an agent writes.
   readonly #client = new Client({
-    intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages, GatewayIntentBits.MessageContent],
+    intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages, GatewayIntentBits.MessageContent, GatewayIntentBits.GuildVoiceStates],
     allowedMentions: { parse: [] },
   });
+
+  #call: Call | undefined;
 
   constructor(token: string, place: DiscordPlace, log: (line: string) => void) {
     this.#token = token;
@@ -167,7 +170,15 @@ export class DiscordChat implements Chat {
   }
 
   async stop(): Promise<void> {
+    this.#call?.leave();
     await this.#client.destroy();
+  }
+
+  async joinVoice(channel: string | undefined, events: CallEvents): Promise<Call | { problem: string }> {
+    if (!this.#client.isReady()) return { problem: "Discord isn't connected right now. Try again in a moment." };
+    const call = await joinCall(this.#client, this.#place, channel, events, this.#log);
+    if (!("problem" in call)) this.#call = call;
+    return call;
   }
 
   async openThread(title: string, text: string): Promise<{ threadId: string; messageId: string }> {

@@ -12,8 +12,8 @@ Tell a private Discord bot what you want, and it hands the work to the right cod
 You need [Bun](https://bun.com) 1.5 and at least one of the four agents installed and signed in.
 
 1. **Create a bot** in the [Discord Developer Portal](https://discord.com/developers/applications). On its **Bot** page, turn on **Message Content Intent**, turn off **Public Bot**, and reset the token. You paste it in step 4.
-2. **Invite it** to a private server, with your application ID in this link. It can read and send messages, create and delete threads, and attach files, nothing more.
-   `https://discord.com/oauth2/authorize?client_id=APPLICATION_ID&scope=bot+applications.commands&permissions=326417615872`
+2. **Invite it** to a private server, with your application ID in this link. It can read and send messages, create and delete threads, attach files and join voice channels, nothing more.
+   `https://discord.com/oauth2/authorize?client_id=APPLICATION_ID&scope=bot+applications.commands&permissions=326418664448`
 3. **Create `.env`** in this folder. To copy the IDs, turn on Developer Mode in Discord under Settings > Advanced, then right-click your server, Cortana's channel and your own name. Don't put the token here.
 
    ```
@@ -57,7 +57,7 @@ Write in Cortana's channel:
 - "tell the dark mode task to cover the settings page too"
 - "remind me tomorrow at 9 to call the bank"
 
-You can also send a voice message. Cortana picks the model and the Mac, and opens a thread. Reply there to talk to the agent. The [guide](docs/guide.md) covers all commands, models, reviews and pull requests, and how to add more Macs.
+You can also send a voice message, or say "join my voice channel" and talk. Cortana picks the model and the Mac, and opens a thread. Reply there to talk to the agent. The [guide](docs/guide.md) covers all commands, models, reviews and pull requests, and how to add more Macs.
 
 ## Safety
 

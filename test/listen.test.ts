@@ -1,0 +1,246 @@
+import assert from "node:assert/strict";
+import { join } from "node:path";
+import { describe, it, type TestContext } from "node:test";
+import type { Heard } from "../src/hub/brain.ts";
+import { pickRoom } from "../src/hub/discord-voice.ts";
+import type { HubOptions } from "../src/hub/hub.ts";
+import { Listener } from "../src/hub/listener.ts";
+import { oggFile, Sentences, SILENCE } from "../src/hub/speech.ts";
+import { NoWords, transcriber, type Transcribe } from "../src/hub/voice.ts";
+import { FAKE_AGENTS, FakeChat, setUp, until } from "./helpers.ts";
+
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+/** Speech whose words are its bytes. */
+const speech = (text: string) => ({ name: "speech.ogg", bytes: Buffer.from(text) });
+const read: Transcribe = async (file) => ("bytes" in file ? Buffer.from(file.bytes).toString() : "a file");
+
+function listener(transcribe: Transcribe = read) {
+  const chat = new FakeChat();
+  const heard: Heard[] = [];
+  const state = { mayAct: true, answer: async () => {} };
+  const each = new Listener({
+    chat,
+    transcribe,
+    hear: async (message) => {
+      heard.push(message);
+      await state.answer();
+    },
+    post: (text) => chat.post(text),
+    redact: (text) => text.replaceAll("secret", "[hidden]"),
+    mayAct: () => state.mayAct,
+    log: () => {},
+  });
+  return { chat, heard, state, listener: each };
+}
+
+describe("listening in a voice channel", { concurrency: 4 }, () => {
+  it("joins when told to, does what you say, and leaves", async (t: TestContext) => {
+    const options: Partial<HubOptions> = { transcribe: read };
+    const env = await setUp(t, {}, undefined, options);
+    const { port } = env.hub;
+    await env.hub.close();
+    options.brain = { dir: join(env.dir, "brain"), socket: join(env.dir, "c.sock"), agents: FAKE_AGENTS };
+    env.hub = await env.startHub(port);
+    const { chat } = env;
+    const posted = (text: string) => until(() => chat.posts.some((post) => post.includes(text)), () => `${text} in ${JSON.stringify(chat.posts)}`);
+    await chat.reply("main", 'TOOL join_voice {"channel":"nowhere"}');
+    await posted("no voice channel called");
+    assert.equal(env.hub.busy, false);
+    await chat.reply("main", 'TOOL join_voice {"channel":"Lounge"}');
+    await posted("Joined Lounge");
+    assert.equal(env.hub.busy, true); // So that the hub doesn't move away during a call.
+    chat.call!.heard(speech("SAY good morning"), false);
+    await posted("🎙️ I heard: SAY good morning");
+    await until(() => chat.posts.some((post) => post.startsWith("good morning")), "the answer");
+    chat.call!.heard(speech("TOOL leave_voice {}"), false);
+    await posted("Left Lounge");
+    assert.equal(chat.call, undefined);
+    await until(() => !env.hub.busy, "the hub to be free");
+  });
+
+  it("leaves when the hub stops", async (t) => {
+    const options: Partial<HubOptions> = { transcribe: read };
+    const env = await setUp(t, {}, undefined, options);
+    const { port } = env.hub;
+    await env.hub.close();
+    options.brain = { dir: join(env.dir, "brain"), socket: join(env.dir, "c.sock"), agents: FAKE_AGENTS };
+    env.hub = await env.startHub(port);
+    await env.chat.reply("main", "TOOL join_voice {}");
+    await until(() => !!env.chat.call, "the call");
+    await env.hub.close();
+    assert.equal(env.chat.call, undefined);
+  });
+
+  it("needs its name when others are there, and shows nothing of the rest", async () => {
+    const { chat, heard, listener: each } = listener();
+    await each.join();
+    chat.call!.heard(speech("shall we get lunch"), true);
+    chat.call!.heard(speech("Cortana, what is running?"), true);
+    chat.call!.heard(speech("Cortanas are cars"), true);
+    chat.call!.heard(speech("thanks"), false);
+    await until(() => heard.length === 2, "both messages");
+    assert.deepEqual(heard.map(({ text }) => text), ["Cortana, what is running?", "thanks"]);
+    assert.ok(heard.every(({ spoken, live }) => spoken && live));
+    assert.equal(chat.posts.length, 2);
+  });
+
+  it("passes on what you add during an answer as one message, in order", async () => {
+    const slowFirst: Transcribe = async (file) => {
+      const text = await read(file);
+      if (text === "one") await wait(50);
+      return text;
+    };
+    const { chat, heard, state, listener: each } = listener(slowFirst);
+    let answered = () => {};
+    state.answer = () => new Promise((resolve) => (answered = resolve));
+    await each.join();
+    for (const text of ["one", "two", "three secret"]) chat.call!.heard(speech(text), false);
+    await until(() => chat.posts.length === 3, "what was heard");
+    assert.deepEqual(heard.map(({ text }) => text), ["one"]);
+    assert.match(chat.posts[2]!, /three \\\[hidden\\\]/);
+    answered();
+    await until(() => heard.length === 2, "the rest");
+    assert.equal(heard[1]!.text, "two\nthree secret");
+    chat.call!.ended("you left");
+    assert.equal(each.busy, true); // Still answering.
+    answered();
+    await until(() => !each.busy, "the end");
+  });
+
+  it("ignores noise, and mentions a fault once", async () => {
+    const { chat, heard, listener: each } = listener(async (file) => {
+      const text = await read(file);
+      if (text === "noise") throw new NoWords("there are no words in it");
+      if (text === "broken") throw new Error("macOS says no");
+      return text;
+    });
+    await each.join();
+    for (const text of ["noise", "broken", "broken", "fine"]) chat.call!.heard(speech(text), false);
+    await until(() => heard.length === 1, "the message");
+    assert.equal(chat.posts.length, 2);
+    assert.match(chat.posts[0]!, /couldn't make out what you said: macOS says no/);
+  });
+
+  it("says why a call ended, and still acts on your last sentence", async () => {
+    const { chat, heard, listener: each } = listener();
+    await each.join("Lounge");
+    const call = chat.call!;
+    call.heard(speech("one last thing"), false);
+    call.ended("you left");
+    assert.equal(each.channel, undefined);
+    assert.deepEqual(chat.posts, ["👋 I left **Lounge**, because you left."]);
+    await until(() => heard.length === 1, "the last sentence");
+    assert.equal(each.leave(), "I'm not in a voice channel.");
+  });
+
+  it("isn't confused by the end of an earlier call", async () => {
+    const { chat, listener: each } = listener();
+    await each.join("One");
+    const first = chat.call!;
+    await each.join("Two");
+    first.ended("the connection was lost");
+    assert.equal(each.channel, "Two");
+    assert.deepEqual(chat.posts, []);
+  });
+
+  it("does nothing once another hub may be active", async () => {
+    const { chat, heard, state, listener: each } = listener();
+    await each.join();
+    state.mayAct = false;
+    chat.call!.heard(speech("stop everything"), false);
+    await wait(50);
+    assert.deepEqual([heard, chat.posts], [[], []]);
+    each.leave();
+    assert.match(await each.join(), /lost at once/);
+    assert.equal(chat.call, undefined);
+  });
+});
+
+describe("choosing a voice channel", () => {
+  const rooms = [{ id: "100000000000000001", name: "🔊 General" }, { id: "2", name: "Game Night" }, { id: "3", name: "Game Day" }, { id: "4", name: "Game" }];
+  const pick = (wanted?: string, yours?: string) => {
+    const room = pickRoom(rooms, wanted, yours);
+    return "problem" in room ? room.problem : room.id;
+  };
+
+  it("takes the one you name, or else yours", () => {
+    assert.equal(pick("general"), rooms[0]!.id);
+    assert.equal(pick("<#100000000000000001>"), rooms[0]!.id);
+    assert.equal(pick("game-night"), "2");
+    assert.equal(pick("game"), "4");
+    assert.equal(pick(undefined, "3"), "3");
+  });
+
+  it("says what there is if it can't tell", () => {
+    assert.match(pick(), /isn't in a voice channel.*Game Night/);
+    assert.match(pick("kitchen"), /no voice channel called "kitchen".*General/);
+    assert.match(pick("🎉"), /no voice channel called/);
+    assert.match(pick("ga"), /Several/);
+    assert.equal(pick("ga", "3"), "3");
+  });
+});
+
+describe("cutting speech into sentences", () => {
+  const packet = (n = 1) => Buffer.from([0xfc, n]);
+
+  it("ends one at a pause, and keeps shorter pauses in it", async () => {
+    const done: Buffer[][] = [];
+    const sentences = new Sentences({ pauseMs: 300, minMs: 40, done: (packets) => done.push(packets) });
+    sentences.add(SILENCE); // Nothing was said yet.
+    sentences.add(packet(1));
+    await wait(120);
+    sentences.add(packet(2));
+    assert.equal(done.length, 0);
+    for (let n = 0; n < 5; n++) sentences.add(SILENCE);
+    await until(() => done.length === 1, "the sentence");
+    const between = done[0]!.findIndex((each) => each.equals(packet(2)));
+    assert.ok(between >= 4, `only ${between - 1} silent packets for the pause`);
+    assert.ok(done[0]![0]!.equals(packet(1)));
+  });
+
+  it("drops clicks and broken packets, and cuts what never pauses", () => {
+    const done: Buffer[][] = [];
+    const sentences = new Sentences({ minMs: 60, maxMs: 200, done: (packets) => done.push(packets) });
+    sentences.add(packet());
+    sentences.finish();
+    sentences.add(Buffer.alloc(1276));
+    sentences.finish();
+    assert.equal(done.length, 0);
+    for (let n = 0; n < 25; n++) sentences.add(packet());
+    assert.deepEqual(done.map(({ length }) => length), [10, 10]);
+    sentences.finish();
+    assert.equal(done.length, 3);
+  });
+
+  it("makes an Ogg file with every packet in it", () => {
+    const packets = Array.from({ length: 90 }, (_, n) => Buffer.alloc(n === 3 ? 510 : 7, n + 1));
+    const file = oggFile(packets);
+    const pages: { flags: number; samples: number; packets: Buffer[] }[] = [];
+    for (let at = 0; at < file.length; ) {
+      assert.equal(file.toString("latin1", at, at + 4), "OggS");
+      const count = file[at + 26]!;
+      const found: Buffer[] = [];
+      let from = at + 27 + count;
+      let length = 0;
+      for (const piece of file.subarray(at + 27, at + 27 + count)) {
+        length += piece;
+        if (piece === 255) continue;
+        found.push(file.subarray(from, from + length));
+        from += length;
+        length = 0;
+      }
+      pages.push({ flags: file[at + 5]!, samples: Number(file.readBigUInt64LE(at + 6)), packets: found });
+      at = from;
+    }
+    assert.equal(pages[0]!.packets[0]!.toString("latin1", 0, 8), "OpusHead");
+    assert.deepEqual(pages.map(({ flags }) => flags), [2, 0, 0, 0, 4]);
+    assert.equal(pages.at(-1)!.samples, 90 * 960);
+    assert.deepEqual(pages.slice(2).flatMap((page) => page.packets), packets);
+  });
+
+  it("transcribes speech that is already here, without a download", async () => {
+    const download = async () => assert.fail("downloaded something");
+    const words = transcriber(async () => "/bin/cat", download)(speech("Hello there."));
+    assert.equal(await words, "Hello there");
+  });
+});
