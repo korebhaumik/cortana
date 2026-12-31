@@ -71,3 +71,7 @@ Agents work **without asking permission**, and a worktree is not a sandbox: an a
 - [Architecture](ARCHITECTURE.md): how it works
 - [AGENTS.md](AGENTS.md): how to develop it, for people and coding agents
 - [License](LICENSE.md): MIT
+
+## Disclaimer
+
+This is an independent personal project. It is not affiliated with, endorsed by or sponsored by Microsoft. Cortana is a trademark of Microsoft.
