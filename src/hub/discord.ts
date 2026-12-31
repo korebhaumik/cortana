@@ -20,6 +20,7 @@ import {
 } from "discord.js";
 import { MODEL_NAMES } from "../agents/profiles.ts";
 import type { DiscordPlace } from "../config.ts";
+import { REASONING } from "../protocol.ts";
 import { BRAIN_MODELS } from "./brain.ts";
 import { changesList, DISMISS, LONG_ANSWER, NotAllowed, type Button, type ButtonPress, type Call, type CallEvents, type Chat, type Room, type Command, type Extras, type ListCard, type Message, type Reply, type Said, type StatusCard } from "./chat.ts";
 import { findVoice, joinCall, watchArrivals } from "./discord-voice.ts";
@@ -27,7 +28,6 @@ import { DISCORD_LIMIT, clip, split } from "./text.ts";
 
 const TONES = { gray: 0x80848e, blue: 0x5865f2, yellow: 0xf0b232, green: 0x23a55a, red: 0xf23f43 };
 
-const REASONING = ["low", "medium", "high"];
 const choices = (values: string[]) => values.map((value) => ({ name: value, value }));
 
 const hostOption = (o: SlashCommandStringOption) => o.setName("host").setDescription("Host name").setRequired(true);
@@ -39,7 +39,7 @@ export const COMMANDS = [
     .addStringOption((o) => o.setName("project").setDescription("Project name, or personal for work outside projects").setRequired(true))
     .addStringOption((o) => o.setName("prompt").setDescription("What to do").setRequired(true))
     .addStringOption((o) => o.setName("model").setDescription("Default: opus").addChoices(...choices([...MODEL_NAMES])))
-    .addStringOption((o) => o.setName("reasoning").setDescription("Default: medium").addChoices(...choices(REASONING)))
+    .addStringOption((o) => o.setName("reasoning").setDescription("Default: medium").addChoices(...choices([...REASONING])))
     .addStringOption((o) => o.setName("host").setDescription("Which Mac. Default: the best one available"))
     .addStringOption((o) => o.setName("after").setDescription("ID of the task or research it builds on. It starts once that is done"))
     .addBooleanOption((o) => o.setName("plan").setDescription("Make a plan first, and build nothing until you say so")),
@@ -79,7 +79,7 @@ export const COMMANDS = [
     .addStringOption((o) =>
       o.setName("model").setDescription("reset goes back to opus, medium").addChoices(...choices([...BRAIN_MODELS, "reset"])),
     )
-    .addStringOption((o) => o.setName("reasoning").setDescription("Default: medium").addChoices(...choices(REASONING))),
+    .addStringOption((o) => o.setName("reasoning").setDescription("Default: medium").addChoices(...choices([...REASONING]))),
   new SlashCommandBuilder()
     .setName("schedules")
     .setDescription("Show what is planned for later or waits for other work")
@@ -107,6 +107,10 @@ export const COMMANDS = [
     .setName("steer")
     .setDescription("Reach the agent or reviewer at work in this thread now, without queueing")
     .addStringOption((o) => o.setName("message").setDescription("What to tell it").setRequired(true)),
+  new SlashCommandBuilder()
+    .setName("mode")
+    .setDescription("Change how the agent in this thread works, from its next run on")
+    .addStringOption((o) => o.setName("reasoning").setDescription("How hard it thinks").setRequired(true).addChoices(...choices([...REASONING]))),
   new SlashCommandBuilder()
     .setName("stop")
     .setDescription("Stop a task")

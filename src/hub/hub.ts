@@ -3,7 +3,7 @@ import { MODEL_NAMES, profileFor, REVIEW_MODELS } from "../agents/profiles.ts";
 import { daysLeft, signInCommand } from "../agents/readiness.ts";
 import { updateCommand, type AdapterVersions } from "../agents/updates.ts";
 import { branchName } from "../branch-name.ts";
-import { isActive, PERSONAL, PROTOCOL, type AnswerMessage, type Condition, type FileLink, type FinalState, type Hello, type JoinReply, type JoinRequest, type Leftover, type Survey, type TaskEvent, type TaskStart } from "../protocol.ts";
+import { isActive, PERSONAL, PROTOCOL, REASONING, type AnswerMessage, type Condition, type FileLink, type FinalState, type Hello, type JoinReply, type JoinRequest, type Leftover, type Reasoning, type Survey, type TaskEvent, type TaskStart } from "../protocol.ts";
 import { HubStore, threadOf, type HubTask, type TaskKind } from "../store/hub-store.ts";
 import { BrainStore } from "../store/brain-store.ts";
 import { ChainStore, type Link, type NextWork } from "../store/chain-store.ts";
@@ -438,6 +438,14 @@ export class Hub {
         this.#relay.say(here, `💬 ${plain(clip(redactor(this.#options.secrets)(text), 1500))}`, true);
         this.#steer(here, text, []);
         return "The answer is in this thread.";
+      }
+      case "mode": {
+        const here = this.#store.byThread(command.channelId);
+        const level = REASONING.find((each) => each === command.options.reasoning);
+        if (!here || !level) return "Use this in a task's thread, with the reasoning you want.";
+        if (this.#deleting.has(threadTask(here))) return BEING_DELETED;
+        this.#store.setArchived(threadTask(here), false);
+        return this.#setReasoning(here, level) ? "The answer is in this thread." : `${plain(here.host)} isn't connected, so nothing changed. Try again when it's back.`;
       }
       case "stop":
         return this.#stop(command);
@@ -1605,8 +1613,28 @@ export class Hub {
     return true;
   }
 
+  /** Changes the thread's own task, also while a review of it runs. False if its Mac isn't connected. */
+  #setReasoning(task: HubTask, level: Reasoning): boolean {
+    return this.#link.send(task.host, { type: "reasoning", taskId: threadTask(task), level });
+  }
+
+  /** Changes the reasoning if you wrote nothing but that, since no agent can do it itself. False if the message is for the agent. */
+  #reasoningIfAsked(task: HubTask, text: string): boolean {
+    if (task.question) return false; // It may be the answer to the question.
+    const asked = reasoningIn(text);
+    if (!asked) return false;
+    const own = this.#store.get(threadTask(task)) ?? task;
+    if (asked.model && asked.model !== "opencode" && !own.model.split(/[^a-z]+/i).includes(asked.model)) {
+      this.#relay.say(own, `This thread runs on ${own.model}, not ${asked.model}, so I changed nothing. Leave out the model to change it here.`);
+    } else if (!this.#setReasoning(own, asked.level)) {
+      this.#relay.say(own, `${own.host} isn't connected, so the reasoning didn't change. Send it again later.`);
+    }
+    return true;
+  }
+
   /** Gives a task's agent what you said to it, or builds its plan if that was a go-ahead. */
   #passOn(task: HubTask, text: string, files: FileLink[], urgent = false): void {
+    if (!files.length && this.#reasoningIfAsked(task, text)) return;
     if (planReady(task) && !files.length && GO_AHEAD.test(text)) {
       if (!this.#build(task)) this.#relay.say(task, `${task.host} isn't connected, so it can't start yet. Say it again later.`);
       return;
@@ -1874,6 +1902,24 @@ const URGENT = /^\s*!+\s*([^\s![][^]*)$/;
 /** A wish to stop, and nothing more, with what to stop if you named it. With anything else in it, the message goes to the agent. */
 const STOP =
   /^\s*(?:(?:no|nope|hey|wait|ok|okay|please|just)[\s,.!]+)*(?:stop|cancel|abort)(?:\s+(?:(?:the|this|that)\s+)?(review|reviewer|reviewing|task|agent|it|this|that|work|working))?(?:[\s,.!]+(?:right now|now|please|immediately|asap|urgently|on priority|at once))*[\s.!]*$/i;
+
+/** A wish to change the reasoning, and nothing more. With anything else in it, the message goes to the agent. */
+const HERE = `(?:for|in) (?:this|the) (?:session|thread|task|chat|conversation)|from now on|from here on`;
+const LEVEL = `(${REASONING.join("|")})`;
+const NAMED = `(?:(?:the|your|its|this (?:session|thread|task)'?s?) )?(?:(${MODEL_NAMES.join("|")})(?:'s)? )?`;
+const THINKING = `(?:reasoning|thinking)(?: (?:effort|level|mode))?`;
+const SET_REASONING = new RegExp(
+  `^(?:(?:ok|okay|hey|please|now|can you|could you|${HERE}) )*(?:(?:set|change|switch|turn|raise|lower|increase|reduce|bump|put) (?:up |down )?${NAMED}${THINKING}(?: (?:${HERE}))? to ${LEVEL}|(?:use|set|switch to|change to) ${LEVEL} ${THINKING})(?: (?:${HERE}|please|now|thanks))*$`,
+  "i",
+);
+
+/** The level you asked for, and the model if you named one. */
+export function reasoningIn(text: string): { level: Reasoning; model?: string } | undefined {
+  const words = text.replace(/[\s,.!?*`]+/g, " ").replaceAll("’", "'").trim();
+  const [, model, to, plainly] = SET_REASONING.exec(words) ?? [];
+  const level = REASONING.find((each) => each === (to ?? plainly)?.toLowerCase());
+  return level && { level, ...(model ? { model: model.toLowerCase() } : {}) };
+}
 
 /** The names Cortana knows each agent's models by. */
 const MODELS_OF: Record<string, string> = { claude: "opus/sonnet/haiku", codex: "sol", antigravity: "helium" };
