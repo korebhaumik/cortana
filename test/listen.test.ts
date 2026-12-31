@@ -361,6 +361,65 @@ describe("talking to one task", { concurrency: 4 }, () => {
   });
 });
 
+describe("risky requests in a voice channel", { concurrency: 4 }, () => {
+  async function inCall(t: TestContext) {
+    const options: Partial<HubOptions> = { transcribe: read };
+    const env = await setUp(t, {}, undefined, options);
+    const { port } = env.hub;
+    await env.hub.close();
+    options.brain = { dir: join(env.dir, "brain"), socket: join(env.dir, "c.sock"), agents: FAKE_AGENTS };
+    env.hub = await env.startHub(port);
+    await connected(env.chat);
+    await env.chat.reply("main", "TOOL join_voice {}");
+    await until(() => !!env.chat.call, "the call");
+    const posted = (text: string) => until(() => env.chat.posts.some((post) => post.includes(text)), () => `${text} in ${JSON.stringify(env.chat.posts)}`);
+    return { ...env, posted, say: (text: string) => env.chat.call!.heard(speech(text), false) };
+  }
+
+  it("happen only once you press Yes", async (t) => {
+    const { chat, say, posted } = await inCall(t);
+    await chat.command("task", { project: "demo", prompt: "PAUSE" });
+    await until(() => chat.status().includes("Now:"), "the agent");
+    const id = /`([0-9a-f]{6})`/.exec(await chat.command("status"))![1]!;
+    say(`TOOL stop_task {"task":"${id}"}`);
+    await posted("Not done yet");
+    assert.match(chat.cards[0]!.text, new RegExp(`^🎙️ Stop \`${id}\` \\(PAUSE\\) in <#thread-1>\\?$`));
+    assert.match(await chat.command("status"), /running/);
+    assert.match(await chat.press(1, chat.cards[0]!.buttons[0]!.id, { userId: "stranger" }), /someone else/);
+    assert.match(await chat.command("status"), /running/);
+    await chat.choose(1, "Yes");
+    await until(() => chat.status().includes("stopped") || chat.said().includes("topped"), () => `${chat.status()} ${chat.said()}`);
+  });
+
+  it("don't happen after a No, and aren't asked twice at a time", async (t) => {
+    const { chat, say, posted } = await inCall(t);
+    await chat.reply("main", 'TOOL remember {"fact":"likes tea"}');
+    await posted("Saved: likes tea");
+    say('TOOL forget {"fact":"likes tea"}');
+    await posted("Not done yet");
+    say('TOOL forget {"fact":"likes tea"}');
+    await until(() => chat.posts.filter((post) => post.includes("Not done yet")).length === 2, "the second answer");
+    assert.equal(chat.cards.length, 1);
+    await chat.choose(1, "No");
+    await wait(100);
+    assert.match(await chat.command("memory"), /likes tea/);
+    say('TOOL forget {"fact":"likes tea"}');
+    await chat.choose(2, "Yes");
+    await posted("Forgot: likes tea");
+  });
+
+  it("happen at once when you type them, and don't ask about what isn't there", async (t) => {
+    const { chat, say, posted } = await inCall(t);
+    await chat.reply("main", 'TOOL remember {"fact":"likes tea"}');
+    await posted("Saved: likes tea");
+    await chat.reply("main", 'TOOL forget {"fact":"likes tea"}');
+    await posted("Forgot: likes tea");
+    say('TOOL stop_task {"task":"nope"}');
+    await posted("no task with that ID");
+    assert.equal(chat.cards.length, 0);
+  });
+});
+
 describe("choosing a voice channel", () => {
   const rooms = [{ id: "100000000000000001", name: "🔊 General" }, { id: "2", name: "Game Night" }, { id: "3", name: "Game Day" }, { id: "4", name: "Game" }];
   const pick = (wanted?: string, yours?: string) => {
