@@ -361,6 +361,49 @@ describe("talking to one task", { concurrency: 4 }, () => {
   });
 });
 
+describe("joining by itself", () => {
+  const room = (name: string) => ({ id: name, name });
+
+  it("follows you into the channel you chose, also after a restart", async (t) => {
+    const options: Partial<HubOptions> = { transcribe: read };
+    const env = await setUp(t, {}, undefined, options);
+    const { port } = env.hub;
+    await env.hub.close();
+    options.brain = { dir: join(env.dir, "brain"), socket: join(env.dir, "c.sock"), agents: FAKE_AGENTS };
+    env.hub = await env.startHub(port);
+    const { chat } = env;
+    const posted = (text: string) => until(() => chat.posts.some((post) => post.includes(text)), () => `${text} in ${JSON.stringify(chat.posts)}`);
+    const there = () => chat.call?.channel;
+    chat.arrive(room("Lounge"));
+    await chat.reply("main", 'TOOL auto_join {"on":true,"channel":"nowhere"}');
+    await posted("no voice channel called");
+    await chat.reply("main", 'TOOL auto_join {"on":true,"channel":"Lounge"}');
+    await posted("From now on I join Lounge");
+    assert.equal(there(), undefined);
+    chat.arrive(room("Other"));
+    chat.arrive(room("Lounge"));
+    await posted("I joined **Lounge**");
+    assert.equal(there(), "Lounge");
+    chat.arrive(room("Lounge")); // It is there already.
+    await chat.reply("main", "TOOL leave_voice {}");
+    await posted("Left Lounge");
+    assert.equal(there(), undefined);
+
+    await env.hub.close();
+    chat.posts = [];
+    chat.inRoom = room("Lounge");
+    env.hub = await env.startHub(port);
+    await posted("I joined **Lounge**");
+    await chat.reply("main", 'TOOL auto_join {"on":false}');
+    await posted("no longer join Lounge");
+    await chat.reply("main", "TOOL leave_voice {}");
+    await posted("Left Lounge");
+    chat.arrive(room("Lounge"));
+    await wait(50);
+    assert.equal(there(), undefined);
+  });
+});
+
 describe("muting by voice", { concurrency: 4 }, () => {
   it("ignores you until you say its name, and shows nothing of it", async () => {
     const { chat, heard, listener: each } = listener();

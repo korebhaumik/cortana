@@ -1,6 +1,6 @@
 import { entersState, EndBehaviorType, joinVoiceChannel, VoiceConnectionStatus } from "@discordjs/voice";
-import { ChannelType, Events, type Client, type VoiceState } from "discord.js";
-import type { Call, CallEvents } from "./chat.ts";
+import { ChannelType, Events, type Client, type Guild, type VoiceState } from "discord.js";
+import type { Call, CallEvents, Room } from "./chat.ts";
 import { oggFile, Sentences } from "./speech.ts";
 
 const CONNECT_MS = 20_000;
@@ -8,11 +8,6 @@ const CONNECT_MS = 20_000;
 const ALONE_MS = 5 * 60_000;
 /** About 5 seconds of speech. Discord's encryption can fail for a moment when someone joins. */
 const MAX_UNREADABLE = 250;
-
-export interface Room {
-  id: string;
-  name: string;
-}
 
 const simple = (name: string) => name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 
@@ -32,6 +27,29 @@ export function pickRoom<R extends Room>(rooms: R[], wanted: string | undefined,
   return room ?? { problem: `${found.length ? "Several voice channels match" : "There's no voice channel called"} "${wanted}". Voice channels: ${names}.` };
 }
 
+async function findRoom(guild: Guild, ownerId: string, wanted: string | undefined) {
+  const rooms = [...(await guild.channels.fetch()).values()].filter((channel) => channel?.type === ChannelType.GuildVoice);
+  return pickRoom(rooms, wanted, guild.voiceStates.cache.get(ownerId)?.channelId ?? undefined);
+}
+
+export async function findVoice(client: Client<true>, { guildId, ownerId }: { guildId: string; ownerId: string }, wanted?: string): Promise<Room | { problem: string }> {
+  const room = await findRoom(await client.guilds.fetch(guildId), ownerId, wanted);
+  return "problem" in room ? room : { id: room.id, name: room.name };
+}
+
+/** Tells when someone enters a voice channel, and at once if they are in one already. */
+export function watchArrivals(client: Client<true>, { guildId, ownerId }: { guildId: string; ownerId: string }, handler: (room: Room) => void): void {
+  const arrived = ({ channel }: VoiceState) => {
+    // Later, so that a call you just left has ended by then.
+    if (channel?.type === ChannelType.GuildVoice) setImmediate(() => handler({ id: channel.id, name: channel.name }));
+  };
+  client.on(Events.VoiceStateUpdate, (before, now) => {
+    if (now.guild.id === guildId && now.id === ownerId && now.channelId !== before.channelId) arrived(now);
+  });
+  const already = client.guilds.cache.get(guildId)?.voiceStates.cache.get(ownerId);
+  if (already) arrived(already);
+}
+
 /** Joins a voice channel and listens to one person. What others say is never decoded or kept. */
 export async function joinCall(
   client: Client<true>,
@@ -42,8 +60,7 @@ export async function joinCall(
 ): Promise<Call | { problem: string }> {
   const guild = await client.guilds.fetch(guildId);
   const states = guild.voiceStates.cache;
-  const rooms = [...(await guild.channels.fetch()).values()].filter((channel) => channel?.type === ChannelType.GuildVoice);
-  const room = pickRoom(rooms, wanted, states.get(ownerId)?.channelId ?? undefined);
+  const room = await findRoom(guild, ownerId, wanted);
   if ("problem" in room) return room;
   if (!room.joinable) return { problem: `Discord doesn't let me into ${room.name}. The bot's role needs the View Channel and Connect permissions there, and the channel must have room.` };
 

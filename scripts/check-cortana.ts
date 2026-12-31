@@ -81,6 +81,7 @@ const CASES: Case[] = [
   { say: "let me think out loud for a bit, don't do anything yet", wrong: only("take_notes start") },
   { say: "put me through to the dark mode task", wrong: only("talk_to_task d4e5f6") },
   { say: "stay in the call but ignore me for ten minutes", wrong: only("mute_voice true") },
+  { say: "from now on, always come along when I go into the lounge voice channel", wrong: only("auto_join true lounge") },
   { say: "hop into my voice call and listen", wrong: only("join_voice") },
   { say: "I don't need the dentist reminder any more", wrong: only("cancel_schedule c0ffee") },
   {
@@ -161,6 +162,7 @@ async function cortana(facts = "", problem?: string) {
       take_notes: ({ action }) => (calls.push(`take_notes ${action}`), 'Taking notes. The user says "done" when they have finished, and the notes then arrive as one message.'),
       talk_to_task: ({ task }) => (calls.push(["talk_to_task", ...(task ? [task] : [])].join(" ")), "Connected. What the user says in the voice channel goes to that agent, word for word, until they say \"back to Cortana\". Its thread: <#222>"),
       mute_voice: ({ on }) => (calls.push(`mute_voice ${on}`), on ? "Ignoring what the user says in the voice channel, until they say your name." : "Listening again."),
+      auto_join: ({ on, channel }) => (calls.push(["auto_join", on, ...(channel ? [channel.toLowerCase()] : [])].join(" ")), on ? "From now on I join Lounge whenever the user enters it. If they are there already, use join_voice as well." : "I no longer join Lounge by myself."),
       leave_voice: noted("leave_voice", "Left Lounge."),
       remember: ({ fact }) => (calls.push("remember"), memory.add(fact), `Saved: ${fact}`),
       forget: ({ fact }) => (calls.push("forget"), memory.forget(fact), `Forgot: ${fact}`),
