@@ -6,6 +6,12 @@ export interface TextFile {
   text: string;
 }
 
+/** A file that isn't text, such as a picture. */
+export interface BinaryFile {
+  name: string;
+  bytes: Buffer;
+}
+
 /** What a long answer is attached as. */
 export const LONG_ANSWER = "answer.md";
 
@@ -47,7 +53,7 @@ export interface Chat {
   openThread(title: string, text: string): Promise<{ threadId: string; messageId: string }>;
   /** Edits the main channel post a thread hangs from. */
   editStatus(messageId: string, text: string): Promise<void>;
-  send(threadId: string, text: string, files?: TextFile[]): Promise<void>;
+  send(threadId: string, text: string, files?: (TextFile | BinaryFile)[]): Promise<void>;
   /** The latest messages in a thread, oldest first, with long answers in full. Fails if the thread is gone. */
   history(threadId: string): Promise<Said[]>;
   /** Posts in the main channel. */

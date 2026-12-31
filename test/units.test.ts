@@ -149,6 +149,8 @@ it("keeps settings private and does not overwrite them", (t) => {
 it("drops links to files on the Mac, and keeps real ones", () => {
   assert.equal(withoutLocalLinks("**[a.js:2](/private/x/a.js:2)** and [b](file:///x/b)"), "**a.js:2** and b");
   assert.equal(withoutLocalLinks("[docs](https://example.com/a) and [c](src/c.ts)"), "[docs](https://example.com/a) and [c](src/c.ts)");
+  assert.equal(withoutLocalLinks("![Window](</x/My Shot/a (1).jpg>)\n[Open it](</x/My Shot/a (1).jpg>)"), "Window\nOpen it");
+  assert.equal(withoutLocalLinks("![](shots/a.png) ![logo](https://example.com/a.png)"), "a.png ![logo](https://example.com/a.png)");
 });
 
 it("closes the hub's port while workers keep connecting", async () => {
