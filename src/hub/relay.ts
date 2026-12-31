@@ -2,10 +2,19 @@ import { isUtf8 } from "node:buffer";
 import { isActive, type TaskEvent } from "../protocol.ts";
 import { randomBytes } from "node:crypto";
 import { threadOf, type Action, type HubTask } from "../store/hub-store.ts";
-import { LONG_ANSWER, type BinaryFile, type Chat, type Said, type TextFile } from "./chat.ts";
+import { LONG_ANSWER, type BinaryFile, type Chat, type Said, type StatusCard, type TextFile } from "./chat.ts";
 import { clip, closed, forDiscord, plain, split, withoutLocalLinks } from "./text.ts";
 
 const ICONS = { queued: "⏳", running: "⚙️", waiting: "⏸️", done: "✅", failed: "❌", stopped: "⏹️", interrupted: "⚠️" };
+
+const WORDS = { queued: "Queued", running: "Running", waiting: "Waiting for a plan limit", done: "Done", failed: "Failed", stopped: "Stopped", interrupted: "Interrupted" };
+const TONES = { queued: "gray", running: "blue", waiting: "yellow", done: "green", failed: "red", stopped: "gray", interrupted: "red" } as const;
+
+/** What a task's post is made from. */
+export type StatusTask = Pick<
+  HubTask,
+  "id" | "project" | "host" | "prompt" | "title" | "model" | "reasoning" | "state" | "branch" | "thread_id" | "created_at" | "began" | "ended" | "waits" | "note" | "question" | "pr" | "resumes" | "planning" | "stopping" | "last_seq"
+>;
 
 /** Longer answers than this come as a file. */
 const LONG = 6000;
@@ -28,20 +37,64 @@ export class Relay {
     this.#everyMs = everyMs;
   }
 
-  status(task: Pick<HubTask, "id" | "project" | "host" | "prompt" | "model" | "reasoning" | "state" | "branch"> & Partial<Pick<HubTask, "stopping" | "question" | "pr" | "resumes" | "planning">>): string {
-    const active = isActive(task.state);
+  status(task: StatusTask): StatusCard {
+    const { id, state, question, stopping, branch, pr } = task;
+    const active = isActive(state);
     const offline = active && this.#offline.has(task.host);
-    const activity = task.state === "running" && !offline && !task.question ? this.#activity.get(task.id) : undefined;
+    const activity = state === "running" && !offline && !question ? this.#activity.get(id) : undefined;
+    const plan = planReady(task);
+    const asks = active && !!question;
+    const icon = plan ? "📝" : asks ? "❓" : ICONS[state];
+    const word = plan
+      ? "Plan ready, waiting for your go-ahead"
+      : asks
+        ? "Needs your answer"
+        : active && stopping && !offline
+          ? "Stopping"
+          : `${WORDS[state]}${active && task.planning ? ", only planning" : ""}`;
+    const [when, at] = asks
+      ? ["asked", task.waits]
+      : state === "queued"
+        ? ["added", task.created_at]
+        : active
+          ? ["started", task.began]
+          : [state === "done" ? "finished" : "ended", task.ended];
+    const footer = [`\`${id}\``, ...(branch ? [`\`${branch}\``] : []), ...(at ? [`${when} ${ago(at)}`] : [])].join(" · ");
+    return {
+      tone: offline ? "gray" : plan || asks ? "yellow" : TONES[state],
+      head: `${icon} **${plain(clip(this.#redact(task.title ?? task.prompt), 200))}**\n-# ${word} · ${plain(task.project)} on ${plain(task.host)} · ${plain(task.model)}, ${plain(task.reasoning)}`,
+      body: [
+        ...(task.note ? [task.note] : []),
+        ...(activity ? [`Now: ${activity}`] : []),
+        ...(state === "waiting" && task.resumes ? [`Goes on ${moment(task.resumes)}`] : []),
+        ...(offline ? [`🔌 ${plain(task.host)} is offline${stopping ? ", stop pending" : ""}`] : []),
+        `-# ${footer}`,
+      ].join("\n"),
+      buttons: [
+        ...(asks || plan ? [{ label: "Open thread", threadId: threadOf(task) }] : []),
+        ...(active && !asks && !stopping ? [{ label: "Stop", id: `stop:${id}` }] : []),
+        // Without any event, the Mac doesn't know this task.
+        ...((state === "failed" || state === "interrupted") && task.last_seq ? [{ label: "Resume", id: `resume:${id}` }] : []),
+        ...(pr ? [{ label: "Open pull request", url: pr }] : []),
+      ],
+    };
+  }
+
+  /** What a task's post says about its question. */
+  questionNote(text: string): string {
+    return plain(clip(this.#redact(withoutLocalLinks(text)), 300));
+  }
+
+  /** What a task's post says about how it ended. The thread has the rest. */
+  endNote({ state, text, branch, commits, files, uncommitted, planned }: Extract<TaskEvent, { kind: "finished" }>): string | null {
+    if (planned && state === "done") return null;
+    const line = this.#redact(withoutLocalLinks(text)).trim().split("\n")[0]!;
+    const why = state === "failed" || state === "interrupted" ? plain(clip(/^.+?[.!?](?=\s|$)/.exec(line)?.[0] ?? line, 200)) : "";
     return [
-      `${planReady(task) ? "📝" : ICONS[task.state]} **${plain(clip(this.#redact(task.prompt), 200))}**`,
-      `\`${task.id}\` · ${plain(task.project)} on ${plain(task.host)} · ${plain(task.model)}, ${plain(task.reasoning)} · ${planReady(task) ? "plan ready, waiting for your go-ahead" : task.planning && active ? `${task.state}, only planning` : task.state}`,
-      ...(task.branch ? [`Branch \`${task.branch}\``] : []),
-      ...(task.pr ? [`Draft pull request: <${task.pr}>`] : []),
-      ...(activity ? [`Now: ${activity}`] : []),
-      ...(task.state === "waiting" ? [`Waiting for a plan limit${task.resumes ? `, goes on ${moment(task.resumes)}` : ""}`] : []),
-      ...(active && task.question ? ["❓ Waiting for your answer in the thread"] : []),
-      ...(offline ? [`🔌 ${plain(task.host)} is offline${task.stopping ? ", stop pending" : ""}`] : []),
-    ].join("\n");
+      ...(why ? [why] : []),
+      ...(branch && (commits || files.length) ? [`${count(commits, "commit")}, ${count(files.length, "file")} changed`] : []),
+      ...(branch && uncommitted ? [`⚠️ ${count(uncommitted, "uncommitted change")}`] : []),
+    ].join("\n") || null;
   }
 
   /** Marks a host's tasks while it can't be reached. */
@@ -199,6 +252,9 @@ export const planReady = (task: Partial<Pick<HubTask, "planning" | "state">>) =>
 
 /** Discord shows it in your own time zone. */
 export const moment = (ms: number) => `<t:${Math.round(ms / 1000)}:f>`;
+
+/** Discord keeps it up to date. */
+const ago = (ms: number) => `<t:${Math.round(ms / 1000)}:R>`;
 
 const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
 

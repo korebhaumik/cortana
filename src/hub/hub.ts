@@ -102,6 +102,8 @@ export class Hub {
   #acting = 0;
   /** The latest message in each channel that is still being taken in. */
   readonly #arriving = new Map<string, Promise<void>>();
+  /** When you last resumed a task from its post. */
+  readonly #resumed = new Map<string, number>();
   /** Tasks whose thread is being deleted. They take no more work, since nobody would see it. */
   readonly #deleting = new Set<string>();
   readonly #state: State;
@@ -496,13 +498,14 @@ export class Hub {
     const host = choice.host.name;
     const full = this.#store.places(host) >= this.#link.hello(host)!.maxTasks;
     const author = review?.task ? this.#store.get(review.task) : undefined;
-    const task = { id, project, host, prompt, model, reasoning, kind, review_of: author?.id ?? null };
+    const shownTitle = clip(redactor(this.#options.secrets)(title).replace(/\s+/g, " "), 90);
+    const task = { id, project, host, prompt, title: shownTitle, model, reasoning, kind, review_of: author?.id ?? null };
     // A review of a task speaks in that task's thread.
     const { threadId, messageId } = author
       ? { threadId: `${threadOf(author)}#${task.id}`, messageId: "" }
       : await this.#options.chat.openThread(
-          clip(redactor(this.#options.secrets)(title).replace(/\s+/g, " "), 90),
-          this.#relay.status({ ...task, state: "queued", branch: null, planning: Number(plan) }),
+          shownTitle,
+          this.#relay.status({ ...task, ...NEW_POST, created_at: Date.now(), planning: Number(plan) }),
         );
     this.#store.add({ ...task, scheduled, planning: plan, builds_on: on, thread_id: threadId, status_id: messageId });
     const { id: taskId } = task;
@@ -544,6 +547,8 @@ export class Hub {
       await this.#notices.dismiss(press.messageId);
       return "";
     }
+    const [, does, taskId] = /^(stop|resume):(\w+)$/.exec(press.id) ?? [];
+    if (does) return this.#pressStatus(does, taskId!, press.messageId);
     const action = this.#store.action(press.id, press.messageId);
     if (!action) return this.#cards.press(press);
     const task = this.#store.get(action.task_id);
@@ -611,6 +616,22 @@ export class Hub {
       default:
         return "Closed.";
     }
+  }
+
+  /** A button on a task's post. It works for as long as it fits the task's state, also after a restart. */
+  #pressStatus(does: string, id: string, messageId: string): string {
+    const task = this.#store.get(id);
+    if (!task || task.status_id !== messageId) return "I don't know this task any more.";
+    if (this.#deleting.has(id)) return BEING_DELETED;
+    if (does === "stop") return this.#stopTask(task);
+    if (task.state !== "failed" && task.state !== "interrupted") return `\`${id}\` is ${task.state}, so there is nothing to resume.`;
+    if (Date.now() - (this.#resumed.get(id) ?? 0) < RESUMING_MS) return "Already resuming.";
+    // One that a plan's limit stopped goes on in the same turn.
+    const limited = this.#store.offers(id, "retry");
+    const text = task.state === "interrupted" ? RESUME : CARRY_ON;
+    if (!this.#link.send(task.host, limited ? { type: "retry", taskId: id } : { type: "message", taskId: id, text })) return `${plain(task.host)} isn't connected. Try again when it's back.`;
+    this.#resumed.set(id, Date.now());
+    return "Resuming.";
   }
 
   #offer(task: HubTask, text: string, buttons: { label: string; kind: string; data?: string }[], notify = false): void {
@@ -1046,7 +1067,10 @@ export class Hub {
   #stopTask(task: HubTask): string {
     if (!isActive(task.state)) return `\`${task.id}\` isn't running. It is ${task.state}.`;
     this.#store.setStopping(task.id, true);
-    if (this.#link.send(task.host, { type: "stop", taskId: task.id })) return `Stopping \`${task.id}\`. I'll confirm in its thread.`;
+    if (this.#link.send(task.host, { type: "stop", taskId: task.id })) {
+      this.#relay.update(this.#store.get(task.id)!);
+      return `Stopping \`${task.id}\`. I'll confirm in its thread.`;
+    }
     this.#relay.say(task, `Stop pending. ${task.host} isn't connected, so this may still be running there. I'll stop it when it's back.`);
     this.#relay.update(this.#store.get(task.id)!);
     return `${plain(task.host)} isn't connected. I'll stop \`${task.id}\` as soon as it's back.`;
@@ -1563,7 +1587,7 @@ export class Hub {
       this.#retireOffers(this.#store.get(taskId)!);
       this.#store.setArchived(this.#store.get(taskId)!.review_of ?? taskId, false); // Its first message opens the thread again.
     }
-    if (event.kind === "question") this.#store.setQuestion(taskId, event.id);
+    if (event.kind === "question") this.#store.setQuestion(taskId, event.id, this.#relay.questionNote(event.text));
     if (event.kind === "answered") {
       this.#store.removeAnswer(event.id);
       if (this.#store.get(taskId)!.question === event.id) {
@@ -1576,6 +1600,7 @@ export class Hub {
       this.#store.setState(taskId, event.state, event.branch);
       this.#store.setStopping(taskId, false);
       this.#store.setQuestion(taskId, null);
+      this.#store.setNote(taskId, this.#relay.endNote(event));
       if (event.pr?.url) this.#store.setPullRequest(taskId, event.pr.url);
       this.#retireOffers(this.#store.get(taskId)!);
     }
@@ -1634,7 +1659,9 @@ export class Hub {
 
   #end(task: HubTask, state: FinalState, text: string): void {
     this.#store.setState(task.id, state);
-    this.#relay.show({ ...task, state }, { kind: "finished", state, text, commits: 0, files: [], attached: [], uncommitted: 0, limited: false, planned: false });
+    const event: Extract<TaskEvent, { kind: "finished" }> = { kind: "finished", state, text, commits: 0, files: [], attached: [], uncommitted: 0, limited: false, planned: false };
+    this.#store.setNote(task.id, this.#relay.endNote(event));
+    this.#relay.show(this.#store.get(task.id)!, event);
     this.#report(task, state, text);
     if (!task.review_of) this.#chain.held(task.id, state);
     this.#retryReview(task, state);
@@ -1687,6 +1714,15 @@ const MOVING = "I'm just moving to another Mac. Try again in a minute.";
 
 const RESUME =
   "You were interrupted because this Mac or its worker restarted. Check what is already done, then carry on from there and finish the task.";
+
+/** For a task that failed in any other way, such as by reaching its time limit. */
+const CARRY_ON = "Your last run ended before the task was finished. Check what is already done, then carry on from there and finish the task.";
+
+/** How long a second press on Resume does nothing, since the task may not have started yet. */
+const RESUMING_MS = 10_000;
+
+/** A task that was only just asked for. */
+const NEW_POST = { state: "queued", branch: null, thread_id: "", began: null, ended: null, waits: null, note: null, question: null, pr: null, resumes: null, stopping: 0, last_seq: 0 } as const;
 
 /** What a task reported, as far as the next one gets to see it. */
 const MAX_REPORT = 8000;

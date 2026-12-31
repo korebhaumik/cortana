@@ -48,6 +48,12 @@ export interface HubTask {
   commits: number;
   /** The task it builds on has commits that it lacks. */
   behind: number;
+  /** What its thread is called. Missing for tasks from before this was kept. */
+  title: string | null;
+  /** When it last started to run, in milliseconds. */
+  began: number | null;
+  /** What its post adds to its state: the open question, or how it ended. Safe to show. */
+  note: string | null;
 }
 
 export type TaskKind = "light" | "heavy" | "review";
@@ -107,6 +113,9 @@ const ADDED: [string, string, string][] = [
   ["tasks", "report", "TEXT"],
   ["tasks", "commits", "INTEGER NOT NULL DEFAULT 0"],
   ["tasks", "behind", "INTEGER NOT NULL DEFAULT 0"],
+  ["tasks", "title", "TEXT"],
+  ["tasks", "began", "INTEGER"],
+  ["tasks", "note", "TEXT"],
   ["hosts", "standby", "INTEGER NOT NULL DEFAULT 0"],
   ["hosts", "address", "TEXT"],
 ];
@@ -117,13 +126,13 @@ export class HubStore {
     this.#db = openDatabase(path, SCHEMA, ADDED);
   }
 
-  add(task: Omit<HubTask, "state" | "branch" | "last_seq" | "created_at" | "stopping" | "question" | "pr" | "archived" | "scheduled" | "resumes" | "waits" | "nudged" | "ended" | "planning" | "builds_on" | "report" | "commits" | "behind"> & { scheduled?: string | undefined; planning?: boolean | undefined; builds_on?: string | undefined }): void {
+  add(task: Omit<HubTask, "state" | "branch" | "last_seq" | "created_at" | "stopping" | "question" | "pr" | "archived" | "scheduled" | "resumes" | "waits" | "nudged" | "ended" | "planning" | "builds_on" | "report" | "commits" | "behind" | "began" | "note"> & { scheduled?: string | undefined; planning?: boolean | undefined; builds_on?: string | undefined }): void {
     this.#db
       .prepare(
-        `INSERT INTO tasks (id, project, host, prompt, model, reasoning, state, thread_id, status_id, created_at, kind, review_of, scheduled, planning, builds_on)
-         VALUES (?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO tasks (id, project, host, prompt, model, reasoning, state, thread_id, status_id, created_at, kind, review_of, scheduled, planning, builds_on, title)
+         VALUES (?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(task.id, task.project, task.host, task.prompt, task.model, task.reasoning, task.thread_id, task.status_id, Date.now(), task.kind, task.review_of, task.scheduled ?? null, Number(!!task.planning), task.builds_on ?? null);
+      .run(task.id, task.project, task.host, task.prompt, task.model, task.reasoning, task.thread_id, task.status_id, Date.now(), task.kind, task.review_of, task.scheduled ?? null, Number(!!task.planning), task.builds_on ?? null, task.title);
   }
 
   get(id: string): HubTask | undefined {
@@ -181,13 +190,17 @@ export class HubStore {
     return this.#db.prepare("SELECT * FROM tasks WHERE archived = 0 AND review_of IS NULL ORDER BY created_at").all() as unknown as HubTask[];
   }
 
-  setQuestion(id: string, question: string | null): void {
+  setNote(id: string, note: string | null): void {
+    this.#db.prepare("UPDATE tasks SET note = ? WHERE id = ?").run(note, id);
+  }
+
+  setQuestion(id: string, question: string | null, note: string | null = null): void {
     this.#db
       .prepare(
-        `UPDATE tasks SET question = ?1, nudged = CASE WHEN ?1 IS NULL THEN nudged ELSE 0 END,
+        `UPDATE tasks SET question = ?1, note = ?4, nudged = CASE WHEN ?1 IS NULL THEN nudged ELSE 0 END,
            waits = CASE WHEN ?1 IS NOT NULL THEN ?2 WHEN state IN ('queued', 'running', 'waiting') THEN NULL ELSE waits END WHERE id = ?3`,
       )
-      .run(question, Date.now(), id);
+      .run(question, Date.now(), id, note);
   }
 
   /** From now on it waits for you. */
@@ -260,6 +273,11 @@ export class HubStore {
     return this.#db.prepare("DELETE FROM actions WHERE message_id = ?").run(messageId).changes > 0;
   }
 
+  /** Whether a task has an open button of this kind. */
+  offers(taskId: string, kind: string): boolean {
+    return !!this.#db.prepare("SELECT 1 FROM actions WHERE task_id = ? AND kind = ?").get(taskId, kind);
+  }
+
   /** Messages with open buttons about a task. */
   openMessages(taskId: string): { message_id: string; text: string }[] {
     return this.#db.prepare("SELECT DISTINCT message_id, text FROM actions WHERE task_id = ?").all(taskId) as unknown as {
@@ -288,12 +306,12 @@ export class HubStore {
   /** One that ended waits for you, unless you stopped it yourself. */
   setState(id: string, state: TaskState, branch?: string): void {
     const waits = state === "done" || state === "failed" || state === "interrupted" ? Date.now() : null;
-    this.#db.prepare("UPDATE tasks SET state = ?1, branch = coalesce(?2, branch), waits = ?3, ended = ?3, nudged = 0 WHERE id = ?4").run(state, branch ?? null, waits, id);
+    this.#db.prepare("UPDATE tasks SET state = ?1, branch = coalesce(?2, branch), waits = ?3, ended = ?3, nudged = 0, note = NULL, began = CASE WHEN ?1 = 'running' AND state <> 'running' THEN ?5 ELSE began END WHERE id = ?4").run(state, branch ?? null, waits, id, Date.now());
   }
 
   /** Waits until then, in milliseconds. */
   setWaiting(id: string, until: number): void {
-    this.#db.prepare("UPDATE tasks SET state = 'waiting', resumes = ?, waits = NULL, ended = NULL WHERE id = ?").run(until, id);
+    this.#db.prepare("UPDATE tasks SET state = 'waiting', resumes = ?, waits = NULL, ended = NULL, note = NULL WHERE id = ?").run(until, id);
   }
 
   hosts(): Host[] {

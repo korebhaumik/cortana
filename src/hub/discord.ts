@@ -5,6 +5,7 @@ import {
   ButtonStyle,
   ChannelType,
   Client,
+  ContainerBuilder,
   Events,
   GatewayIntentBits,
   MessageFlags,
@@ -20,9 +21,11 @@ import {
 import { MODEL_NAMES } from "../agents/profiles.ts";
 import type { DiscordPlace } from "../config.ts";
 import { BRAIN_MODELS } from "./brain.ts";
-import { DISMISS, LONG_ANSWER, NotAllowed, type BinaryFile, type ButtonPress, type Call, type CallEvents, type Chat, type Room, type Command, type Message, type Said, type TextFile } from "./chat.ts";
+import { DISMISS, LONG_ANSWER, NotAllowed, type BinaryFile, type ButtonPress, type Call, type CallEvents, type Chat, type Room, type Command, type Message, type Said, type StatusCard, type TextFile } from "./chat.ts";
 import { findVoice, joinCall, watchArrivals } from "./discord-voice.ts";
 import { DISCORD_LIMIT, clip, split } from "./text.ts";
+
+const TONES = { gray: 0x80848e, blue: 0x5865f2, yellow: 0xf0b232, green: 0x23a55a, red: 0xf23f43 };
 
 const REASONING = ["low", "medium", "high"];
 const choices = (values: string[]) => values.map((value) => ({ name: value, value }));
@@ -105,6 +108,22 @@ export const COMMANDS = [
     .setDescription("Stop a task")
     .addStringOption((o) => o.setName("task").setDescription("Task ID. Not needed inside the task's thread")),
 ];
+
+/** A task's post, with a colored edge. Discord allows no text of its own beside this. */
+export function layOut({ tone, head, body, buttons }: StatusCard, guildId: string): ContainerBuilder {
+  const card = new ContainerBuilder()
+    .setAccentColor(TONES[tone])
+    .addTextDisplayComponents((text) => text.setContent(head))
+    .addSeparatorComponents((line) => line)
+    .addTextDisplayComponents((text) => text.setContent(body));
+  if (!buttons.length) return card;
+  const all = buttons.map((button) => {
+    const made = new ButtonBuilder().setLabel(button.label);
+    if ("id" in button) return made.setCustomId(button.id).setStyle(ButtonStyle.Secondary);
+    return made.setStyle(ButtonStyle.Link).setURL("url" in button ? button.url : `https://discord.com/channels/${guildId}/${button.threadId}`);
+  });
+  return card.addActionRowComponents((row) => row.addComponents(all));
+}
 
 /** The only file that talks to Discord. */
 export class DiscordChat implements Chat {
@@ -191,8 +210,8 @@ export class DiscordChat implements Chat {
     return call;
   }
 
-  async openThread(title: string, text: string): Promise<{ threadId: string; messageId: string }> {
-    const message = await (await this.#channel()).send(clip(text, DISCORD_LIMIT));
+  async openThread(title: string, card: StatusCard): Promise<{ threadId: string; messageId: string }> {
+    const message = await (await this.#channel()).send({ components: [layOut(card, this.#place.guildId)], flags: MessageFlags.IsComponentsV2 });
     const thread = await message.startThread({
       name: title || "Task",
       autoArchiveDuration: ThreadAutoArchiveDuration.OneWeek,
@@ -200,8 +219,9 @@ export class DiscordChat implements Chat {
     return { threadId: thread.id, messageId: message.id };
   }
 
-  async editStatus(messageId: string, text: string): Promise<void> {
-    await (await this.#channel()).messages.edit(messageId, clip(text, DISCORD_LIMIT));
+  async editStatus(messageId: string, card: StatusCard): Promise<void> {
+    // Posts from before there were cards have text of their own, which a card can't be mixed with.
+    await (await this.#channel()).messages.edit(messageId, { content: null, components: [layOut(card, this.#place.guildId)], flags: MessageFlags.IsComponentsV2 });
   }
 
   async send(threadId: string, content: string, files: (TextFile | BinaryFile)[] = []): Promise<void> {

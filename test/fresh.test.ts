@@ -30,7 +30,7 @@ async function withRemote(t: Parameters<typeof setUp>[0], project: { base?: stri
     await connected(env.chat);
   }
   /** What is on the branch of the nth task. */
-  const files = (n = 1) => git("ls-tree", "--name-only", /Branch `([^`]+)`/.exec(env.chat.status(n))![1]!).split("\n");
+  const files = (n = 1) => git("ls-tree", "--name-only", /`((?:feat|fix|docs|chore|test)\/[^`]+)`/.exec(env.chat.status(n))![1]!).split("\n");
   const task = async (prompt: string, n = 1) => {
     await env.chat.command("task", { project: "demo", prompt });
     await until(() => /✅|❌/.test(env.chat.said(n)), () => `task ${n}: ${env.chat.said(n)}`);
