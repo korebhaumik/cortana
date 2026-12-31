@@ -167,6 +167,56 @@ describe("chains", { concurrency: 4 }, () => {
     await finished(chat, 2);
   });
 
+  it("wakes Cortana once a task is done, to archive another one", async (t) => {
+    const { chat, ask, restart } = await withBrain(t);
+    await ask("start_task", task({ title: "Old", prompt: "WRITE a.txt" }));
+    await finished(chat);
+    await ask("start_task", task({ title: "New", prompt: "PAUSE" }));
+    await until(() => chat.status(2).includes("**Now** · waiting"), () => chat.status(2));
+    const text = `TOOL archive_tasks ${JSON.stringify({ tasks: [idOf(chat)] })}`;
+    const id = waiting(await ask("follow_up", { after: idOf(chat, 2), title: "Archive the old thread", text }));
+    assert.match(await chat.command("schedules"), new RegExp(`↪️ \\*\\*Archive the old thread\\*\\*\n-# After New · ${id}`));
+    assert.match(await ask("start_task", task({ after: id })), /Nothing can wait for a follow-up/);
+    await restart();
+    assert.deepEqual(chat.archived, []);
+    await chat.reply("thread-2", "go on");
+    await until(() => chat.posts.some((post) => /^Archived/.test(post)), () => chat.posts.join("\n"));
+    assert.deepEqual(chat.archived, ["thread-1"]);
+    assert.equal(await chat.command("schedules"), "Nothing is scheduled.");
+    assert.equal(chat.posts.filter((post) => /^Archived/.test(post)).length, 1);
+  });
+
+  it("lets a follow-up archive the very task it waited for, and waits while that is stopped", async (t) => {
+    const { chat, ask } = await withBrain(t);
+    await ask("start_task", task({ title: "First", prompt: "SLEEP 97702" }));
+    await until(() => chat.working(), "the task to run");
+    const text = `TOOL archive_tasks ${JSON.stringify({ tasks: [idOf(chat)] })}`;
+    waiting(await ask("follow_up", { after: idOf(chat), title: "Archive it", text }));
+    await chat.command("stop", { task: idOf(chat) });
+    await until(() => /⏸️ This is stopped, so .*Archive it.* keeps waiting/.test(chat.said()), () => chat.said());
+    assert.deepEqual(chat.archived, []);
+    await chat.reply("thread-1", "WRITE a.txt");
+    await until(() => chat.archived.length === 1, () => chat.posts.join("\n"));
+  });
+
+  it("follows up on a message to a finished task, and not on one that was cancelled", async (t) => {
+    const { chat, ask } = await withBrain(t);
+    await ask("start_task", task({ title: "First", prompt: "WRITE a.txt" }));
+    await finished(chat);
+    const after = idOf(chat);
+    assert.match(await ask("follow_up", { after, title: "Say hi", text: "SAY hi" }), /already done, so do it now/);
+    await ask("message_task", { task: after, text: "PAUSE" });
+    // Even right after the message, the task doesn't count as done.
+    const id = waiting(await ask("follow_up", { after, title: "Say hi", text: "SAY hi there" }));
+    const dropped = waiting(await ask("follow_up", { after, title: "Say no", text: "SAY never" }));
+    await ask("cancel_schedule", { id: dropped });
+    await until(() => chat.status().includes("**Now** · waiting"), () => chat.status());
+    assert.match(await chat.command("schedules"), new RegExp(id));
+    await chat.reply("thread-1", "go on");
+    await until(() => chat.posts.includes("hi there"), () => chat.posts.join("\n"));
+    assert.ok(!chat.posts.includes("never"));
+  });
+
   it("reviews the task before it once that is done", async (t) => {
     const { chat, ask } = await withBrain(t);
     await ask("start_task", task({ title: "First", prompt: "WRITE a.txt\nPAUSE", model: "opus" }));

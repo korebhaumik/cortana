@@ -57,8 +57,16 @@ export const TOOLS = {
     description: "Posts a brief: which tasks ended, what needs the user, what is running and planned, and plan usage. Without a time it comes now, in this channel. With one it goes to the alerts channel.",
     input: z.object({ at: at.optional().describe("Leave out for one now. Otherwise the user's local time, like 2026-12-31T08:00. For a repeated one, the first time"), repeat }),
   },
+  follow_up: {
+    description: "Wakes you once a task or research is done, so that you can do something then: archive or message another task, start or stop something, or tell the user how it went. Use it instead of asking the user to tell you when something is done. For work that builds on it, use after in start_task or research.",
+    input: z.object({
+      after: z.string().describe("ID of the task or research to wait for. One that still waits itself works too"),
+      title: z.string().max(80).describe('What you will do, in 3 to 7 words, like "Archive the old thread"'),
+      text: z.string().min(1).max(2000).describe("What the user wants you to do then, as a note to yourself, with their conditions and the IDs of all tasks it is about. You may have forgotten this conversation by then."),
+    }),
+  },
   cancel_schedule: {
-    description: "Cancels a reminder, research, a brief, a scheduled task or work that waits for other work, repeats included. To change one, cancel it and make a new one.",
+    description: "Cancels a reminder, research, a brief, a scheduled task, a follow-up or work that waits for other work, repeats included. To change one, cancel it and make a new one.",
     input: z.object({ id: z.string().describe("Its ID, from the list in <now>") }),
   },
   message_task: {

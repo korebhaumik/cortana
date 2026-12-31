@@ -3,6 +3,7 @@ import type { ChainStore, Finding, Link, NextWork } from "../store/chain-store.t
 import type { HubTask } from "../store/hub-store.ts";
 import type { Schedule } from "../store/schedule-store.ts";
 import { planReady } from "./relay.ts";
+import { SCHEDULE_ICONS } from "./scheduler.ts";
 import { plain } from "./text.ts";
 
 const MAX_WAITING = 50;
@@ -11,12 +12,24 @@ const NO_REVIEWS = "Nothing can wait for a review. Use its **Send to author** bu
 /** Finished work that something builds on. */
 export type Before = { task: HubTask } | { finding: Finding };
 
+/** Cortana's turn for a follow-up. It stays saved until something was done, so that a restart before then doesn't lose it. */
+export interface Turn {
+  /** False if it was cancelled in the meantime, or another hub does it now. */
+  wanted(): boolean;
+  /** From here on it must not happen again. */
+  taken(): void;
+}
+
 export interface ChainOptions {
   store: ChainStore;
   task(id: string): HubTask | undefined;
   schedule(id: string): Schedule | undefined;
   /** Starts it now, under the ID of the link. */
   start(link: Link, before: Before): Promise<{ started: boolean; text: string }>;
+  /** True while a finished task is about to go on, because it was just sent a message. */
+  goingOn(id: string): boolean;
+  /** Has Cortana do a follow-up. Resolves once its turn is over, or if it couldn't have one. */
+  wake(link: Link, before: Before, turn: Turn): Promise<void>;
   /** Says something where you follow the earlier work: in its thread, or in Cortana's channel. */
   tell(after: string, text: string): void;
   redact(text: string): string;
@@ -57,10 +70,12 @@ export class Chain {
     const { store, task: find, schedule: planned } = this.#options;
     const link = store.all().find((each) => each.id === id);
     if (link?.work.kind === "task" && link.work.start.kind === "review") return { problem: NO_REVIEWS };
+    if (link?.work.kind === "follow_up") return { problem: "Nothing can wait for a follow-up. Put what comes next in the follow-up itself." };
     if (link) return { waits: `\`${id}\` (${plain(link.title)}), which waits itself` };
     const task = find(id);
     if (task?.review_of || task?.kind === "review") return { problem: NO_REVIEWS };
     if (task) {
+      if (this.#options.goingOn(id)) return { waits: `\`${id}\`, which was just sent a message` };
       if (task.state === "done" && !task.planning) return { task };
       return { waits: `\`${id}\`, which ${planReady(task) ? "waits for your go-ahead" : `is ${task.state}`}` };
     }
@@ -87,10 +102,16 @@ export class Chain {
     const found = this.#look(before);
     if ("problem" in found) return found.problem;
     const link: Link = { id: randomBytes(3).toString("hex"), after: before, title: redact(title).replace(/\s+/g, " ").trim().slice(0, 100), work };
-    if (!("waits" in found)) return (await start(link, found)).text;
+    // A follow-up is always saved first, since Cortana may be busy with this very call.
+    const ready = !("waits" in found);
+    if (ready && work.kind !== "follow_up") return (await start(link, found)).text;
     if (store.all().length >= MAX_WAITING) return `${MAX_WAITING} things already wait for others. Cancel one first.`;
     store.add(link);
-    return `Waiting: \`${link.id}\` starts once this is done: ${found.waits}.`;
+    if (ready) {
+      setImmediate(() => this.check());
+      return `\`${before}\` is already done, so I'm getting to it now.`;
+    }
+    return `Waiting: \`${link.id}\` ${work.kind === "follow_up" ? "comes back to you" : "starts"} once this is done: ${found.waits}.`;
   }
 
   /** Starts everything whose turn has come. */
@@ -111,6 +132,11 @@ export class Chain {
         continue;
       }
       this.#starting.add(link.id);
+      if (link.work.kind === "follow_up") {
+        // Closing doesn't wait for this one: Cortana's session is closed after the chain, which ends the turn.
+        void this.#wake(link, found).finally(() => this.#starting.delete(link.id));
+        continue;
+      }
       const work: Promise<void> = act(() => this.#start(link, found))
         .catch((error: unknown) => log(`could not start ${link.id}: ${error instanceof Error ? error.message : "unknown error"}`))
         .finally(() => {
@@ -119,6 +145,19 @@ export class Chain {
         });
       this.#work.add(work);
     }
+  }
+
+  async #wake(link: Link, before: Before): Promise<void> {
+    const { store, mayAct, wake, log } = this.#options;
+    let taken = false;
+    const turn: Turn = {
+      wanted: () => !this.#closing && mayAct() && (taken || store.all().some(({ id }) => id === link.id)),
+      taken: () => {
+        if (!taken) store.remove(link.id);
+        taken = true;
+      },
+    };
+    await wake(link, before, turn).catch((error: unknown) => log(`could not follow up on ${link.after}: ${error instanceof Error ? error.message : "unknown error"}`));
   }
 
   async #start(link: Link, before: Before): Promise<void> {
@@ -157,7 +196,7 @@ export class Chain {
     const id = wanted.trim().toLowerCase();
     const link = this.#options.store.all().find((each) => each.id === id);
     if (!link) return undefined;
-    if (this.#starting.has(id)) return "That one is starting right now. Stop it in its thread instead.";
+    if (this.#starting.has(id) && link.work.kind !== "follow_up") return "That one is starting right now. Stop it in its thread instead.";
     const more = this.#remove(id);
     this.#options.store.remove(id);
     return `Cancelled: ${[link, ...more].map(({ title }) => plain(title)).join(", ")}`;
@@ -175,7 +214,7 @@ export class Chain {
   }
 
   list(): string[] {
-    return this.#options.store.all().map(({ id, after, title, work }) => `\`${id}\` ${work.kind === "task" ? "🛠️" : "🔎"} ${plain(title)} · starts after \`${after}\``);
+    return this.#options.store.all().map(({ id, after, title, work }) => `\`${id}\` ${SCHEDULE_ICONS[work.kind]} ${plain(title)} · ${work.kind === "follow_up" ? "comes back to you" : "starts"} after \`${after}\``);
   }
 }
 

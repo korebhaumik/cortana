@@ -92,7 +92,7 @@ Cortana picks the model and the Mac, opens a thread, and gives its reason in one
 
 Sonnet and OpenCode run only when you name them.
 
-**Cortana's own session** runs in Claude Code on the hub's Mac, on Opus at medium reasoning, and uses your Claude plan. It can only start, message, stop and list tasks, read their threads, plan things for later, start web research, look up your plan usage and what needs you, listen in a voice channel, and save facts. It starts a clean session after 40 messages or 6 idle hours and carries a short summary over. If it stops working, it tells you why and offers another model, and the commands below still work.
+**Cortana's own session** runs in Claude Code on the hub's Mac, on Opus at medium reasoning, and uses your Claude plan. It can only start, message, stop and list tasks, read their threads, plan things for later, come back to something once a task is done, archive threads, start web research, look up your plan usage and what needs you, listen in a voice channel, and save facts. It starts a clean session after 40 messages or 6 idle hours and carries a short summary over. If it stops working, it tells you why and offers another model, and the commands below still work.
 
 **It reads a task's thread when it needs to,** such as when you ask how something went. It then sees the latest messages there, yours included, up to about 16,000 characters. Otherwise it only knows each task's state.
 
@@ -157,7 +157,7 @@ Things can repeat hourly, daily, on weekdays, weekly or monthly, in the local ti
 
 - **It acts at each pause** of about a second. What you add while it is still working on an answer goes to it as one message afterwards, so you can correct yourself.
 - **It hears only you.** What others say isn't recorded or written down. When someone else is in the channel, it acts only on sentences with "Cortana" in them, and doesn't show the rest.
-- **Some things need a button.** Cortana may have misheard you, so stopping a task, building a plan, cancelling something planned, archiving threads and forgetting a fact wait until you press **Yes** in its channel. The hub enforces that, whatever the model does. The question expires after 10 minutes. If you type the request instead, it happens at once.
+- **Some things need a button.** Cortana may have misheard you, so stopping a task, building a plan, cancelling something planned, archiving threads, follow-ups and forgetting a fact wait until you press **Yes** in its channel. The hub enforces that, whatever the model does. The question expires after 10 minutes. If you type the request instead, it happens at once.
 - **It leaves** 1.5 seconds after you do, when you say so, or if you don't come within 5 minutes. A restart, or a sudden move of the hub to another Mac, also ends it, and you have to ask again. A planned move waits until the call is over.
 - **It needs** what voice messages need. The bot's role also needs the **Connect** permission. If it can't join, turn that on under Server Settings → Roles. Stage channels don't work.
 
@@ -215,6 +215,12 @@ To agree on a plan before anything changes, say so, such as "plan the new search
 - If a task fails or is stopped, what comes next keeps waiting, so you can still finish that task in its thread. If research fails or is cancelled, what waits for it is dropped, and you're told.
 - `/schedules` lists what waits. Its `cancel` option drops a step and everything after it.
 - If the earlier task gets new commits later, the next one's thread offers **Bring them in**, which has its agent merge them.
+
+**Follow-ups.** Cortana can also do something itself once a task or research is done. Say so, such as "archive the old thread once Sol has taken over", "when that's done, tell the dark mode task to use it" or "let me know how it went".
+
+- Cortana wakes up by itself when the work is done, does what you asked and tells you in its channel. If your request depends on how the work went, it reads the thread first, and leaves things as they are if it went badly.
+- It keeps waiting if the task fails or is stopped, as in a chain. `/schedules` lists it and can cancel it.
+- It can't delete threads. It archives them, and `/delete` then removes them for good.
 
 You don't need a chain to go on with the same work: a reply in a task's thread continues the same session, also for general work. Research has no thread, so to build on it, ask Cortana to follow up on it.
 

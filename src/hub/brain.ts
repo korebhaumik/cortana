@@ -7,6 +7,7 @@ import { AgentSession, nextText } from "../agents/session.ts";
 import type { FileLink } from "../protocol.ts";
 import { withBun } from "../runtime.ts";
 import type { BrainStore } from "../store/brain-store.ts";
+import type { Turn } from "./chain.ts";
 import { readPicture, type Fetch, type Picture } from "./images.ts";
 import { instructions, SUMMARISE } from "./instructions.ts";
 import type { Memory } from "./memory.ts";
@@ -34,6 +35,8 @@ export interface Heard {
   live?: boolean;
   /** You were thinking out loud. Cortana makes a proposal of it, and can't start anything yet. */
   notes?: boolean;
+  /** You didn't say this: Cortana left it for itself, for when something is done. */
+  followUp?: Turn;
   /** What is said in the recordings among the files. */
   transcripts?: { file: FileLink; text: string }[];
 }
@@ -157,6 +160,8 @@ export class Brain {
   }
 
   async #answer(message: Heard): Promise<void> {
+    const { followUp } = message;
+    if (followUp && !followUp.wanted()) return;
     const named = message.files.map((file) => `${file.name} (file ${this.#keep(file)})`);
     const words = [message.text, ...(named.length ? [`[Attached: ${named.join(", ")}]`] : [])].filter(Boolean).join("\n");
     const { store, redact, say, typing, onStuck, now, turnsPerSession = 40, idleMs = 6 * 3_600_000 } = this.#options;
@@ -177,7 +182,7 @@ export class Brain {
     let recorded = false;
     const attempt = async (): Promise<string> => {
       const open = await this.#ready();
-      if (!recorded) store.addMessage({ speaker: "User", text: redact(words) });
+      if (!recorded) store.addMessage({ speaker: followUp ? "Cortana" : "User", text: redact(words) });
       recorded = true;
       this.#message = message;
       this.#calls = 0;
@@ -202,13 +207,16 @@ export class Brain {
         }
         reply = await attempt(); // Nothing had happened yet, so it is safe to try again.
       }
+      followUp?.taken();
       const text = redact(reply.trim()) || "Done.";
       store.addMessage({ speaker: "Cortana", text });
       await say(text);
       if (this.#open && this.#open.turns >= turnsPerSession) this.#add(() => this.#renew());
     } catch (error) {
       await this.#drop();
-      if (!this.#closing) onStuck(message, redact(reasonOf(error)));
+      if (this.#closing) return;
+      followUp?.taken(); // You are asked whether to try again.
+      onStuck(message, redact(reasonOf(error)));
     } finally {
       clearInterval(showing);
       if (!this.#closing) this.#idle = setTimeout(() => this.#add(() => this.#renew()), idleMs).unref();
@@ -285,7 +293,11 @@ export class Brain {
     if (this.#message === undefined) return "You can only use tools while answering a message.";
     if (this.#message.notes && !LOOKING.has(tool)) return "These are only notes, so nothing can be started or changed yet. Tell the user what you propose, and wait for their go-ahead.";
     this.#calls++;
-    if (tool === "start_task" && (input as { model?: unknown })?.model === "opencode" && !this.#named(/open\s?code/i)) {
+    this.#message.followUp?.taken();
+    const { model, text } = (input ?? {}) as { model?: unknown; text?: unknown };
+    // A follow-up counts as your words later on, so it is checked when it is made.
+    const opencode = (tool === "start_task" && model === "opencode") || (tool === "follow_up" && /open\s?code/i.test(String(text)));
+    if (opencode && !this.#named(/open\s?code/i)) {
       return "OpenCode runs only when the user names it. Choose another model.";
     }
     const { tools, liveTools } = this.#options;

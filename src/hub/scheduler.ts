@@ -252,7 +252,7 @@ function cardFrom(saved: string): ListCard | undefined {
   }
 }
 
-export const SCHEDULE_ICONS = { reminder: "⏰", research: "🔎", task: "🛠️", brief: "☀️" };
+export const SCHEDULE_ICONS = { reminder: "⏰", research: "🔎", task: "🛠️", brief: "☀️", follow_up: "↪️" };
 
 function line({ id, title, work, repeat, due }: Pick<Schedule, "id" | "title" | "work" | "repeat" | "due">, running = false): string {
   const time = `<t:${Math.round(due / 1000)}:f>`;
