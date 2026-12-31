@@ -209,17 +209,17 @@ export class Runner {
       if (this.#runs.get(taskId) !== run) return this.message(taskId, text);
       run.waiting.push(text);
       if (run.session && !run.session.canSteer) {
-        emit(taskId, { kind: "notice", text: "This agent can't take messages while it works, so it gets yours next." });
+        emit(taskId, { kind: "notice", text: "This agent can't take messages while it works, so it gets yours next.", quiet: true });
       }
       return;
     }
     if (task.state === "queued") {
       store.addPending(taskId, text);
-      return emit(taskId, { kind: "notice", text: "Added. The agent gets it when this task starts." });
+      return emit(taskId, { kind: "notice", text: "Added. The agent gets it when this task starts.", quiet: true });
     }
     if (task.state === "waiting") {
       store.addPending(taskId, text);
-      return emit(taskId, { kind: "notice", text: "Added. The agent gets it when this task goes on." });
+      return emit(taskId, { kind: "notice", text: "Added. The agent gets it when this task goes on.", quiet: true });
     }
     if (!task.path && !this.#has(task.project)) {
       return emit(taskId, { kind: "notice", text: `This host has no project called "${task.project}".` });
@@ -257,7 +257,7 @@ export class Runner {
     const task = store.get(taskId);
     if (!task || task.review || !this.#limitStopped(task)) return;
     store.handOver(taskId, model);
-    emit(taskId, { kind: "notice", text: `🔁 ${model} takes over from ${task.model}, with the work so far.` });
+    emit(taskId, { kind: "notice", text: `🔁 ${model} takes over from ${task.model}, with the work so far.`, quiet: true });
     this.retry(taskId);
   }
 
@@ -271,7 +271,7 @@ export class Runner {
     for (const task of store.inState("waiting")) {
       if (this.#closing || task.resume_at! > Date.now()) continue;
       store.enqueue(task.id);
-      emit(task.id, { kind: "notice", text: "▶️ The limit should have reset, so this goes on." });
+      emit(task.id, { kind: "notice", text: "▶️ The limit should have reset, so this goes on.", quiet: true });
       this.#queued(task.id);
     }
   }
@@ -570,7 +570,7 @@ export class Runner {
             const headsUp = told || update.sessionUpdate !== "tool_call" ? undefined : HEADS_UP.exec(text)?.[1]?.trim();
             if (headsUp) {
               told = true;
-              emit(taskId, { kind: "notice", text: `📝 **What I'll do**\n${clip(headsUp, 1500)}` });
+              emit(taskId, { kind: "notice", text: `📝 **What I'll do**\n${clip(headsUp, 1500)}`, quiet: true });
             }
             text = nextText(text, update);
             if (update.sessionUpdate === "tool_call" && update.title) {
@@ -582,7 +582,7 @@ export class Runner {
         const { model = task.model, thought_level: reasoning = "default" } = run.session.applied;
         emit(taskId, { kind: "settings", model, reasoning });
         if (reasoning !== task.reasoning && task.reasoning !== "medium") {
-          emit(taskId, { kind: "notice", text: `${model} has no ${task.reasoning} reasoning, so it is using ${reasoning}.` });
+          emit(taskId, { kind: "notice", text: `${model} has no ${task.reasoning} reasoning, so it is using ${reasoning}.`, quiet: true });
         }
       }
       let reminded = false;

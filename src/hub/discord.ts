@@ -21,7 +21,7 @@ import {
 import { MODEL_NAMES } from "../agents/profiles.ts";
 import type { DiscordPlace } from "../config.ts";
 import { BRAIN_MODELS } from "./brain.ts";
-import { DISMISS, LONG_ANSWER, NotAllowed, type BinaryFile, type ButtonPress, type Call, type CallEvents, type Chat, type Room, type Command, type Message, type Said, type StatusCard, type TextFile } from "./chat.ts";
+import { DISMISS, LONG_ANSWER, NotAllowed, type Button, type ButtonPress, type Call, type CallEvents, type Chat, type Room, type Command, type Extras, type Message, type Said, type StatusCard } from "./chat.ts";
 import { findVoice, joinCall, watchArrivals } from "./discord-voice.ts";
 import { DISCORD_LIMIT, clip, split } from "./text.ts";
 
@@ -117,12 +117,19 @@ export function layOut({ tone, head, body, buttons }: StatusCard, guildId: strin
     .addSeparatorComponents((line) => line)
     .addTextDisplayComponents((text) => text.setContent(body));
   if (!buttons.length) return card;
-  const all = buttons.map((button) => {
-    const made = new ButtonBuilder().setLabel(button.label);
-    if ("id" in button) return made.setCustomId(button.id).setStyle(ButtonStyle.Secondary);
+  return card.addActionRowComponents(...rowsOf(buttons, guildId, false));
+}
+
+/** Discord takes 5 rows of 5 buttons. The first one stands out if it is the one you most likely want. */
+export function rowsOf(buttons: Button[], guildId: string, standOut = true): ActionRowBuilder<ButtonBuilder>[] {
+  const all = buttons.map((button, n) => {
+    const made = new ButtonBuilder().setLabel(clip(button.label, 80));
+    if ("id" in button) return made.setCustomId(button.id).setStyle(standOut && !n && button.id !== DISMISS ? ButtonStyle.Primary : ButtonStyle.Secondary);
     return made.setStyle(ButtonStyle.Link).setURL("url" in button ? button.url : `https://discord.com/channels/${guildId}/${button.threadId}`);
   });
-  return card.addActionRowComponents((row) => row.addComponents(all));
+  return Array.from({ length: Math.min(5, Math.ceil(all.length / 5)) }, (_, row) =>
+    new ActionRowBuilder<ButtonBuilder>().addComponents(all.slice(row * 5, row * 5 + 5)),
+  );
 }
 
 /** The only file that talks to Discord. */
@@ -224,9 +231,20 @@ export class DiscordChat implements Chat {
     await (await this.#channel()).messages.edit(messageId, { content: null, components: [layOut(card, this.#place.guildId)], flags: MessageFlags.IsComponentsV2 });
   }
 
-  async send(threadId: string, content: string, files: (TextFile | BinaryFile)[] = []): Promise<void> {
-    const attached = files.map((file) => new AttachmentBuilder("bytes" in file ? file.bytes : Buffer.from(file.text), { name: file.name }));
-    await (await this.#thread(threadId)).send({ content, files: attached });
+  async send(threadId: string, text: string, { files = [], buttons = [], notify = false, silent = false }: Extras = {}): Promise<string> {
+    const message = await (await this.#thread(threadId)).send({
+      ...this.#toYou(text, notify),
+      files: files.map((file) => new AttachmentBuilder("bytes" in file ? file.bytes : Buffer.from(file.text), { name: file.name })),
+      components: rowsOf(buttons, this.#place.guildId),
+      ...(silent ? { flags: MessageFlags.SuppressNotifications } : {}),
+    });
+    return message.id;
+  }
+
+  /** Only questions, plans and reminders may ping, and only you. */
+  #toYou(text: string, notify: boolean) {
+    const { ownerId } = this.#place;
+    return { content: clip(notify ? `<@${ownerId}> ${text}` : text, DISCORD_LIMIT), allowedMentions: { users: notify ? [ownerId] : [] } };
   }
 
   async history(threadId: string): Promise<Said[]> {
@@ -279,8 +297,8 @@ export class DiscordChat implements Chat {
   }
 
   async alert(text: string, notify = false): Promise<void> {
-    const { ownerId, channelId, alertsChannelId = channelId } = this.#place;
-    const message = { content: clip(notify ? `<@${ownerId}> ${text}` : text, DISCORD_LIMIT), allowedMentions: { users: notify ? [ownerId] : [] } };
+    const { channelId, alertsChannelId = channelId } = this.#place;
+    const message = this.#toYou(text, notify);
     if (alertsChannelId !== channelId) {
       try {
         return void (await (await this.#channel(alertsChannelId)).send(message));
@@ -296,23 +314,13 @@ export class DiscordChat implements Chat {
   }
 
   async sendCard(text: string, buttons: { id: string; label: string }[], threadId?: string, notify = false): Promise<string> {
-    const all = buttons.map(({ id, label }, n) =>
-      new ButtonBuilder().setCustomId(id).setLabel(clip(label, 80)).setStyle(n || id === DISMISS ? ButtonStyle.Secondary : ButtonStyle.Primary),
-    );
-    // Discord takes 5 rows of 5.
-    const components = Array.from({ length: Math.min(5, Math.ceil(all.length / 5)) }, (_, row) =>
-      new ActionRowBuilder<ButtonBuilder>().addComponents(all.slice(row * 5, row * 5 + 5)),
-    );
     const place = threadId ? await this.#thread(threadId) : await this.#channel();
-    // Only questions and reminders may ping, and only you.
-    const { ownerId } = this.#place;
-    const content = clip(notify ? `<@${ownerId}> ${text}` : text, DISCORD_LIMIT);
-    return (await place.send({ content, components, allowedMentions: { users: notify ? [ownerId] : [] } })).id;
+    return (await place.send({ ...this.#toYou(text, notify), components: rowsOf(buttons, this.#place.guildId) })).id;
   }
 
-  async closeCard(messageId: string, text: string, threadId?: string): Promise<void> {
+  async closeCard(messageId: string, text: string, threadId?: string, buttons: Button[] = []): Promise<void> {
     const place = threadId ? await this.#thread(threadId) : await this.#channel();
-    await place.messages.edit(messageId, { content: clip(text, DISCORD_LIMIT), components: [] });
+    await place.messages.edit(messageId, { content: clip(text, DISCORD_LIMIT), components: rowsOf(buttons, this.#place.guildId) });
   }
 
   /** Says nothing if it works, or you would have an answer to dismiss instead. */

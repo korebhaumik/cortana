@@ -51,7 +51,7 @@ describe("what waits on you", { concurrency: 5 }, () => {
   it("lists a draft pull request until it is merged", async (t) => {
     const { chat, set, task } = await onGitHub(t);
     await task("WRITE a.txt");
-    await until(() => chat.said().includes("Draft pull request"), "the pull request");
+    await until(() => chat.said().includes("Open pull request"), "the pull request");
     const shown = await waiting(chat);
     assert.match(shown, /🔀 \*\*Draft pull requests\*\*/);
     assert.ok(shown.includes(`<${PR_URL}>`), shown);
@@ -67,7 +67,7 @@ describe("what waits on you", { concurrency: 5 }, () => {
   it("says so when GitHub can't be asked, and only reminds you once it can", async (t) => {
     const { chat, set, task } = await onGitHub(t, {}, undefined, { nudges: { ...soon, restMs: 1000 } });
     await task("WRITE a.txt");
-    await until(() => chat.said().includes("Draft pull request"), "the pull request");
+    await until(() => chat.said().includes("Open pull request"), "the pull request");
     set({ down: true });
     assert.match(await waiting(chat), /🔀 [^]*couldn't check every pull request/);
     await new Promise((resolve) => setTimeout(resolve, 1500));

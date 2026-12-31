@@ -13,7 +13,7 @@ import { newest } from "../src/agents/profiles.ts";
 import { daysLeft } from "../src/agents/readiness.ts";
 import { branchName } from "../src/branch-name.ts";
 import { discordFrom, Home } from "../src/config.ts";
-import type { BinaryFile, Chat, TextFile } from "../src/hub/chat.ts";
+import type { BinaryFile, Chat, Extras, TextFile } from "../src/hub/chat.ts";
 import { Memory } from "../src/hub/memory.ts";
 import { Relay } from "../src/hub/relay.ts";
 import { closed, forDiscord, redactor, split, withoutLocalLinks } from "../src/hub/text.ts";
@@ -111,7 +111,7 @@ it("ends a code block that was cut off", () => {
 
 it("keeps the links below a long answer out of its code", async () => {
   const sent: { text: string; files: (TextFile | BinaryFile)[] }[] = [];
-  const chat = { send: async (_: string, text: string, files: (TextFile | BinaryFile)[] = []) => void sent.push({ text, files }), editStatus: async () => {} };
+  const chat = { send: async (_: string, text: string, { files = [] }: Extras = {}) => (sent.push({ text, files }), "message"), editStatus: async () => {} };
   const relay = new Relay(chat as unknown as Chat, (text) => text, () => {});
   const task = { id: "a1", project: "scratch", host: "mini", prompt: "x", model: "opus", reasoning: "medium", state: "done", thread_id: "1", status_id: "2" } as HubTask;
   const finish = async (text: string) => {
@@ -121,10 +121,10 @@ it("keeps the links below a long answer out of its code", async () => {
   };
   const text = `#### Result\n\`\`\`ts\n${"const a = 1;\n".repeat(600)}\`\`\``;
   const [long] = await finish(text);
-  assert.match(long!.text, /^✅ \*\*Result\*\*\n```ts\n[^`]*…\n```\n\n\*The full answer is attached\.\*\n\nBranch `feat\/x`/);
+  assert.match(long!.text, /^✅ \*\*Result\*\*\n```ts\n[^`]*…\n```\n-# Shortened\. The full answer is in answer\.md\n-# feat\/x · 1 commit · 1 file changed$/);
   assert.deepEqual(long!.files, [{ name: "answer.md", text: `✅ ${text}` }]); // The file keeps the agent's own Markdown.
   const [table] = await finish("| File | Change |\n|---|---|\n| a.ts | new |");
-  assert.match(table!.text, /^✅\n- \*\*a\.ts\*\* · Change: new\n\nBranch/);
+  assert.match(table!.text, /^✅\n- \*\*a\.ts\*\* · Change: new\n-# feat\/x/);
 });
 
 it("takes Discord IDs from .env before saved ones", (t) => {

@@ -45,7 +45,7 @@ describe("starting from the latest code", { concurrency: 4 }, () => {
     push("new.txt");
     await task("WRITE a.txt");
     assert.deepEqual(files(), ["README.md", "a.txt", "new.txt"]);
-    assert.match(chat.said(), /1 commit, 1 file changed/); // Not counting what was fetched.
+    assert.match(chat.said(), /1 commit · 1 file changed/); // Not counting what was fetched.
     assert.equal(git("rev-parse", "main"), before);
     assert.equal(existsSync(join(repo, "new.txt")), false);
     // It also follows the branch that the remote calls its main one.

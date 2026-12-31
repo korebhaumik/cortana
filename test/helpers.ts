@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { AgentCommand, AgentId } from "../src/agents/commands.ts";
-import { NotAllowed, type BinaryFile, type ButtonPress, type Call, type CallEvents, type Chat, type Room, type Command, type Message, type Said, type StatusCard, type TextFile } from "../src/hub/chat.ts";
+import { NotAllowed, type BinaryFile, type Button, type ButtonPress, type Call, type CallEvents, type Chat, type Room, type Command, type Extras, type Message, type Said, type StatusCard, type TextFile } from "../src/hub/chat.ts";
 import { Hub, type HubOptions } from "../src/hub/hub.ts";
 import { join as joinHub } from "../src/worker/join.ts";
 import { Worker, type WorkerOptions } from "../src/worker/worker.ts";
@@ -50,7 +50,7 @@ export class FakeChat implements Chat {
   /** The same with what you wrote there. */
   readonly #talk = new Map<string, Said[]>();
   statuses = new Map<string, StatusCard>();
-  cards: { text: string; buttons: { id: string; label: string }[]; thread?: string | undefined; notify?: boolean | undefined }[] = [];
+  cards: { text: string; buttons: { id: string; label: string }[]; links?: Button[]; thread?: string | undefined; notify?: boolean | undefined }[] = [];
   #button!: (press: ButtonPress) => Promise<string>;
   #command!: (command: Command) => Promise<string>;
   #message!: (message: Message) => Promise<void>;
@@ -67,8 +67,8 @@ export class FakeChat implements Chat {
   async sendCard(text: string, buttons: { id: string; label: string }[], thread?: string, notify?: boolean) {
     return `card-${this.cards.push({ text, buttons, thread, notify })}`;
   }
-  async closeCard(messageId: string, text: string, thread?: string) {
-    this.cards[Number(messageId.slice(5)) - 1] = { text, buttons: [], thread };
+  async closeCard(messageId: string, text: string, thread?: string, links: Button[] = []) {
+    this.cards[Number(messageId.slice(5)) - 1] = { text, buttons: [], links, thread };
   }
   /** Cards that were deleted, by number. */
   dismissed: number[] = [];
@@ -152,11 +152,18 @@ export class FakeChat implements Chat {
   files: TextFile[] = [];
   /** Pictures and other files that aren't text. */
   pictures: BinaryFile[] = [];
-  async send(threadId: string, text: string, files: (TextFile | BinaryFile)[] = []) {
+  /** Messages that arrived without a notification. */
+  silent: string[] = [];
+  /** One with buttons also counts as a card. */
+  async send(threadId: string, text: string, { files = [], buttons = [], notify, silent }: Extras = {}) {
     if (this.refusesFiles && files.length) throw new Error("Missing Permissions");
     for (const file of files) "bytes" in file ? this.pictures.push(file) : this.files.push(file);
-    this.threads.get(threadId)!.push(text);
+    const links = buttons.filter((button) => "url" in button);
+    this.threads.get(threadId)!.push([text, ...links.map(({ label, url }) => `[${label}](${url})`)].join("\n"));
     this.#note(threadId, { by: "agent", text });
+    if (silent) this.silent.push(text);
+    const pressable = buttons.filter((button) => "id" in button);
+    return pressable.length ? `card-${this.cards.push({ text, buttons: pressable, links, thread: threadId, notify })}` : "message";
   }
   async history(threadId: string) {
     if (!this.threads.has(threadId)) throw new Error("the task's thread is gone");

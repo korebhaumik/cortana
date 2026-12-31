@@ -40,7 +40,7 @@ describe("plan limits", { concurrency: 4 }, () => {
     await until(() => chat.said().includes("✅"), "the end");
     assert.match(chat.said(), /▶️ The limit should have reset/);
     assert.match(chat.said(), /Told: Your plan's usage limit cut you off[^]*WRITE one\.txt[^]*also this/);
-    assert.match(chat.said(), /2 commits, 1 file changed/);
+    assert.match(chat.said(), /2 commits · 1 file changed/);
     assert.equal(git("branch", "--list", "feat/*").split("\n").length, 2);
     assert.deepEqual(chat.cards[0]!.buttons, []);
   });
@@ -153,7 +153,7 @@ describe("plan limits", { concurrency: 4 }, () => {
     await until(() => reviewing() > 0, "the Review button");
     assert.match(await chat.choose(reviewing(), "Review"), /^Started/);
     await until(() => chat.said().includes("Codex's plan limit is used up, so the review waits"), () => chat.said());
-    await until(() => chat.cards.some(({ text }) => text.includes("work through this review")), "the findings");
+    await until(() => chat.cards.some(({ buttons }) => buttons.some(({ label }) => label === "Send to author")), "the findings");
     assert.match(chat.said(), /codex carried on/);
     assert.match(chat.status(), /Done ·/);
   });

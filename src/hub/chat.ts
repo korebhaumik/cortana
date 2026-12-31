@@ -55,11 +55,21 @@ export interface StatusCard {
   tone: "gray" | "blue" | "yellow" | "green" | "red";
   head: string;
   body: string;
-  buttons: StatusButton[];
+  buttons: Button[];
 }
 
 /** One that does something, or one that leads to a page or a thread. */
-export type StatusButton = { label: string } & ({ id: string } | { url: string } | { threadId: string });
+export type Button = { label: string } & ({ id: string } | { url: string } | { threadId: string });
+
+/** What can go with a message in a thread. */
+export interface Extras {
+  files?: (TextFile | BinaryFile)[];
+  buttons?: Button[];
+  /** Pings you. */
+  notify?: boolean;
+  /** Arrives without a notification. */
+  silent?: boolean;
+}
 
 /** What the hub needs from Discord. Tests put a fake in its place. */
 export interface Chat {
@@ -71,7 +81,8 @@ export interface Chat {
   openThread(title: string, card: StatusCard): Promise<{ threadId: string; messageId: string }>;
   /** Edits the main channel post a thread hangs from. */
   editStatus(messageId: string, card: StatusCard): Promise<void>;
-  send(threadId: string, text: string, files?: (TextFile | BinaryFile)[]): Promise<void>;
+  /** Posts in a thread, and returns the message's ID. */
+  send(threadId: string, text: string, extras?: Extras): Promise<string>;
   /** The latest messages in a thread, oldest first, with long answers in full. Fails if the thread is gone. */
   history(threadId: string): Promise<Said[]>;
   /** Posts in the main channel. */
@@ -82,8 +93,8 @@ export interface Chat {
   typing(): Promise<void>;
   /** Posts a message with buttons, in a thread or else the main channel, and returns its ID. It can notify you. */
   sendCard(text: string, buttons: { id: string; label: string }[], threadId?: string, notify?: boolean): Promise<string>;
-  /** Replaces the message's text and removes its buttons. */
-  closeCard(messageId: string, text: string, threadId?: string): Promise<void>;
+  /** Replaces the message's text and its buttons. Its files stay. */
+  closeCard(messageId: string, text: string, threadId?: string, buttons?: Button[]): Promise<void>;
   /** Deletes a message in the main channel. Nothing happens if it is already gone. */
   deletePost(messageId: string): Promise<void>;
   /** Closes a thread. Writing in it opens it again. False if the thread is gone. */

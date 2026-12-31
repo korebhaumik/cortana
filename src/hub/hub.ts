@@ -19,7 +19,7 @@ import { Listener } from "./listener.ts";
 import { MAX_FACTS, Memory } from "./memory.ts";
 import { spoken } from "./names.ts";
 import { Notices } from "./notices.ts";
-import { moment, planReady, Relay } from "./relay.ts";
+import { moment, planReady, Relay, type Ending } from "./relay.ts";
 import { researcher } from "./research.ts";
 import { Scheduler } from "./scheduler.ts";
 import { Standbys } from "./standbys.ts";
@@ -511,7 +511,7 @@ export class Hub {
     const { id: taskId } = task;
     if (!this.#link.send(host, { type: "start", taskId, project, prompt: prompt + note + (kind === "heavy" && !plan ? HEADS_UP : ""), branch: branchName(title), model: name, reasoning, files, plan, ...(on ? { on } : {}), ...(review ? { review } : {}) })) {
       this.#fail(this.#store.get(taskId)!, "The worker disconnected before the task could start.");
-    } else if (author) this.#relay.say(this.#store.get(taskId)!, `🔍 ${name} is reviewing this, at ${reasoning} reasoning. It can't change anything.`);
+    } else if (author) this.#relay.say(this.#store.get(taskId)!, `🔍 ${name} is reviewing this, at ${reasoning} reasoning. It can't change anything.`, true);
     return `${full ? "Queued" : "Started"} \`${taskId}\` on ${plain(host)} in <#${author ? threadOf(author) : threadId}>.`;
   }
 
@@ -554,8 +554,9 @@ export class Hub {
     const task = this.#store.get(action.task_id);
     if (task && action.kind === "type") return "Type your answer in this thread.";
     if (task && this.#deleting.has(threadTask(task))) return BEING_DELETED;
+    const open = this.#store.actionsOn(press.messageId);
     if (!task || !this.#store.closeActions(press.messageId)) return "That question is already closed.";
-    this.#relay.closeOffer(task, press.messageId, `${action.text}\n**${action.label}**`);
+    this.#relay.closeOffer(task, press.messageId, `${action.text}\n${action.kind === "answer" ? `**${action.label}**` : `-# You chose: ${action.label}`}`, open);
     switch (action.kind) {
       case "answer":
         return this.#answer({ type: "answer", taskId: task.id, ...(JSON.parse(action.data) as { questionId: string; option?: number }) });
@@ -570,7 +571,7 @@ export class Hub {
           this.#offerRevision(task, action.data);
           return `${plain(task.host)} isn't connected. Try again when it's back.`;
         }
-        this.#relay.say(task, "📨 Sent the review to the author.");
+        this.#relay.say(task, "📨 Sent the review to the author.", true);
         return "Sent.";
       }
       case "build":
@@ -634,7 +635,7 @@ export class Hub {
     return "Resuming.";
   }
 
-  #offer(task: HubTask, text: string, buttons: { label: string; kind: string; data?: string }[], notify = false): void {
+  #offer(task: HubTask, text: string, buttons: Button[], notify = false): void {
     const full = buttons.map((button) => ({ data: "", ...button, task_id: task.id }));
     this.#relay.offer(task, text, full, (messageId, shown, actions) => {
       this.#store.addActions(messageId, shown, actions);
@@ -643,10 +644,27 @@ export class Hub {
     }, notify);
   }
 
-  /** A review that broke off can be started again, unless you stopped it yourself. */
-  #retryReview(review: HubTask, state: FinalState): void {
-    const author = review.review_of ? this.#store.get(review.review_of) : undefined;
-    if (author && state !== "stopped") this.#offerReview(author);
+  /** The buttons below a result. A review's are about the task it reviewed. */
+  #endingOf(task: HubTask, { state, planned, limited, commits, text }: Extract<TaskEvent, { kind: "finished" }>): Ending | undefined {
+    const author = task.review_of ? this.#store.get(task.review_of) : undefined;
+    const about = author ?? task;
+    const end = (buttons: Button[], notify = false): Ending => ({
+      buttons: buttons.map((button) => ({ data: "", ...button, task_id: about.id })),
+      notify,
+      posted: (messageId, shown, actions) => {
+        this.#store.addActions(messageId, shown, actions);
+        if (!isActive(about.state) && isActive(this.#store.get(about.id)?.state ?? about.state)) this.#retireOffers(about); // It went on before this was posted.
+      },
+    });
+    if (task.review_of && !author) return undefined;
+    // A review that broke off can be started again, unless you stopped it yourself.
+    if (author && state !== "done") return state === "stopped" ? undefined : end([REVIEW]);
+    if (author) return end(revision(text));
+    if (limited) return end(this.#retryButtons(task));
+    if (state === "interrupted") return end([RESUME_BUTTON]);
+    if (state !== "done") return undefined;
+    if (planned) return end([BUILD], true);
+    return task.kind === "heavy" && commits ? end([REVIEW]) : undefined;
   }
 
   /** Shows an agent's question. Typing in the thread answers it too. */
@@ -680,25 +698,29 @@ export class Hub {
     this.#offer(
       task,
       "Nothing is changed yet. Write here to change the plan or ask about it, as often as you like. When it's right, press **Build it** or write \"go ahead\".",
-      [{ label: "Build it", kind: "build" }],
+      [BUILD],
       true,
     );
   }
 
   #offerResume(task: HubTask): void {
-    this.#offer(task, "It can go on where it left off.", [{ label: "Resume", kind: "resume" }]);
+    this.#offer(task, "It can go on where it left off.", [RESUME_BUTTON]);
   }
 
   /** For a task that a plan's limit stopped. */
   #offerRetry(task: HubTask): void {
+    const text = task.state !== "waiting" ? "It can go on where it left off." : `It goes on by itself${task.resumes ? ` ${moment(task.resumes)}` : " once the limit resets"}.`;
+    this.#offer(task, text, this.#retryButtons(task));
+  }
+
+  #retryButtons(task: HubTask): Button[] {
     const other = this.#otherModel(task);
-    const handover = other ? [{ label: `Use ${other === "sol" ? "Sol" : "Opus"} instead`, kind: "handover", data: other }] : [];
-    if (task.state !== "waiting") return this.#offer(task, "It can go on where it left off.", [{ label: "Resume", kind: "retry" }, ...handover]);
-    this.#offer(task, `It goes on by itself${task.resumes ? ` ${moment(task.resumes)}` : " once the limit resets"}.`, [
-      { label: "Try now", kind: "retry" },
-      ...handover,
-      { label: "Stop", kind: "stop" },
-    ]);
+    const waits = task.state === "waiting";
+    return [
+      { label: waits ? "Try now" : "Resume", kind: "retry" },
+      ...(other ? [{ label: `Use ${other === "sol" ? "Sol" : "Opus"} instead`, kind: "handover", data: other }] : []),
+      ...(waits ? [{ label: "Stop", kind: "stop" }] : []),
+    ];
   }
 
   /** A model on another plan that can take over a task on the same Mac. A review is better started again. */
@@ -721,7 +743,7 @@ export class Hub {
   }
 
   #offerReview(task: HubTask): void {
-    this.#offer(task, "Want a second pair of eyes on this?", [{ label: "Review", kind: "review" }]);
+    this.#offer(task, "Want a second pair of eyes on this?", [REVIEW]);
   }
 
   #reviewAgain(author: HubTask, review: HubTask, model: string, text: string): string {
@@ -729,22 +751,20 @@ export class Hub {
     const full = this.#store.places(host) >= (this.#link.hello(host)?.maxTasks ?? 1);
     if (!this.#link.send(host, { type: "message", taskId, text })) return `${plain(host)} isn't connected. Try again when it's back.`;
     this.#store.setArchived(author.id, false); // In use from now on, although the worker may take a while to say so.
-    this.#relay.say(review, `🔍 ${model} is reviewing this again. It continues its earlier review and looks at what changed.`);
+    this.#relay.say(review, `🔍 ${model} is reviewing this again. It continues its earlier review and looks at what changed.`, true);
     return `${full ? "Queued" : "Started"} \`${taskId}\` again on ${plain(host)} in <#${threadOf(author)}>.`;
   }
 
   #offerRevision(author: HubTask, findings: string): void {
-    this.#offer(author, `Should ${author.id} work through this review?`, [
-      { label: "Send to author", kind: "revise", data: findings },
-      { label: "Not now", kind: "close" },
-    ]);
+    this.#offer(author, `Should ${author.id} work through this review?`, revision(findings));
   }
 
   /** Buttons about earlier work no longer fit once a task goes on. */
   #retireOffers(task: HubTask, why = "The task has moved on"): void {
     for (const { message_id, text } of this.#store.openMessages(task.id)) {
+      const open = this.#store.actionsOn(message_id);
       this.#store.closeActions(message_id);
-      this.#relay.closeOffer(task, message_id, `${text}\n*${why}.*`);
+      this.#relay.closeOffer(task, message_id, `${text}\n-# ${why}.`, open);
     }
   }
 
@@ -1125,7 +1145,7 @@ export class Hub {
     this.#relay.setOffline(host, false, tasks);
     const announced = this.#announced.delete(host);
     for (const task of tasks) {
-      if (announced) this.#relay.say(task, `${host} is back.`);
+      if (announced) this.#relay.say(task, `${host} is back.`, true);
       if (task.stopping) this.#link.send(host, { type: "stop", taskId: task.id });
       for (const answer of this.#store.answersFor(task.id)) this.#link.send(host, answer);
     }
@@ -1207,7 +1227,7 @@ export class Hub {
           if ("problem" in picked) return picked.problem;
           if (!this.#link.send(task.host, { type: "message", taskId: task.id, text, files: picked.files })) return `${task.host} isn't connected, so it wasn't delivered.`;
           this.#store.setArchived(threadTask(task), false); // In use from now on, although the worker may take a while to say so.
-          this.#relay.say(task, `💬 Cortana passed this on: ${text}`);
+          this.#relay.say(task, `💬 Cortana passed this on: ${text}`, true);
           return `Delivered. Its answer will appear in <#${threadOf(task)}>.`;
         }),
       remind: ({ text, at, repeat }) => this.#scheduler.add(text, { kind: "reminder", text }, at, repeat),
@@ -1223,7 +1243,7 @@ export class Hub {
           if (this.#deleting.has(task.id)) return BEING_DELETED;
           if (!planReady(task)) return "That task has no plan that waits for a go-ahead.";
           if (!this.#build(task, text)) return `${task.host} isn't connected, so it can't start yet.`;
-          this.#relay.say(task, `💬 Cortana passed on your go-ahead${text ? `: ${text}` : "."}`);
+          this.#relay.say(task, `💬 Cortana passed on your go-ahead${text ? `: ${text}` : "."}`, true);
           return `Building it now, in <#${threadOf(task)}>.`;
         }),
       task_status: () => this.#store.recent(12).map(describe).join("\n") || "No tasks yet.",
@@ -1500,7 +1520,7 @@ export class Hub {
     if (!task) return "that task is gone.";
     if (this.#deleting.has(threadTask(task))) return BEING_DELETED;
     this.#store.setArchived(threadTask(task), false);
-    this.#relay.say(task, `🎙️ ${plain(clip(redactor(this.#options.secrets)(text), 1500))}`);
+    this.#relay.say(task, `🎙️ ${plain(clip(redactor(this.#options.secrets)(text), 1500))}`, true);
     this.#passOn(task, text, []);
     return undefined;
   }
@@ -1605,7 +1625,7 @@ export class Hub {
       this.#retireOffers(this.#store.get(taskId)!);
     }
     const task = this.#store.get(taskId)!;
-    this.#relay.show(task, event);
+    this.#relay.show(task, event, event.kind === "finished" ? this.#endingOf(task, event) : undefined);
     if (event.kind === "finished") {
       this.#report(task, event.state, event.text);
       this.#goOn(task, event);
@@ -1613,17 +1633,8 @@ export class Hub {
     if (event.kind === "question") this.#question(task, event);
     if (event.kind === "waiting") this.#waiting(task, event);
     if (event.kind !== "finished") return;
-    if (event.limited && !task.review_of) this.#offerRetry(task);
-    if (event.state === "interrupted" && !task.review_of) this.#offerResume(task);
-    if (event.state !== "done") return this.#retryReview(task, event.state);
-    if (event.planned) return this.#offerBuild(task);
-    if (task.kind === "heavy" && event.commits) {
-      this.#offerReview(task);
-    }
-    const author = task.review_of ? this.#store.get(task.review_of) : undefined;
-    if (!author) return;
-    if (!isActive(author.state)) this.#store.setWaitsForYou(author.id); // You decide what happens with the review.
-    this.#offerRevision(author, event.text);
+    const author = task.review_of && event.state === "done" ? this.#store.get(task.review_of) : undefined;
+    if (author && !isActive(author.state)) this.#store.setWaitsForYou(author.id); // You decide what happens with the review.
   }
 
   /** Sorts out what this hub and the worker know differently, after a dropped link or a move of the hub. */
@@ -1661,12 +1672,27 @@ export class Hub {
     this.#store.setState(task.id, state);
     const event: Extract<TaskEvent, { kind: "finished" }> = { kind: "finished", state, text, commits: 0, files: [], attached: [], uncommitted: 0, limited: false, planned: false };
     this.#store.setNote(task.id, this.#relay.endNote(event));
-    this.#relay.show(this.#store.get(task.id)!, event);
+    const now = this.#store.get(task.id)!;
+    this.#relay.show(now, event, this.#endingOf(now, event));
     this.#report(task, state, text);
     if (!task.review_of) this.#chain.held(task.id, state);
-    this.#retryReview(task, state);
   }
 }
+
+/** A button that the hub acts on. */
+interface Button {
+  label: string;
+  kind: string;
+  data?: string;
+}
+
+const REVIEW: Button = { label: "Review", kind: "review" };
+const BUILD: Button = { label: "Build it", kind: "build" };
+const RESUME_BUTTON: Button = { label: "Resume", kind: "resume" };
+const revision = (findings: string): Button[] => [
+  { label: "Send to author", kind: "revise", data: findings },
+  { label: "Not now", kind: "close" },
+];
 
 interface Details {
   kind: TaskKind;

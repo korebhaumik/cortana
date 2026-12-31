@@ -78,7 +78,7 @@ describe("reviews", { concurrency: 4 }, () => {
   it("has another model review Sol's work, and keeps it from writing", async (t) => {
     const { chat, dir } = await setUp(t);
     await chat.command("task", { project: "demo", prompt: "WRITE a.txt", model: "sol" });
-    await until(() => chat.said().includes("Branch"), "the task");
+    await until(() => chat.said().includes("\n-# "), "the task");
     assert.equal(chat.cards.length, 0); // Only heavy work gets the button.
     await chat.command("task", { project: "demo", prompt: "WRITE b.txt" });
     await chat.choose(1, "Review");

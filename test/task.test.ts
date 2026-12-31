@@ -21,7 +21,7 @@ describe("tasks", { concurrency: 4 }, () => {
     assert.match(reply, /Started `[0-9a-f]{6}` on air in <#thread-1>/);
     await until(() => finished.test(chat.said()), "the result");
     assert.match(chat.said(), /✅ Wrote hello\.txt\./);
-    assert.match(chat.said(), /Branch `feat\/add-greeting-page-write-hello`: 1 commit, 1 file changed\./);
+    assert.match(chat.said(), /-# feat\/add-greeting-page-write-hello · 1 commit · 1 file changed/);
     assert.equal(git("show", "feat/add-greeting-page-write-hello:hello.txt"), "new");
     await until(() => chat.status().includes("Done ·"), "the status post");
     // The user's own checkout is untouched.
@@ -72,7 +72,7 @@ describe("tasks", { concurrency: 4 }, () => {
     await chat.command("task", { project: "demo", prompt: "WRITE one.txt" });
     await until(() => finished.test(chat.said()), "the first result");
     await chat.reply("thread-1", "WRITE two.txt");
-    await until(() => chat.said().includes("2 commits, 2 files"), "the second result");
+    await until(() => chat.said().includes("2 commits · 2 files"), "the second result");
     assert.equal(git("branch", "--list", "feat/*").split("\n").length, 1);
     const folder = join(dir, "worktrees/demo");
     const note = readdirSync(folder).find((name) => name.endsWith(".resumed"))!;
@@ -91,7 +91,7 @@ describe("tasks", { concurrency: 4 }, () => {
     const { chat } = await setUp(t);
     await chat.command("task", { project: "demo", prompt: "MESS loose.txt" });
     await until(() => finished.test(chat.said()), "the result");
-    assert.match(chat.said(), /1 commit, 1 file changed/);
+    assert.match(chat.said(), /1 commit · 1 file changed/);
     assert.doesNotMatch(chat.said(), /uncommitted/);
   });
 
@@ -165,7 +165,7 @@ describe("tasks", { concurrency: 4 }, () => {
     await chat.command("stop", {}, { channelId: "thread-4" });
     await until(() => chat.said(4).includes("⏹️ Stopped before it started"), "the queued task to stop");
     for (const n of [1, 2, 3]) await until(() => /✅/.test(chat.said(n)), `task ${n}`);
-    assert.match(chat.said(3), /2 commits, 2 files changed/); // The reply was added to the task.
+    assert.match(chat.said(3), /2 commits · 2 files changed/); // The reply was added to the task.
     assert.deepEqual(git("branch", "--list", "--format=%(refname:short)", "feat/sleep*").split("\n"), ["feat/sleep-1", "feat/sleep-1-2"]);
     assert.equal(git("log", "--all", "--oneline", "--", "fourth.txt"), "");
   });
@@ -184,7 +184,7 @@ describe("tasks", { concurrency: 4 }, () => {
     await env.worker.close();
     env.worker = env.startWorker();
     await until(() => chat.said(3).includes("✅"), "the last task");
-    assert.match(chat.said(), /2 commits, 2 files changed/);
+    assert.match(chat.said(), /2 commits · 2 files changed/);
     assert.match(chat.said(2), /⚠️ The worker shut down/);
   });
 
@@ -250,7 +250,7 @@ describe("tasks", { concurrency: 4 }, () => {
     // The key sits across the 2,000 character limit, where a careless cut would leave half of it.
     const secret = `sk-ant-${"a1B2".repeat(12)}`;
     await chat.command("task", { project: "demo", prompt: `SAY ${"x".repeat(1970)} ${secret} ${"y".repeat(1500)}` });
-    await until(() => chat.said().includes("Branch"), "the answer");
+    await until(() => chat.said().includes("\n-# "), "the answer");
     const messages = chat.threads.get("thread-1")!;
     assert.ok(messages.length >= 2 && messages.every((message) => message.length <= 2000));
     assert.doesNotMatch(chat.said() + chat.status(), /sk-ant|a1B2/);

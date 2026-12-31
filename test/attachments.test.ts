@@ -49,7 +49,7 @@ describe("attachments", { concurrency: 4 }, () => {
     const [answer, diff] = chat.files;
     assert.equal(answer!.name, "answer.md");
     assert.ok(answer!.text.length > 7000);
-    assert.match(chat.said(), /The full answer is attached/);
+    assert.match(chat.said(), /The full answer is in answer\.md/);
     assert.ok(chat.said().length < 3000);
     assert.equal(diff!.name, "changes.diff");
     assert.match(diff!.text, /\+\+\+ b\/a.txt\n[^]*\+new/);

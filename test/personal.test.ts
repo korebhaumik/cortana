@@ -15,6 +15,7 @@ describe("the personal space", { concurrency: 4 }, () => {
     assert.ok(existsSync(join(dir, "personal", "tents.md")));
     await until(() => chat.status().includes("Done ·"), "the status post");
     assert.doesNotMatch(chat.said() + chat.status(), /Branch|uncommitted|pull request/i);
+    assert.doesNotMatch(chat.said(), /-# /); // Nothing about a branch below the answer.
     assert.equal(chat.files.length, 0);
     assert.equal(existsSync(join(dir, "personal", ".git")), false);
     assert.equal(existsSync(join(dir, "worktrees")), false);

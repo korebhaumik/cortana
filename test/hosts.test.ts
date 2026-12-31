@@ -198,7 +198,7 @@ describe("two Macs", { concurrency: 4 }, () => {
     await until(() => chat.said().includes("✅"), "the stored result");
     await new Promise((resolve) => setTimeout(resolve, 300));
     assert.match(chat.said(), /offline[\s\S]*is back[\s\S]*✅/);
-    assert.equal(chat.said().match(/2 commits, 2 files changed/g)?.length, 1);
+    assert.equal(chat.said().match(/2 commits · 2 files changed/g)?.length, 1);
     assert.doesNotMatch(chat.status(), /offline/);
   });
 

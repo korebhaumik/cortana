@@ -63,7 +63,7 @@ class Discord {
       stop: async () => void online.delete(chat),
       openThread: async (title, text) => (reach(), room.openThread(title, text)),
       editStatus: async (id, text) => (reach(), room.editStatus(id, text)),
-      send: async (thread, text, files) => (reach(), room.send(thread, text, files)),
+      send: async (...args) => (reach(), room.send(...args)),
       history: async (thread) => (reach(), room.history(thread)),
       post: async (text) => (reach(), room.post(text)),
       alert: async (text, notify) => (reach(), room.alert(text, notify)),

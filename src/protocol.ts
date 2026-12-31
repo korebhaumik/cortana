@@ -20,7 +20,8 @@ export const taskEvent = z.discriminatedUnion("kind", [
   /** What the agent reports it is using, which can differ from what was asked for. */
   z.object({ kind: z.literal("settings"), model: z.string(), reasoning: z.string() }),
   z.object({ kind: z.literal("activity"), text: z.string() }),
-  z.object({ kind: z.literal("notice"), text: z.string() }),
+  /** A quiet one is only about progress, so it doesn't notify you. */
+  z.object({ kind: z.literal("notice"), text: z.string(), quiet: z.boolean().optional() }),
   /** The agent's plan is used up. The task goes on at that time, in milliseconds. */
   z.object({ kind: z.literal("waiting"), agent: z.string(), until: z.number() }),
   /** The agent waits for an answer. */

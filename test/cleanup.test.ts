@@ -28,13 +28,13 @@ describe("/cleanup", { concurrency: 4 }, () => {
     const { chat, dir, git, set, task } = await onGitHub(t);
     const tree = (n: number) => join(dir, "worktrees/demo", idOf(chat, n));
     await task("WRITE a.txt");
-    await until(() => chat.said(1).includes("Draft pull request"), "the first task");
+    await until(() => chat.said(1).includes("Open pull request"), "the first task");
     set({ permission: "READ" });
     await task("WRITE b.txt");
     await until(() => chat.said(2).includes("can't push"), "the second task");
     set({});
     await task("WRITE c.txt");
-    await until(() => chat.said(3).includes("Draft pull request"), "the third task");
+    await until(() => chat.said(3).includes("Open pull request"), "the third task");
     writeFileSync(join(tree(3), "notes.txt"), "mine\n");
     git("config", "status.showUntrackedFiles", "no"); // It must not hide that from the check.
 
@@ -54,7 +54,7 @@ describe("/cleanup", { concurrency: 4 }, () => {
     assert.doesNotMatch(git("worktree", "list"), new RegExp(idOf(chat, 1)));
 
     await chat.reply("thread-1", "WRITE d.txt");
-    await until(() => chat.said(1).includes("2 commits, 2 files changed"), () => chat.said(1));
+    await until(() => chat.said(1).includes("2 commits · 2 files changed"), () => chat.said(1));
     assert.ok(existsSync(join(tree(1), "a.txt")));
     assert.ok(readdirSync(join(dir, "worktrees/demo")).includes(`${idOf(chat, 1)}.resumed`));
   });
@@ -118,7 +118,7 @@ describe("/cleanup", { concurrency: 4 }, () => {
     await until(() => cardWith(chat, "Review") > 0, "the Review button");
     await chat.choose(cardWith(chat, "Review"), "Review");
     await until(() => chat.said().includes("looked again"), () => chat.said());
-    assert.match(chat.said(), /codex looked again: feat: add fix\.txt$/);
+    assert.match(chat.said(), /codex looked again: feat: add fix\.txt\n-# Reviewed by [^\n]*$/);
   });
 
   it("sets up a worktree again when it comes back", async (t) => {

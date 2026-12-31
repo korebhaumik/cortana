@@ -30,7 +30,7 @@ describe("planning first", { concurrency: 4 }, () => {
       assert.match(chat.status(), /📝 .*WRITE[^]*Plan ready, waiting for your go-ahead/);
       assert.match(await chat.command("waiting"), /Waiting on you: 1\*\*\n📝 \*\*Plans that need your go-ahead/);
       assert.ok(chat.cards[0]!.notify);
-      assert.doesNotMatch(chat.said(), /commits?,/);
+      assert.doesNotMatch(chat.said(), /commits? ·/);
       assert.equal(created().length, 0);
       const tree = join(dir, "worktrees/demo", idOf(chat));
       // Still planning, so it can't change anything now either.

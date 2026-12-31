@@ -2,13 +2,29 @@ import { isUtf8 } from "node:buffer";
 import { isActive, type TaskEvent } from "../protocol.ts";
 import { randomBytes } from "node:crypto";
 import { threadOf, type Action, type HubTask } from "../store/hub-store.ts";
-import { LONG_ANSWER, type BinaryFile, type Chat, type Said, type StatusCard, type TextFile } from "./chat.ts";
+import { LONG_ANSWER, type BinaryFile, type Button, type Chat, type Said, type StatusCard, type TextFile } from "./chat.ts";
 import { clip, closed, forDiscord, plain, split, withoutLocalLinks } from "./text.ts";
 
 const ICONS = { queued: "⏳", running: "⚙️", waiting: "⏸️", done: "✅", failed: "❌", stopped: "⏹️", interrupted: "⚠️" };
 
 const WORDS = { queued: "Queued", running: "Running", waiting: "Waiting for a plan limit", done: "Done", failed: "Failed", stopped: "Stopped", interrupted: "Interrupted" };
 const TONES = { queued: "gray", running: "blue", waiting: "yellow", done: "green", failed: "red", stopped: "gray", interrupted: "red" } as const;
+
+/** Leaves room to say later what became of a message's buttons. */
+const ROOM = 1900;
+
+/** Kept with a message's other buttons, so that it stays when they go. */
+const LINK = "link";
+
+/** Called once a message with buttons is there, so that they can be saved. */
+export type Posted = (messageId: string, text: string, actions: Action[]) => void;
+
+/** What you can do about a result, below it. */
+export interface Ending {
+  buttons: Omit<Action, "id">[];
+  posted: Posted;
+  notify?: boolean;
+}
 
 /** What a task's post is made from. */
 export type StatusTask = Pick<
@@ -108,11 +124,11 @@ export class Relay {
     this.#refresh(task, true);
   }
 
-  show(task: HubTask, event: TaskEvent): void {
+  show(task: HubTask, event: TaskEvent, ending?: Ending): void {
     switch (event.kind) {
       case "queued":
         this.#refresh(task, true);
-        this.say(task, `⏳ Queued, with ${count(event.ahead, "task")} ahead.`);
+        this.say(task, `⏳ Queued, with ${count(event.ahead, "task")} ahead.`, true);
         break;
       case "running":
       case "waiting":
@@ -127,7 +143,7 @@ export class Relay {
         this.#refresh(task, false);
         break;
       case "notice":
-        this.say(task, event.text);
+        this.say(task, event.text, event.quiet);
         break;
       case "question":
       case "answered":
@@ -136,12 +152,12 @@ export class Relay {
       case "finished":
         this.#activity.delete(task.id);
         this.#refresh(task, true);
-        this.#finished(task, event);
+        this.#finished(task, event, ending);
         break;
     }
   }
 
-  #finished(task: HubTask, event: Extract<TaskEvent, { kind: "finished" }>): void {
+  #finished(task: HubTask, event: Extract<TaskEvent, { kind: "finished" }>, ending?: Ending): void {
     const icon = event.planned && event.state === "done" ? "📝" : ICONS[event.state];
     const answer = this.#redact(withoutLocalLinks(event.text));
     const readable = forDiscord(answer);
@@ -149,7 +165,7 @@ export class Relay {
     // Discord only knows a heading, list, quote or code block at the start of a line.
     let shown = `${icon}${/^\s*(?:#|>|```|[-*+] |\d+[.)] )/.test(readable) ? "\n" : " "}${closed(readable)}`;
     if (readable.length > LONG) {
-      shown = `${closed(clip(shown, 1500))}\n\n*The full answer is attached.*`;
+      shown = closed(clip(shown, 1500));
       files.push({ name: LONG_ANSWER, text: `${icon} ${answer}` });
     }
     if (event.diff) files.push({ name: "changes.diff", text: this.#redact(event.diff) });
@@ -157,36 +173,46 @@ export class Relay {
       const bytes = Buffer.from(data, "base64");
       files.push({ name: this.#redact(name), ...(isUtf8(bytes) ? { text: this.#redact(bytes.toString()) } : { bytes }) });
     }
-    const parts = split(`${shown}\n\n${result(event)}`);
+    const actions = ending?.buttons.map(withId) ?? [];
+    const links = event.pr?.url ? [{ label: "Open pull request", kind: LINK, data: event.pr.url, task_id: actions[0]?.task_id ?? task.id }].map(withId) : [];
+    const buttons = [...actions.map(({ id, label }) => ({ id, label })), ...linksIn(links)];
+    const post = async (text: string, attached: typeof files = []) => {
+      const id = await this.#chat.send(threadOf(task), text, { files: attached, buttons, notify: ending?.notify ?? false });
+      if (actions.length) ending!.posted(id, text, [...actions, ...links]);
+    };
+    const parts = split([shown, ...footer(task, event, readable.length > LONG)].join("\n"), ROOM);
     const last = parts.pop()!;
-    for (const part of parts) this.#queue(() => this.#chat.send(threadOf(task), part));
+    for (const part of parts) this.#queue(async () => void (await this.#chat.send(threadOf(task), part)));
     this.#queue(async () => {
       try {
-        await this.#chat.send(threadOf(task), last, files);
+        await post(last, files);
       } catch (error) {
         if (!files.length) throw error;
         // Most likely the bot may not attach files. The words matter more.
         this.#log(`Discord did not accept the attachments: ${error instanceof Error ? error.message : "unknown error"}`);
-        for (const part of split(`${last}\n\n⚠️ I couldn't attach ${files.map(({ name }) => name).join(" and ")}. Does the bot have the Attach Files permission?`)) {
-          await this.#chat.send(threadOf(task), part);
-        }
+        const again = split(`${last}\n\n⚠️ I couldn't attach ${files.map(({ name }) => name).join(" and ")}. Does the bot have the Attach Files permission?`, ROOM);
+        const end = again.pop()!;
+        for (const part of again) await this.#chat.send(threadOf(task), part);
+        await post(end);
       }
     });
   }
 
-  say(task: HubTask, text: string): void {
-    for (const part of split(forDiscord(this.#redact(text)))) this.#queue(() => this.#chat.send(threadOf(task), part));
+  /** Silent ones are only about progress. */
+  say(task: HubTask, text: string, silent = false): void {
+    for (const part of split(forDiscord(this.#redact(text)))) this.#queue(async () => void (await this.#chat.send(threadOf(task), part, { silent })));
   }
 
   /** Posts buttons in the task's thread, after everything already said there. */
-  offer(task: HubTask, text: string, buttons: Omit<Action, "id">[], posted: (messageId: string, text: string, actions: Action[]) => void, notify = false): void {
-    const actions = buttons.map((button) => ({ ...button, id: randomBytes(8).toString("hex") }));
-    const shown = clip(this.#redact(text), 1900);
+  offer(task: HubTask, text: string, buttons: Omit<Action, "id">[], posted: Posted, notify = false): void {
+    const actions = buttons.map(withId);
+    const shown = clip(this.#redact(text), ROOM);
     this.#queue(async () => posted(await this.#chat.sendCard(shown, actions, threadOf(task), notify), shown, actions));
   }
 
-  closeOffer(task: HubTask, messageId: string, text: string): void {
-    this.#queue(() => this.#chat.closeCard(messageId, text, threadOf(task)));
+  /** Takes the buttons off a message. Links among them stay. */
+  closeOffer(task: HubTask, messageId: string, text: string, actions: Action[]): void {
+    this.#queue(() => this.#chat.closeCard(messageId, text, threadOf(task), linksIn(actions)));
   }
 
   /** What was said in the task's thread, including everything that is still on its way there. */
@@ -258,12 +284,23 @@ const ago = (ms: number) => `<t:${Math.round(ms / 1000)}:R>`;
 
 const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
 
-function result({ branch, commits, files, uncommitted, pr, planned }: Extract<TaskEvent, { kind: "finished" }>): string {
-  if (!branch || planned) return "";
+const withId = (button: Omit<Action, "id">): Action => ({ ...button, id: randomBytes(8).toString("hex") });
+
+const linksIn = (actions: Action[]): Button[] => actions.filter(({ kind }) => kind === LINK).map(({ label, data }) => ({ label, url: data }));
+
+/** The small lines below a result. */
+function footer(task: HubTask, { state, branch, commits, files, uncommitted, pr, planned }: Extract<TaskEvent, { kind: "finished" }>, shortened: boolean): string[] {
+  const changed = commits || files.length ? `${count(commits, "commit")} · ${count(files.length, "file")} changed` : "nothing committed";
   return [
-    `Branch \`${branch}\`: ${count(commits, "commit")}, ${count(files.length, "file")} changed.`,
-    ...(uncommitted ? [`⚠️ ${count(uncommitted, "uncommitted change")} left in the worktree.`] : []),
-    ...(pr?.url ? [`Draft pull request: <${pr.url}>`] : []),
-    ...(pr?.note ? [`No pull request: ${pr.note}.`] : []),
-  ].join("\n");
+    ...(shortened ? [`Shortened. The full answer is in ${LONG_ANSWER}`] : []),
+    ...(planned && state === "done" ? ["Nothing is changed yet. Write here to change the plan."] : []),
+    ...(task.kind === "review" && state === "done" ? [`Reviewed by ${plain(task.model)}, ${plain(task.reasoning)}`] : []),
+    ...(branch && !planned
+      ? [
+          `${plain(branch)} · ${changed}`,
+          ...(uncommitted ? [`⚠️ ${count(uncommitted, "uncommitted change")} left in the worktree`] : []),
+          ...(pr?.note ? [`No pull request: ${pr.note.replace(/\s+/g, " ")}`] : []),
+        ]
+      : []),
+  ].map((line) => `-# ${line}`);
 }

@@ -11,7 +11,7 @@ describe("draft pull requests", { concurrency: 4 }, () => {
     const { chat, remote, created, edited, branches, task, set } = await onGitHub(t);
     const main = remote("rev-parse", "main");
     await task("WRITE a.txt");
-    await until(() => chat.said().includes(`Draft pull request: <${URL_1}>`), "the link");
+    await until(() => chat.said().includes(`[Open pull request](${URL_1})`), "the link");
     assert.deepEqual(chat.statuses.get("status-1")!.buttons, [{ label: "Open pull request", url: URL_1 }]);
     assert.match(chat.said(), /Wrote a.txt/); // The summary, not the description.
     assert.doesNotMatch(chat.said(), /## What/);
@@ -75,7 +75,7 @@ describe("draft pull requests", { concurrency: 4 }, () => {
   it("says so when the project isn't on GitHub", async (t) => {
     const { chat } = await setUp(t);
     await chat.command("task", { project: "demo", prompt: "WRITE a.txt" });
-    await until(() => chat.said().includes("No pull request: the project has no GitHub remote."), "the reason");
+    await until(() => chat.said().includes("No pull request: the project has no GitHub remote"), "the reason");
   });
 });
 
