@@ -8,6 +8,8 @@ export interface AgentCommand {
   command: string;
   args: string[];
   env?: Record<string, string>;
+  /** Deletes the session whose ID is added at the end, for an agent whose ACP server doesn't really do that. */
+  remove?: { command: string; args: string[] };
 }
 
 const installed = (path: string) => fileURLToPath(new URL(`../../node_modules/${path}`, import.meta.url));
@@ -24,7 +26,7 @@ const CODEX = installed(
 
 export const AGENTS: Record<AgentId, AgentCommand> = {
   claude: { id: "claude", ...withBun(installed(".bin/claude-agent-acp")) },
-  codex: { id: "codex", ...withBun(installed(".bin/codex-acp")), env: { CODEX_PATH: CODEX } },
+  codex: { id: "codex", ...withBun(installed(".bin/codex-acp")), env: { CODEX_PATH: CODEX }, remove: { command: CODEX, args: ["delete", "--force"] } }, // Its adapter only archives.
   antigravity: { id: "antigravity", command: "agy", args: ["acp"] },
   opencode: { id: "opencode", command: "opencode", args: ["acp"] },
 };

@@ -14,6 +14,7 @@ import {
   type PullState,
   type Cleaned,
   type Condition,
+  type Discarded,
   type Hello,
   type JoinReply,
   type JoinRequest,
@@ -126,6 +127,12 @@ export class WorkerLink {
   async clean(host: string, survey: string, picked: Picked): Promise<Cleaned | undefined> {
     const reply = await this.#ask(host, { type: "clean", id: randomUUID(), survey, picked }, 15 * 60_000);
     return reply?.type === "cleaned" ? reply : undefined;
+  }
+
+  /** Deletes the sessions and worktrees of tasks. Without an answer, it has to be asked again. */
+  async discard(host: string, tasks: string[]): Promise<Discarded | undefined> {
+    const reply = await this.#ask(host, { type: "discard", id: randomUUID(), tasks }, 10 * 60_000);
+    return reply?.type === "discarded" ? reply.kept : undefined;
   }
 
   /** What became of pull requests. Those it couldn't look up are missing. */

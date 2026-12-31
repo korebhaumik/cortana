@@ -99,6 +99,7 @@ const SCHEMA = `
     data TEXT NOT NULL, text TEXT NOT NULL
   );
   CREATE TABLE IF NOT EXISTS answers (question_id TEXT PRIMARY KEY, task_id TEXT NOT NULL, message TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS discards (task_id TEXT PRIMARY KEY, host TEXT NOT NULL COLLATE NOCASE);
   CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS warnings (name TEXT PRIMARY KEY, at INTEGER NOT NULL);`;
 const ADDED: [string, string, string][] = [
@@ -187,12 +188,22 @@ export class HubStore {
     return this.#db.prepare("SELECT * FROM tasks WHERE archived = 1 AND review_of IS NULL ORDER BY created_at").all() as unknown as HubTask[];
   }
 
-  /** Forgets a task and its reviews, once their thread is gone. */
+  /** Forgets a task and its reviews, once their thread is gone. Their Mac still has to delete what it has of them. */
   remove(id: string): void {
     const all = "(SELECT id FROM tasks WHERE id = ?1 OR review_of = ?1)";
+    this.#db.prepare(`INSERT OR IGNORE INTO discards SELECT id, host FROM tasks WHERE id IN ${all} AND host COLLATE NOCASE IN (SELECT name FROM hosts)`).run(id);
     this.#db.prepare(`DELETE FROM actions WHERE task_id IN ${all}`).run(id);
     this.#db.prepare(`DELETE FROM answers WHERE task_id IN ${all}`).run(id);
     this.#db.prepare("DELETE FROM tasks WHERE id = ?1 OR review_of = ?1").run(id);
+  }
+
+  /** Deleted tasks whose sessions and worktrees a host still has to delete. */
+  discards(host: string): string[] {
+    return this.#db.prepare("SELECT task_id FROM discards WHERE host = ? ORDER BY rowid").all(host).map((row) => String(row.task_id));
+  }
+
+  discarded(ids: string[]): void {
+    for (const id of ids) this.#db.prepare("DELETE FROM discards WHERE task_id = ?").run(id);
   }
 
   /** Tasks with a thread of their own that is still open. */
@@ -399,6 +410,7 @@ export class HubStore {
 
   removeHost(name: string): void {
     this.#db.prepare("DELETE FROM usual_hosts WHERE host = ? COLLATE NOCASE").run(name);
+    this.#db.prepare("DELETE FROM discards WHERE host = ?").run(name);
     this.#db.prepare("DELETE FROM hosts WHERE name = ?").run(name);
   }
 

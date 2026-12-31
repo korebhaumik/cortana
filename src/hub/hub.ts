@@ -1112,13 +1112,14 @@ export class Hub {
     const redact = redactor(this.#options.secrets);
     const lines = tasks.slice(0, 10).map((task) => `- \`${task.id}\` ${plain(clip(redact(task.prompt), 80))}`);
     const text = [
-      `🗑️ Delete ${count(tasks.length, "archived thread")} for good? Everything written there goes, and I forget the tasks. Their branches and pull requests stay.`,
+      `🗑️ Delete ${count(tasks.length, "archived thread")} for good? Everything written there goes, and I forget the tasks. Their agents' sessions and their worktrees are deleted too. Branches, pull requests and worktrees with uncommitted changes stay.`,
       ...lines,
       ...(tasks.length > lines.length ? [`- and ${tasks.length - lines.length} more`] : []),
     ].join("\n");
     if ((await this.#cards.ask(clip(text, 1800), ["Delete for good", "Keep them"], 30 * 60_000)) !== "Delete for good") return;
     let deleted = 0;
     const problems: string[] = [];
+    const hosts = new Set<string>();
     for (const { id } of tasks) {
       if (!this.#mayAct()) return;
       const task = this.#store.get(id);
@@ -1134,6 +1135,8 @@ export class Hub {
         if (await this.#relay.delete(task, begin)) {
           this.#store.remove(id);
           deleted++;
+          if (this.#store.host(task.host)) hosts.add(task.host);
+          else problems.push(`\`${id}\` ran on ${plain(task.host)}, which you removed, so its session and worktree may still be there.`);
         } else if (this.#mayAct()) problems.push(`\`${id}\` is in use again, so I kept it.`);
       } catch (error) {
         if (error instanceof NotAllowed) {
@@ -1145,7 +1148,31 @@ export class Hub {
         this.#deleting.delete(id);
       }
     }
-    await this.#post([`🗑️ Deleted ${count(deleted, "thread")}.`, ...problems].join("\n"));
+    const left = await Promise.all(
+      [...hosts].map(async (host) => (await this.#discard(host)) ?? [`${plain(host)} didn't answer, so its sessions and worktrees go when it connects again.`]),
+    );
+    if (!this.#mayAct()) return;
+    await this.#post(clip([`🗑️ Deleted ${count(deleted, "thread")}.`, ...problems, ...left.flat()].join("\n"), 1900));
+  }
+
+  /** Has a host delete the sessions and worktrees of deleted tasks, and says what stayed. Undefined if it didn't answer. It is asked again when it connects. */
+  async #discard(host: string): Promise<string[] | undefined> {
+    const tasks = this.#store.discards(host);
+    if (!tasks.length) return [];
+    if (!this.#mayAct()) return undefined;
+    const kept = await this.#link.discard(host, tasks);
+    if (!kept || !this.#mayAct()) return undefined;
+    this.#store.discarded(tasks);
+    const redact = redactor(this.#options.secrets);
+    return kept.map(({ name, why }) => `⚠️ On ${plain(host)}, \`${name}\` ${plain(clip(redact(why), 400))}.`);
+  }
+
+  /** What a host couldn't do while it was away. */
+  async #discardLate(host: string): Promise<void> {
+    const waiting = this.#store.discards(host).length;
+    if (!waiting) return;
+    const left = await this.#discard(host);
+    if (left) await this.#post(clip([`🗑️ ${plain(host)} is back, and cleaned up after ${count(waiting, "deleted task")}.`, ...left].join("\n"), 1900));
   }
 
   #stop({ options, channelId }: Command): string {
@@ -1217,6 +1244,7 @@ export class Hub {
   }
 
   #back(host: string): void {
+    void this.#discardLate(host).catch((error: unknown) => this.#options.log?.(`could not clean up on ${host}: ${reasonOf(error)}`));
     clearTimeout(this.#missing.get(host));
     this.#missing.delete(host);
     const tasks = this.#store.active(host);
