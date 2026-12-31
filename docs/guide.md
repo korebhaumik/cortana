@@ -102,7 +102,7 @@ Sonnet and OpenCode run only when you name them.
 |---|---|
 | `/task project prompt [model] [reasoning] [host] [plan] [after]` | Starts a task and opens a thread. Defaults to Opus at medium reasoning. Part of a host's name is enough, such as `mini`. |
 | `/brain [model] [reasoning]` | Shows or changes the model Cortana itself runs on. `reset` goes back to Opus, medium. |
-| `/schedules [cancel]` | Shows what is planned for later or waits for other work, or cancels one by its ID |
+| `/schedules [cancel]` | Shows what is planned for later or waits for other work, with a button to cancel each. `cancel` takes an ID instead. |
 | `/waiting [clear]` | Shows what needs you, with a button to open or clear each task. `clear` takes several off by their IDs, or `all`. |
 | `/brief` | Shows the last 24 hours, what needs you and what is next |
 | `/memory` | Shows what Cortana remembers |

@@ -73,8 +73,10 @@ export type ListPart = "line" | { text: string; button?: Button };
 /** Plain text, or a list. */
 export type Reply = string | ListCard;
 
-/** Starts the ID of a button that changes the list it is on. */
+/** These start the ID of a button that changes the list it is on. */
 export const CLEAR = "clear:";
+export const CANCEL = "cancel:";
+export const changesList = (id: string) => [CLEAR, CANCEL].some((start) => id.startsWith(start));
 
 /** One that does something, or one that leads to a page or a thread. */
 export type Button = { label: string } & ({ id: string } | { url: string } | { threadId: string });

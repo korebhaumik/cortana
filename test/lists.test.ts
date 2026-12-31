@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 import { writeBrief } from "../src/hub/brief.ts";
 import { layOutList } from "../src/hub/discord.ts";
-import { bar, fromNow, statusCard, usageCard } from "../src/hub/lists.ts";
+import { bar, fromNow, schedulesCard, statusCard, usageCard } from "../src/hub/lists.ts";
 import { Waiting } from "../src/hub/waiting.ts";
 import { HubStore } from "../src/store/hub-store.ts";
 import { wordsOf } from "./helpers.ts";
@@ -69,6 +69,22 @@ describe("lists", () => {
     );
     fits(card);
     assert.match(wordsOf(statusCard([], [], [])), /No tasks yet/);
+  });
+
+  it("show what is planned, with a button for each", () => {
+    const now = new Date(2026, 11, 31, 9).getTime();
+    const plan = (id: string, more: object = {}) => ({ id, title: "Call", work: { kind: "reminder" as const, text: "x" }, first: "", repeat: null, due: now + 7_200_000, last: null, result: null, running: false, ...more });
+    const after = (id: string, title = "Notes") => ({ id, after: "aaaaaa", title, afterTitle: "Login", work: { kind: "research" as const, prompt: "", model: "haiku" as const, postTo: "alerts" as const } });
+    const card = schedulesCard([plan("one"), plan("two", { repeat: "weekdays", due: now + 82_800_000 }), plan("three", { running: true })], [after("four")], "", now);
+    assert.equal(
+      wordsOf(card),
+      "📅 **Planned: 4**\n⏰ **Call**\n-# Today 11:00 · one\n⏰ **Call**\n-# Weekdays · next tomorrow 08:00 · two\n⏰ **Call**\n-# Running now · three\n**After other work**\n🔎 **Notes**\n-# After Login · four",
+    );
+    const long = "*".repeat(100);
+    const full = schedulesCard(Array.from({ length: 50 }, (_, n) => plan(`a${n}`, { title: long })), Array.from({ length: 50 }, (_, n) => ({ ...after(`b${n}`, long), afterTitle: long })), long);
+    const buttons = full.parts.flatMap((part) => (part !== "line" && part.button && "id" in part.button ? [part.button.id] : []));
+    assert.deepEqual([buttons.length, buttons[0], buttons[4]], [8, "cancel:a0", "cancel:b0"]);
+    fits(full);
   });
 
   it("fit in one card however much waits on you", async (t) => {
