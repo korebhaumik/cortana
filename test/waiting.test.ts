@@ -41,7 +41,7 @@ describe("what waits on you", { concurrency: 5 }, () => {
     assert.ok(left.includes(idOf(chat, 3)));
 
     await chat.reply("thread-3", "HANG");
-    await until(() => chat.status(3).includes("Running"), "the task to go on");
+    await until(() => chat.status(3).startsWith("⚙️"), "the task to go on");
     assert.equal(await waiting(chat), NOTHING);
     await chat.command("stop", { task: idOf(chat, 3) });
     await until(() => chat.status(3).includes("Stopped"), "the stop");

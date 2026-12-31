@@ -41,7 +41,7 @@ describe("a project's setup command", { concurrency: 4 }, () => {
   it("stops with the task", async (t) => {
     const { chat } = await start(t, "sleep 97541; true");
     await chat.command("task", { project: "demo", prompt: "WRITE a.txt" });
-    await until(() => chat.status().includes("Now: Setting up: sleep 97541"), () => chat.status());
+    await until(() => chat.status().includes("Setting up: `sleep 97541; true`"), () => chat.status());
     await chat.command("stop", {}, { channelId: "thread-1" });
     await until(() => chat.said().includes("⏹️ Stopped at your request"), "the stop");
     assert.throws(() => execFileSync("pgrep", ["-f", "sleep 97541"]));

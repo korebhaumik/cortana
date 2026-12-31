@@ -347,7 +347,7 @@ describe("talking to one task", { concurrency: 4 }, () => {
     const { chat } = env;
     await connected(chat);
     await chat.command("task", { project: "demo", prompt: "PAUSE" });
-    await until(() => chat.status().includes("Now:"), "the agent to listen");
+    await until(() => chat.working(), "the agent to listen");
     const id = /`([0-9a-f]{6})`/.exec(await chat.command("status"))![1]!;
     await chat.reply("main", "TOOL join_voice {}");
     await until(() => !!chat.call, "the call");
@@ -525,7 +525,7 @@ describe("risky requests in a voice channel", { concurrency: 4 }, () => {
   it("happen only once you press Yes", async (t) => {
     const { chat, say, posted } = await inCall(t);
     await chat.command("task", { project: "demo", prompt: "PAUSE" });
-    await until(() => chat.status().includes("Now:"), "the agent");
+    await until(() => chat.working(), "the agent");
     const id = /`([0-9a-f]{6})`/.exec(await chat.command("status"))![1]!;
     say(`TOOL stop_task {"task":"${id}"}`);
     await posted("Not done yet");

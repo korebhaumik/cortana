@@ -9,6 +9,7 @@ import { profileFor, reviewProfileFor, type ModelName } from "../agents/profiles
 import type { Readiness } from "../agents/readiness.ts";
 import type { Answer, Question } from "../agents/questions.ts";
 import { AgentSession, nextText } from "../agents/session.ts";
+import { Steps } from "../agents/steps.ts";
 import { PLAN_AGENTS, type PlanAgent } from "../agents/usage.ts";
 import type { WorkerConfig } from "../config.ts";
 import { clip } from "../hub/text.ts";
@@ -559,6 +560,7 @@ export class Runner {
       emit(taskId, { kind: "running", planning, ...(task.branch ? { branch: task.branch } : {}) });
       if (!run.ending) first += await this.#setUp(task, run);
       if (!run.ending) {
+        const steps = new Steps(task.path!);
         run.session = await AgentSession.open({
           agent: agents[profile.agent],
           cwd: task.path!,
@@ -573,9 +575,8 @@ export class Runner {
               emit(taskId, { kind: "notice", text: `📝 **What I'll do**\n${clip(headsUp, 1500)}`, quiet: true });
             }
             text = nextText(text, update);
-            if (update.sessionUpdate === "tool_call" && update.title) {
-              emit(taskId, { kind: "activity", text: update.title });
-            }
+            const step = steps.read(update);
+            if (step) emit(taskId, { kind: "activity", text: step });
           },
         });
         store.setSession(taskId, run.session.id);
@@ -667,7 +668,7 @@ export class Runner {
     // A worktree is only set up again if it was removed in between, or if that never got as far as a session.
     const fresh = this.#fresh.delete(task.id) || task.phase === "build" || (!task.session_id && !task.handed_from);
     if (!command || !task.branch || !fresh) return ""; // Reviews only look, so they have no branch.
-    emit(task.id, { kind: "activity", text: `Setting up: ${command}` });
+    emit(task.id, { kind: "activity", text: `🔧 Setting up: \`${command.replaceAll("`", "'")}\`` });
     run.setup = new AbortController();
     const problem = await runSetup(command, task.path!, run.setup.signal);
     delete run.setup;
@@ -703,7 +704,7 @@ export class Runner {
     const tree = worktreeOf(task);
     const below = task.stands_on && task.follows ? this.#options.store.get(task.follows) : undefined;
     if (!project || project.pullRequests === false || !(await summarize(tree)).commits) return undefined;
-    emit(task.id, { kind: "activity", text: "Preparing the draft pull request" });
+    emit(task.id, { kind: "activity", text: "🔀 Preparing the draft pull request" });
     return openPullRequest({
       tree,
       base: project.base,

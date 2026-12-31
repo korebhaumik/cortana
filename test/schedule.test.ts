@@ -313,7 +313,7 @@ describe("schedules in the hub", { concurrency: 4 }, () => {
     assert.deepEqual(chat.alerts, []);
     await chat.command("waiting", { clear: "all" });
     await chat.command("task", { project: "demo", prompt: "HANG" });
-    await until(() => chat.status(2).includes("Running"), "the second task");
+    await until(() => chat.status(2).startsWith("⚙️"), "the second task");
     const shown = await chat.command("brief");
     assert.match(shown, /1 finished\.\n\nNothing is waiting on you\.\n\n⚙️ \*\*In progress\*\*\n- `\w{6}` HANG · <#thread-2> · running\n/);
     await ask("brief", { at: now() });

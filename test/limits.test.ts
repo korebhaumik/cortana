@@ -27,7 +27,7 @@ describe("plan limits", { concurrency: 4 }, () => {
     const { chat, git } = await start(t);
     await chat.command("task", { project: "demo", prompt: "WRITE one.txt\nLIMIT 4" });
     await until(() => chat.said().includes("⏸️ Claude's plan limit is used up, so this waits until <t:"), () => chat.said());
-    await until(() => /⏸️[^]*Waiting for a plan limit[^]*Goes on <t:\d+:f>/.test(chat.status()), () => chat.status());
+    await until(() => /⏸️[^]*Waiting for a plan limit[^]*goes on <t:\d+:f>/.test(chat.status()), () => chat.status());
     assert.match(await chat.command("hosts", { action: "list" }), /0 of 1 running · 1 waiting for a plan limit/);
     assert.match(await chat.command("archive", {}, { channelId: "thread-1" }), /is still waiting/);
     await chat.reply("thread-1", "SAY also this");
@@ -111,7 +111,7 @@ describe("plan limits", { concurrency: 4 }, () => {
     // Sol runs into its own limit, and Opus can take the work back.
     await until(() => chat.cards.length === 2, "the second buttons");
     assert.match(chat.said(), /🔁 sol takes over from opus, with the work so far\.[^]*⏸️ Codex's plan limit/);
-    assert.match(chat.status(), /gpt-6\.10-sol/);
+    assert.match(chat.status(), /\*\*Model\*\* · Sol, medium/);
     await chat.choose(2, "Use Opus instead");
     await until(() => chat.said().includes("✅"), "the end");
     const told = /Told: [^\n]*/.exec(chat.said())![0];
@@ -120,7 +120,7 @@ describe("plan limits", { concurrency: 4 }, () => {
     assert.equal(told.match(/working unattended/g)!.length, 1);
     assert.equal(told.match(/SAY one/g)!.length, 1);
     assert.equal(git("branch", "--list", "feat/*").split("\n").length, 1);
-    assert.match(chat.status(), /Done · [^\n]*opus, medium/);
+    assert.match(chat.status(), /^✅ [^]*opus, medium/);
   });
 
   it("only offers a model that is ready, and includes the first request after a later message", async (t) => {
@@ -155,7 +155,7 @@ describe("plan limits", { concurrency: 4 }, () => {
     await until(() => chat.said().includes("Codex's plan limit is used up, so the review waits"), () => chat.said());
     await until(() => chat.cards.some(({ buttons }) => buttons.some(({ label }) => label === "Send to author")), "the findings");
     assert.match(chat.said(), /codex carried on/);
-    assert.match(chat.status(), /Done ·/);
+    assert.match(chat.status(), /^✅/);
   });
 
   it("says in the alerts channel that a scheduled task waits", async (t) => {
@@ -179,7 +179,7 @@ describe("plan limits", { concurrency: 4 }, () => {
     const { chat, dir } = env;
     const database = join(dir, "hub.db");
     await chat.command("task", { project: "demo", prompt: "PAUSE\nLIMIT 3600" });
-    await until(() => chat.status().includes("Now:"), "the task to run");
+    await until(() => chat.working(), "the task to run");
     execFileSync("sqlite3", [database, `VACUUM INTO '${database}.old'`]);
     await chat.reply("thread-1", "go");
     await until(() => chat.cards.length === 1, "the buttons");

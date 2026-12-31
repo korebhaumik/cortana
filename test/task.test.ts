@@ -23,7 +23,7 @@ describe("tasks", { concurrency: 4 }, () => {
     assert.match(chat.said(), /✅ Wrote hello\.txt\./);
     assert.match(chat.said(), /-# feat\/add-greeting-page-write-hello · 1 commit · 1 file changed/);
     assert.equal(git("show", "feat/add-greeting-page-write-hello:hello.txt"), "new");
-    await until(() => chat.status().includes("Done ·"), "the status post");
+    await until(() => chat.status().startsWith("✅"), "the status post");
     // The user's own checkout is untouched.
     assert.equal(git("branch", "--show-current"), "main");
     assert.equal(git("status", "--porcelain"), "");
@@ -82,7 +82,7 @@ describe("tasks", { concurrency: 4 }, () => {
   it("passes a reply to an agent that is still working", async (t) => {
     const { chat } = await setUp(t);
     await chat.command("task", { project: "demo", prompt: "PAUSE" });
-    await until(() => chat.status().includes("Now: waiting"), "the agent to wait");
+    await until(() => chat.status().includes("**Now** · waiting"), "the agent to wait");
     await chat.reply("thread-1", "use blue");
     await until(() => chat.said().includes("Heard: use blue"), "the reply to arrive");
   });
@@ -106,11 +106,11 @@ describe("tasks", { concurrency: 4 }, () => {
   it("runs each model on its own agent, at the newest version", async (t) => {
     const { chat } = await setUp(t);
     await chat.command("task", { project: "demo", prompt: "SAY hi", model: "sol", reasoning: "high" });
-    await until(() => chat.status().includes("Done ·"), "codex");
+    await until(() => chat.status().startsWith("✅"), "codex");
     assert.match(chat.status(), /gpt-6\.10-sol, high/);
     // This agent has no "high", which has to be said rather than hidden.
     await chat.command("task", { project: "demo", prompt: "SAY hi", model: "opencode", reasoning: "high" });
-    await until(() => chat.status(2).includes("Done ·"), "opencode");
+    await until(() => chat.status(2).startsWith("✅"), "opencode");
     assert.match(chat.status(2), /free\/model, default/);
     assert.match(chat.said(2), /free\/model has no high reasoning, so it is using default/);
     await chat.command("task", { project: "demo", prompt: "SAY hi", model: "helium" });
@@ -122,7 +122,7 @@ describe("tasks", { concurrency: 4 }, () => {
   it("holds a reply for an agent that can't take one mid-task", async (t) => {
     const { chat } = await setUp(t);
     await chat.command("task", { project: "demo", prompt: "SLEEP 1.5", model: "opencode" });
-    await until(() => chat.status().includes("Now: sleep"), "the agent to work");
+    await until(() => chat.status().includes("**Now** · sleep"), "the agent to work");
     await chat.reply("thread-1", "SAY got it");
     await until(() => finished.test(chat.said()), "the result");
     assert.match(chat.said(), /can't take messages while it works[\s\S]*✅ got it/);
@@ -160,7 +160,7 @@ describe("tasks", { concurrency: 4 }, () => {
     await until(() => chat.said(4) !== "", "the queue notice");
     assert.match(chat.said(3), /Queued, with 2 tasks ahead/);
     assert.match(chat.said(4), /Queued, with 3 tasks ahead/);
-    assert.match(chat.status(3), /Queued ·/);
+    assert.match(chat.status(3), /^⏳[^]*\*\*Status\*\* · Queued/);
     await chat.reply("thread-3", "WRITE extra.txt");
     await chat.command("stop", {}, { channelId: "thread-4" });
     await until(() => chat.said(4).includes("⏹️ Stopped before it started"), "the queued task to stop");
@@ -180,7 +180,7 @@ describe("tasks", { concurrency: 4 }, () => {
     await chat.reply("thread-1", "WRITE two.txt");
     await chat.command("task", { project: "demo", prompt: "WRITE three.txt" });
     await until(() => chat.said(3).includes("2 tasks ahead"), "the queue");
-    assert.match(chat.status(), /Queued ·/);
+    assert.match(chat.status(), /^⏳[^]*\*\*Status\*\* · Queued/);
     await env.worker.close();
     env.worker = env.startWorker();
     await until(() => chat.said(3).includes("✅"), "the last task");
@@ -200,7 +200,7 @@ describe("tasks", { concurrency: 4 }, () => {
     const env = await setUp(t);
     const { chat } = env;
     await chat.command("task", { project: "demo", prompt: "SLEEP 1\nWRITE late.txt" });
-    await until(() => chat.status().includes("Running ·"), "the task to run");
+    await until(() => chat.status().startsWith("⚙️"), "the task to run");
     const { port } = env.hub;
     await env.hub.close();
     await new Promise((resolve) => setTimeout(resolve, 2000));

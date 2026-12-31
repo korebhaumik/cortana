@@ -249,7 +249,7 @@ Reply in a task's thread to talk to its agent. If it has finished, it continues 
 | `helium` | Antigravity | The newest Gemini Helium it offers |
 | `opencode` | OpenCode | `opencodeModel` in `~/.cortana/config.json`, by default a free model |
 
-**The task's post** in Cortana's channel shows its title, its state and the exact model and reasoning level the agent reports. The color of its edge says how it stands: blue is running, green is done, red failed or was interrupted, yellow needs you or waits for a plan's limit, and gray is queued, stopped or on a Mac that is offline. Its buttons change with that:
+**The task's post** in Cortana's channel shows its title, then a line each for what the agent is doing or has done, the project, the model and reasoning level, and the branch. While a task runs the model has its short name, and afterwards the exact one the agent reports. Files outside the project aren't named. The color of its edge says how it stands: blue is running, green is done, red failed or was interrupted, yellow needs you or waits for a plan's limit, and gray is queued, stopped or on a Mac that is offline. Its buttons change with that:
 
 - **Stop** ends a task that is queued, running or waiting, at once.
 - **Resume** goes on with one that failed or was interrupted.

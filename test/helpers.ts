@@ -184,8 +184,10 @@ export class FakeChat implements Chat {
   /** The words on the nth task's post. */
   status = (n = 1) => {
     const card = this.statuses.get(`status-${n}`);
-    return card ? `${card.head}\n${card.body}` : "";
+    return card ? `${card.head}\n${card.body}\n${card.foot}` : "";
   };
+  /** Whether it says what the agent is doing. */
+  working = (n = 1) => /\*\*Now\*\* · (?!Getting started)/.test(this.status(n));
   /** The labels of its buttons. */
   statusButtons = (n = 1) => this.statuses.get(`status-${n}`)?.buttons.map(({ label }) => label) ?? [];
   /** Presses one of them. */

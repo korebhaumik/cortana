@@ -27,7 +27,7 @@ describe("planning first", { concurrency: 4 }, () => {
       const { chat, dir, git, created } = await onGitHub(t);
       await plan(chat, "WRITE a.txt", { model });
       await ready(chat);
-      assert.match(chat.status(), /📝 .*WRITE[^]*Plan ready, waiting for your go-ahead/);
+      assert.match(chat.status(), /📝 .*WRITE[^]*\*\*Plan ready\*\* · waiting for your go-ahead/);
       assert.match(await chat.command("waiting"), /Waiting on you: 1\*\*\n📝 \*\*Plans that need your go-ahead/);
       assert.ok(chat.cards[0]!.notify);
       assert.doesNotMatch(chat.said(), /commits? ·/);
@@ -39,7 +39,7 @@ describe("planning first", { concurrency: 4 }, () => {
       assert.deepEqual(readdirSync(tree).sort(), [".git", "README.md"]);
       assert.equal(git("rev-list", "--count", "main..feat/write-txt"), "0");
       await chat.reply("thread-1", "Looks good, go ahead!");
-      await until(() => created().length === 1 && chat.status().includes("Done ·"), () => chat.said());
+      await until(() => created().length === 1 && chat.status().startsWith("✅"), () => chat.said());
       assert.doesNotMatch(chat.status(), /plan/i);
       assert.ok(existsSync(join(tree, "a.txt")));
       await chat.reply("thread-1", "WRITE b.txt"); // An ordinary reply from now on.
@@ -74,7 +74,7 @@ describe("planning first", { concurrency: 4 }, () => {
     assert.equal(existsSync(file), false);
     await restart();
     await chat.choose(1, "Build it");
-    await until(() => chat.status().includes("Done ·"), () => chat.status());
+    await until(() => chat.status().startsWith("✅"), () => chat.status());
     assert.equal(readFileSync(file, "utf8"), "ran\n");
   });
 
@@ -97,7 +97,7 @@ describe("planning first", { concurrency: 4 }, () => {
     await until(() => chat.status().includes("Plan ready"), () => chat.said());
     const told = readFileSync(join(dir, "worktrees/demo", `${idOf(chat)}.planned`), "utf8");
     assert.match(told, /^Another agent \(opus\)[^]*latest plan[^]*Plan 1: WRITE a\.txt[^]*asked for:\n\nWRITE a\.txt[^]*only the planning/);
-    assert.match(chat.status(), /Plan ready[^\n]*sol/);
+    assert.match(chat.status(), /Plan ready[^]*sol, medium/);
   });
 });
 

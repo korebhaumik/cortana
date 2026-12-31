@@ -1,4 +1,5 @@
 import { isUtf8 } from "node:buffer";
+import { MODEL_NAMES } from "../agents/profiles.ts";
 import { isActive, type TaskEvent } from "../protocol.ts";
 import { randomBytes } from "node:crypto";
 import { threadOf, type Action, type HubTask } from "../store/hub-store.ts";
@@ -9,6 +10,9 @@ const ICONS = { queued: "⏳", running: "⚙️", waiting: "⏸️", done: "✅"
 
 const WORDS = { queued: "Queued", running: "Running", waiting: "Waiting for a plan limit", done: "Done", failed: "Failed", stopped: "Stopped", interrupted: "Interrupted" };
 const TONES = { queued: "gray", running: "blue", waiting: "yellow", done: "green", failed: "red", stopped: "gray", interrupted: "red" } as const;
+
+/** How a post's note begins when it says what changed, not why a task ended. */
+const CHANGED = /^(?:\d+ commits?, \d|⚠️ \d+ uncommitted)/;
 
 /** Leaves room to say later what became of a message's buttons. */
 const ROOM = 1900;
@@ -61,13 +65,6 @@ export class Relay {
     const plan = planReady(task);
     const asks = active && !!question;
     const icon = plan ? "📝" : asks ? "❓" : ICONS[state];
-    const word = plan
-      ? "Plan ready, waiting for your go-ahead"
-      : asks
-        ? "Needs your answer"
-        : active && stopping && !offline
-          ? "Stopping"
-          : `${WORDS[state]}${active && task.planning ? ", only planning" : ""}`;
     const [when, at] = asks
       ? ["asked", task.waits]
       : state === "queued"
@@ -75,17 +72,19 @@ export class Relay {
         : active
           ? ["started", task.began]
           : [state === "done" ? "finished" : "ended", task.ended];
-    const footer = [`\`${id}\``, ...(branch ? [`\`${branch}\``] : []), ...(at ? [`${when} ${ago(at)}`] : [])].join(" · ");
     return {
       tone: offline ? "gray" : plan || asks ? "yellow" : TONES[state],
-      head: `${icon} **${plain(clip(this.#redact(task.title ?? task.prompt), 200))}**\n-# ${word} · ${plain(task.project)} on ${plain(task.host)} · ${plain(task.model)}, ${plain(task.reasoning)}`,
+      head: `${icon} **${plain(clip(this.#redact(task.title ?? task.prompt), 200))}**`,
       body: [
-        ...(task.note ? [task.note] : []),
-        ...(activity ? [`Now: ${activity}`] : []),
-        ...(state === "waiting" && task.resumes ? [`Goes on ${moment(task.resumes)}`] : []),
-        ...(offline ? [`🔌 ${plain(task.host)} is offline${stopping ? ", stop pending" : ""}`] : []),
-        `-# ${footer}`,
-      ].join("\n"),
+        ...this.#standing(task, { plan, asks, offline, activity }),
+        ["Project", `${plain(task.project)} on ${plain(task.host)}`],
+        // The exact version matters once there is a result.
+        ["Model", `${plain(active ? shortName(task.model) : task.model)}, ${plain(task.reasoning)}`],
+        ...(branch ? [["Branch", `\`${branch}\``]] : []),
+      ]
+        .map(([label, text]) => `**${label}** · ${text}`)
+        .join("\n"),
+      foot: `-# \`${id}\`${at ? ` · ${when} ${ago(at)}` : ""}`,
       buttons: [
         ...(asks || plan ? [{ label: "Open thread", threadId: threadOf(task) }] : []),
         ...(active && !asks && !stopping ? [{ label: "Stop", id: `stop:${id}` }] : []),
@@ -94,6 +93,27 @@ export class Relay {
         ...(pr ? [{ label: "Open pull request", url: pr }] : []),
       ],
     };
+  }
+
+  /** The first lines of a task's post: what it does, needs or has done. */
+  #standing(task: StatusTask, { plan, asks, offline, activity }: { plan: boolean; asks: boolean; offline: boolean; activity?: string }): [string, string][] {
+    const { state, note, stopping } = task;
+    if (plan) return [["Plan ready", "waiting for your go-ahead"]];
+    const lines = note?.split("\n") ?? [];
+    const away: [string, string][] = offline ? [["Status", `🔌 ${plain(task.host)} is offline${stopping ? ", stop pending" : ""}`]] : [];
+    if (asks) return [["Needs your answer", lines.join(" ") || "in the thread"], ...away];
+    if (offline) return away;
+    if (isActive(state)) {
+      if (stopping) return [["Status", "Stopping"]];
+      if (state === "running") return [[task.planning ? "Planning" : "Now", activity ?? "Getting started"]];
+      const resumes = state === "waiting" && task.resumes ? `, goes on ${moment(task.resumes)}` : "";
+      return [["Status", `${WORDS[state]}${task.planning ? ", only planning" : ""}${resumes}`]];
+    }
+    const why = (state === "failed" || state === "interrupted") && lines[0] && !CHANGED.test(lines[0]) ? lines.shift() : undefined;
+    return [
+      ...(why ? [[WORDS[state], why] as [string, string]] : state === "done" && lines.length ? [] : [["Status", WORDS[state]] as [string, string]]),
+      ...(lines.length ? [["Result", lines.join(" · ")] as [string, string]] : []),
+    ];
   }
 
   /** What a task's post says about its question. */
@@ -139,7 +159,7 @@ export class Relay {
         this.#refresh(task, false);
         break;
       case "activity":
-        this.#activity.set(task.id, plain(clip(this.#redact(event.text), 150)));
+        this.#activity.set(task.id, withCode(this.#redact(event.text)));
         this.#refresh(task, false);
         break;
       case "notice":
@@ -278,6 +298,20 @@ export const planReady = (task: Partial<Pick<HubTask, "planning" | "state">>) =>
 
 /** Discord shows it in your own time zone. */
 export const moment = (ms: number) => `<t:${Math.round(ms / 1000)}:f>`;
+
+/** One short line, in which only pairs of backticks keep their meaning. */
+function withCode(text: string): string {
+  const line = clip(text.replace(/\s+/g, " ").trim(), 120);
+  const parts = line.split("`");
+  if (parts.length % 2 === 0 && !line.endsWith("…")) return plain(line);
+  return parts.map((part, n) => (n % 2 ? `\`${part}\`` : part && `${/^\s/.test(part) ? " " : ""}${plain(part)}${/\s$/.test(part) ? " " : ""}`)).join("");
+}
+
+/** The name you use for a model. OpenCode's stay whole, since "OpenCode" wouldn't say which it is. */
+function shortName(model: string): string {
+  const name = model.includes("/") ? undefined : MODEL_NAMES.find((known) => model.split(/[^a-z]+/).includes(known));
+  return name && name !== "opencode" ? `${name[0]!.toUpperCase()}${name.slice(1)}` : model;
+}
 
 /** Discord keeps it up to date. */
 const ago = (ms: number) => `<t:${Math.round(ms / 1000)}:R>`;
