@@ -137,7 +137,7 @@ describe("lists", () => {
     }
     const list = new Waiting({ store: tasks, pulls: async () => undefined, alert: async () => {}, redact: (text) => text, mayAct: () => true, act: (work) => work(), log: () => {} });
     const card = await list.card();
-    assert.match(wordsOf(card), /Waiting on you: 60/);
+    assert.match(wordsOf(card), /Waiting on you: 36[^]*Open sessions: 24/);
     assert.equal(card.parts.filter((part) => part !== "line" && part.button).length, 7);
     fits(card);
 

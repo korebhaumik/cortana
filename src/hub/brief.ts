@@ -16,7 +16,7 @@ export interface BriefParts {
   /** Tasks that ended since then. */
   ended: HubTask[];
   active: HubTask[];
-  /** What needs you, ready to show, and whether anything does. */
+  /** What needs you and what is still open, ready to show, and whether anything needs you. */
   waiting: { parts: ListPart[]; any: boolean };
   /** What is planned for the next 24 hours. */
   planned: Pick<Schedule, "title" | "due" | "work">[];

@@ -110,8 +110,8 @@ Sonnet and OpenCode run only when you name them.
 | `/task project prompt [model] [reasoning] [host] [plan] [after]` | Starts a task and opens a thread. Defaults to Opus at medium reasoning. Part of a host's name is enough, such as `mini`. |
 | `/brain [model] [reasoning]` | Shows or changes the model Cortana itself runs on. `reset` goes back to Opus, medium. |
 | `/schedules [cancel]` | Shows what is planned for later or waits for other work, with a button to cancel each. `cancel` takes an ID instead. |
-| `/waiting [clear]` | Shows what needs you, with a button to open or clear each task. `clear` takes several off by their IDs, or `all`. |
-| `/brief` | Shows the last 24 hours, what needs you and what is next |
+| `/waiting [clear]` | Shows what needs you and which finished sessions are still open, with a button to open or clear each task. `clear` takes several off by their IDs, or `all`. |
+| `/brief` | Shows the last 24 hours, what needs you, what is still open and what is next |
 | `/memory` | Shows what Cortana remembers |
 | `/forget fact` | Removes a fact, by its number or some of its words |
 | `/status` | Shows each Mac and how busy it is, the tasks in progress and those that ended last |
@@ -141,7 +141,7 @@ Sonnet and OpenCode run only when you name them.
 - "check every morning if a new Bun version is out, only tell me if there is one" stays quiet until there's news. If it keeps failing, you hear so once a day.
 - "every weekday night, update the scratch dependencies" starts a normal task, with its own thread and draft pull request, and says in the alerts channel how it ended.
 
-- "send me a brief every weekday at 8" posts a card with how many tasks ended since the last one, the five most pressing things that need you, what is running and planned, and the fullest limit of each plan. Its times follow the clock of the Mac that runs the hub. "Give me a brief" shows it now, in Cortana's channel. It is put together without a model, so it uses none of your plan. It doesn't cover news, email or a calendar.
+- "send me a brief every weekday at 8" posts a card with how many tasks ended since the last one, what is waiting on you and which finished sessions are still open (five at most, the most pressing first), what is running and planned, and the fullest limit of each plan. Its times follow the clock of the Mac that runs the hub. "Give me a brief" shows it now, in Cortana's channel. It is put together without a model, so it uses none of your plan. It doesn't cover news, email or a calendar.
 
 Things can repeat hourly, daily, on weekdays, weekly or monthly, in the local time of the Mac that runs the hub. "Tonight" means 02:00 unless you say otherwise. Each research run and task uses your plan, so don't repeat them more often than you need.
 
@@ -149,7 +149,7 @@ Things can repeat hourly, daily, on weekdays, weekly or monthly, in the local ti
 - **If the hub was off or asleep,** a missed reminder, check or brief happens once when it's back, and says when it was due. A task that is over an hour late doesn't start, and you're told.
 - **Write to Cortana in its own channel.** It doesn't read the alerts channel, and it doesn't see what research found by itself, even in its own channel. Ask about it, such as "which of those machines was the cheapest?", and it reads the findings. The latest 20 are kept. To dig deeper, ask it to follow up on that research, which passes the findings on to the next step.
 
-**What needs you.** Ask "is anything waiting on me?" or use `/waiting`. It lists agents' questions, plans that need your go-ahead, tasks that failed or were interrupted, open draft pull requests and other finished work, with links to their threads.
+**What needs you.** Ask "is anything waiting on me?" or use `/waiting`. **Waiting on you** counts only what can't go on without you: agents' questions, plans that need your go-ahead, and tasks that failed or were interrupted. **Open sessions** below it are draft pull requests and other finished work that you haven't archived or cleared. Each links to its thread.
 
 - **Something leaves the list** when you go on with it in its thread, merge or close its pull request, archive it, press **Clear** in `/waiting`, or use `/waiting clear`. Discord doesn't tell Cortana what you have read. Questions stay until you answer or dismiss them.
 - **You are reminded once** in the alerts channel: with a ping after 2 hours for a question, and without one after 2 days for the rest. If you get a regular brief, that already shows the rest, so only questions are repeated.

@@ -44,7 +44,7 @@ const GROUPS: Record<Kind, string> = {
 
 const HAPPENED: Record<Kind, string> = { question: "asked", plan: "plan ready", broken: "ended", pull: "finished", finished: "finished" };
 
-/** What needs you: questions, and finished work until you go on with it, merge it, archive it or clear it. */
+/** What can't go on without you, and apart from that the finished work that stays open until you go on with it, merge it, archive it or clear it. */
 export class Waiting {
   readonly #options: WaitingOptions;
   #timer: NodeJS.Timeout | undefined;
@@ -67,9 +67,11 @@ export class Waiting {
   async list(): Promise<string> {
     const { tasks, unsure } = await this.#settle(this.#options.store.waitingOnYou());
     if (!tasks.length) return "Nothing is waiting on you.";
+    const { blocked, open } = split(tasks);
     return [
-      `**Waiting on you: ${tasks.length}**`,
-      this.#show(tasks),
+      waitingTitle(blocked),
+      ...(blocked.length ? [this.#show(blocked)] : []),
+      ...(open.length ? [openTitle(open), this.#show(open)] : []),
       ...(unsure.size ? ["I couldn't check every pull request, so some may already be merged or closed."] : []),
       "Reply in a thread to go on with it. To take something off this list, use `/waiting clear`.",
     ].join("\n");
@@ -79,6 +81,8 @@ export class Waiting {
   async card(): Promise<ListCard> {
     const { tasks, unsure } = await this.#settle(this.#options.store.waitingOnYou());
     if (!tasks.length) return { parts: [{ text: "Nothing is waiting on you." }] };
+    const { blocked, open } = split(tasks);
+    const firstOpen = (Object.keys(GROUPS) as Kind[]).find((kind) => open.some((task) => kindOf(task) === kind));
     let [buttons, plainly] = [MAX_BUTTONS, MAX_PLAIN];
     const groups = (Object.keys(GROUPS) as Kind[]).flatMap((kind): ListPart[] => {
       const group = tasks.filter((task) => kindOf(task) === kind);
@@ -91,7 +95,8 @@ export class Waiting {
       const others = [...rest.map((task) => `- ${this.#entry(task, kind, " · ")}`), ...(more ? [`- and ${more} more`] : [])];
       return [
         "line",
-        { text: GROUPS[kind] },
+        // In one text, since the card has no parts to spare.
+        { text: kind === firstOpen ? `${openTitle(open)}\n${GROUPS[kind]}` : GROUPS[kind] },
         ...first.map((task): ListPart => ({
           text: this.#entry(task, kind, "\n-# "),
           button: opens(kind) ? { label: "Open", threadId: threadOf(task) } : { label: "Clear", id: `${CLEAR}${task.id}:${task.waits}` },
@@ -103,27 +108,31 @@ export class Waiting {
       ...(unsure.size ? ["I couldn't check every pull request, so some may already be merged or closed."] : []),
       "Reply in a thread to go on with it. `/waiting clear` takes several off this list at once.",
     ];
-    return { parts: [{ text: `**Waiting on you: ${tasks.length}**` }, ...groups, "line", { text: notes.map((note) => `-# ${note}`).join("\n") }] };
+    return { parts: [{ text: waitingTitle(blocked) }, ...groups, "line", { text: notes.map((note) => `-# ${note}`).join("\n") }] };
   }
 
-  /** The few that matter most: what an agent or a plan waits for, then what has waited longest. */
+  /** The few that matter most: what an agent or a plan waits for, then what failed, then what is still open. `any` is whether something can't go on without you. */
   async forBrief(now = Date.now()): Promise<{ parts: ListPart[]; any: boolean }> {
     const { tasks, unsure } = await this.#settle(this.#options.store.waitingOnYou());
     if (!tasks.length) return { parts: [{ text: "✅ Nothing is waiting on you." }], any: false };
-    const first = [...tasks.filter((task) => opens(kindOf(task))), ...tasks.filter((task) => !opens(kindOf(task)))].slice(0, MAX_BRIEF);
-    const more = tasks.length - first.length;
+    const { blocked, open } = split(tasks);
+    const first = [...blocked.filter((task) => opens(kindOf(task))), ...blocked.filter((task) => !opens(kindOf(task)))].slice(0, MAX_BRIEF);
+    const rest = open.slice(0, MAX_BRIEF - first.length);
+    const more = tasks.length - first.length - rest.length;
+    const entry = (task: HubTask): ListPart => {
+      const facts = [plain(clip(task.project, 40)), `${HAPPENED[kindOf(task)]} ${clock(task.waits!, now)}`, ...(kindOf(task) === "pull" ? [`[Pull request](<${task.pr}>)`] : [])];
+      return { text: `${iconOf(task)} **${plain(clip(this.#options.redact(task.title ?? task.prompt), 80))}**\n-# ${facts.join(" · ")}`, button: { label: "Open", threadId: threadOf(task) } };
+    };
     const notes = [
       ...(more ? [`And ${more} more in \`/waiting\`.`] : []),
       ...(unsure.size ? ["I couldn't check every pull request, so some may already be merged or closed."] : []),
     ];
     return {
-      any: true,
+      any: blocked.length > 0,
       parts: [
-        { text: `**Waiting on you: ${tasks.length}**` },
-        ...first.map((task): ListPart => {
-          const facts = [plain(clip(task.project, 40)), `${HAPPENED[kindOf(task)]} ${clock(task.waits!, now)}`, ...(kindOf(task) === "pull" ? [`[Pull request](<${task.pr}>)`] : [])];
-          return { text: `${iconOf(task)} **${plain(clip(this.#options.redact(task.title ?? task.prompt), 80))}**\n-# ${facts.join(" · ")}`, button: { label: "Open", threadId: threadOf(task) } };
-        }),
+        { text: blocked.length ? waitingTitle(blocked) : "✅ Nothing is waiting on you." },
+        ...first.map(entry),
+        ...(open.length ? ["line" as const, { text: openTitle(open) }, ...rest.map(entry)] : []),
         ...(notes.length ? [{ text: notes.map((note) => `-# ${note}`).join("\n") }] : []),
       ],
     };
@@ -178,7 +187,13 @@ export class Waiting {
     const { tasks, unsure } = await this.#settle(old.filter((task) => !task.question));
     const rest = tasks.filter(({ id }) => !unsure.has(id)); // It may be merged. Its Mac can say so later.
     if (!rest.length || !mayAct()) return;
-    await alert(`⏳ These have been waiting on you for a while:\n${this.#show(rest)}\nTo take one off the list, use \`/waiting clear\`.`);
+    const { blocked, open } = split(rest);
+    const lines = [
+      ...(blocked.length ? ["⏳ These have been waiting on you for a while:", this.#show(blocked)] : []),
+      ...(open.length ? ["📬 These sessions finished a while ago and are still open:", this.#show(open)] : []),
+      "To take one off the list, use `/waiting clear`.",
+    ];
+    await alert(lines.join("\n"));
     for (const { id } of rest) store.setNudged(id);
   }
 
@@ -236,6 +251,17 @@ export class Waiting {
 
 /** These need an answer, not a tidy-up. */
 const opens = (kind: Kind) => kind === "question" || kind === "plan";
+
+/** These can't go on without you. Other finished work is only still open. */
+const blocks = (kind: Kind) => opens(kind) || kind === "broken";
+
+const split = (tasks: HubTask[]) => ({
+  blocked: tasks.filter((task) => blocks(kindOf(task))),
+  open: tasks.filter((task) => !blocks(kindOf(task))),
+});
+
+const waitingTitle = (blocked: HubTask[]) => (blocked.length ? `**Waiting on you: ${blocked.length}**` : "Nothing is waiting on you.");
+const openTitle = (open: HubTask[]) => `**Open sessions: ${open.length}**`;
 
 function kindOf({ question, state, pr, planning }: HubTask): Kind {
   if (question) return "question";

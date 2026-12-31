@@ -90,7 +90,7 @@ export const TOOLS = {
     input: z.object({ id: z.string().describe("The research's 6-character ID, from the list in <now>") }),
   },
   waiting_on_user: {
-    description: "Lists what needs the user: agents' questions, failed tasks, open draft pull requests and finished work they haven't gone on with. Can also take things off that list.",
+    description: "Lists what can't go on without the user (agents' questions, plans to approve, failed tasks), and apart from that the finished sessions that are still open, with draft pull requests. Can also take things off that list.",
     input: z.object({ clear: z.array(z.string()).optional().describe('Leave out to see the list. Task IDs to take off it, or ["all"], only when the user says they are done with them') }),
   },
   plan_usage: {

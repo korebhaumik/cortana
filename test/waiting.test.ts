@@ -6,7 +6,7 @@ import { describe, it } from "node:test";
 import { Waiting } from "../src/hub/waiting.ts";
 import { HubStore } from "../src/store/hub-store.ts";
 import { onGitHub, PR_URL } from "./github.ts";
-import { setUp, until, type FakeChat } from "./helpers.ts";
+import { setUp, until, wordsOf, type FakeChat } from "./helpers.ts";
 
 const ASK = `ASK ${JSON.stringify({ question_0: { type: "string", title: "Color", oneOf: [{ const: "Red", title: "Red" }] } })}`;
 const idOf = (chat: FakeChat, n = 1) => /`(\w{6})`/.exec(chat.status(n))![1]!;
@@ -25,7 +25,7 @@ describe("what waits on you", { concurrency: 5 }, () => {
     assert.match(await waiting(chat, "all"), /needs an answer in <#thread-1>/);
     await chat.choose(1, "Red");
     await until(() => chat.said().includes("Got {"), "the answer");
-    assert.match(await waiting(chat), /Waiting on you: 1\*\*\n📬 \*\*Finished\*\*/);
+    assert.match(await waiting(chat), /^Nothing is waiting on you\.\n\*\*Open sessions: 1\*\*\n📬 \*\*Finished\*\*/);
   });
 
   it("lists finished work until you go on with it, archive it or clear it, but not what you stopped", async (t) => {
@@ -34,11 +34,11 @@ describe("what waits on you", { concurrency: 5 }, () => {
       await chat.command("task", { project: "demo", prompt: `SAY hi ${n}` });
       await until(() => chat.said(n).includes("✅"), `task ${n}`);
     }
-    assert.match(await waiting(chat), /Waiting on you: 3/);
+    assert.match(await waiting(chat), /Open sessions: 3/);
     assert.match(await waiting(chat, `${idOf(chat, 1)}, nope`), new RegExp(`Took \`${idOf(chat, 1)}\` off the list\\.\\n\`nope\` isn't on the list`));
     await chat.command("archive", { task: idOf(chat, 2) });
     const left = await waiting(chat);
-    assert.match(left, /Waiting on you: 1/);
+    assert.match(left, /Open sessions: 1/);
     assert.ok(left.includes(idOf(chat, 3)));
 
     await chat.reply("thread-3", "HANG");
@@ -60,11 +60,11 @@ describe("what waits on you", { concurrency: 5 }, () => {
     assert.deepEqual([one!.label, two!.label], ["Clear", "Clear"]);
     assert.match(await chat.pressListed(one!, { userId: "stranger" }), /someone else/);
     const left = await chat.pressListed(one!);
-    assert.match(left, /Waiting on you: 1/);
+    assert.match(left, /Open sessions: 1/);
     assert.ok(left.includes("<#thread-2>") && !left.includes("<#thread-1>"), left);
     await chat.reply("thread-2", "SAY more");
     await until(() => chat.said(2).split("✅").length === 3, "the second answer");
-    assert.match(await chat.pressListed(two!), /Waiting on you: 1/);
+    assert.match(await chat.pressListed(two!), /Open sessions: 1/);
     assert.equal(await chat.pressListed(chat.listButtons[0]!), NOTHING);
   });
 
@@ -94,7 +94,7 @@ describe("what waits on you", { concurrency: 5 }, () => {
     assert.deepEqual(chat.alerts, []);
     set({});
     await until(() => chat.alerts.length === 1, "the reminder");
-    assert.match(chat.alerts[0]!, /^⏳ These have been waiting/);
+    assert.match(chat.alerts[0]!, /^📬 These sessions finished a while ago/);
   });
 
   it("reminds you once, and pings only for a question", async (t) => {
@@ -106,7 +106,7 @@ describe("what waits on you", { concurrency: 5 }, () => {
     assert.equal(chat.alerts.length, 1);
     await chat.choose(1, "Red");
     await until(() => chat.alerts.length === 2, "the reminder about the result");
-    assert.match(chat.alerts[1]!, /^⏳ These have been waiting/);
+    assert.match(chat.alerts[1]!, /^📬 These sessions finished a while ago/);
   });
 
   it("leaves the rest to a regular brief, but still reminds you of a question", async (t) => {
@@ -129,12 +129,37 @@ describe("what waits on you", { concurrency: 5 }, () => {
     assert.match(alerts[0]!, /bbbbbb/);
   });
 
+  it("counts only what can't go on without you as waiting", async (t) => {
+    const dir = mkdtempSync(join(tmpdir(), "cortana-waiting-"));
+    const store = new HubStore(join(dir, "hub.db"));
+    const alerts: string[] = [];
+    const list = new Waiting({ store, pulls: async () => [], alert: async (text) => void alerts.push(text), redact: (text) => text, mayAct: () => true, act: (work) => work(), log: () => {}, everyMs: 20, restMs: 0 });
+    t.after(async () => {
+      await list.close();
+      store.close();
+      rmSync(dir, { recursive: true });
+    });
+    for (const id of ["finish", "failed", "asking"]) store.add({ id, project: "demo", host: "air", prompt: id, title: id, model: "haiku", reasoning: "medium", kind: "light", review_of: null, thread_id: id, status_id: id });
+    store.setState("finish", "done");
+    assert.equal((await list.forBrief()).any, false);
+    assert.match(wordsOf(await list.forBrief()), /^✅ Nothing is waiting on you\.\n\*\*Open sessions: 1\*\*\n✅ \*\*finish\*\*/);
+    store.setState("failed", "failed");
+    store.setQuestion("asking", "q");
+    const brief = await list.forBrief();
+    assert.equal(brief.any, true);
+    assert.match(wordsOf(brief), /^\*\*Waiting on you: 2\*\*\n[^\n]*asking[^]*failed[^]*\n\*\*Open sessions: 1\*\*\n✅ \*\*finish\*\*/);
+    for (const text of [wordsOf(await list.card()), await list.list()]) assert.match(text, /^\*\*Waiting on you: 2\*\*\n❓[^]*⚠️[^]*\n\*\*Open sessions: 1\*\*\n📬/);
+    list.start();
+    await until(() => alerts.length > 0, "the reminder");
+    assert.match(alerts[0]!, /^⏳ These have been waiting[^]*failed[^]*\n📬 These sessions finished[^]*finish/);
+  });
+
   it("asks you about a review, and is done when you leave it at that", async (t) => {
     const { chat } = await setUp(t);
     await chat.command("task", { project: "demo", prompt: "WRITE a.txt" });
     await chat.choose(1, "Review");
     await until(() => chat.cards.some(({ buttons }) => buttons.some(({ label }) => label === "Not now")), "the review");
-    assert.match(await waiting(chat), /Waiting on you: 1/);
+    assert.match(await waiting(chat), /Open sessions: 1/);
     await chat.choose(chat.cards.length, "Not now");
     assert.equal(await waiting(chat), NOTHING);
   });
