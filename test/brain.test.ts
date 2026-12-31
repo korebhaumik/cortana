@@ -292,6 +292,36 @@ describe("Cortana", { concurrency: 4 }, () => {
     assert.match(await ask(chat, "RECALL"), /- The board means paper/);
   });
 
+  it("notices facts you change while it is answering, but not its own changes", async (t) => {
+    const { chat, dir, sessions } = await withBrain(t);
+    const file = join(dir, "memory.md");
+    writeFileSync(file, "- The board means tackle\n- Tea is best\n");
+    await ask(chat, "SAY one");
+    /** Changes something of yours in the middle of an answer that also saves a fact. */
+    const during = async (fact: string, change: () => unknown) => {
+      const answer = ask(chat, `TOOL remember {"fact":"${fact}"}\nSLEEP 1`);
+      await until(() => readFileSync(file, "utf8").includes(fact), "the saved fact");
+      const before = chat.posts.length;
+      await change();
+      assert.equal(chat.posts.length, before); // It is still answering.
+      await answer;
+    };
+
+    let count = sessions().length;
+    await during("Pears are fine", () => chat.command("forget", { fact: "tackle" }));
+    await until(() => sessions().length === count + 1, "the new session");
+    assert.match(readFileSync(join(dir, "brain.summarised"), "utf8"), /Leave them out[^]*:\n- The board means tackle$/);
+    assert.match(await ask(chat, "RECALL"), /# Saved facts\n- Tea is best\n- Pears are fine\n\n/);
+
+    await during("Figs are fine", () => writeFileSync(file, readFileSync(file, "utf8").replace("Tea", "Coffee")));
+    assert.match(await ask(chat, "RECALL"), /# Saved facts\n- Coffee is best\n- Pears are fine\n- Figs are fine\n\n/);
+
+    count = sessions().length;
+    await ask(chat, 'TOOL forget {"fact":"Pears are fine"}\nTOOL remember {"fact":"Plums are fine"}');
+    await ask(chat, "SAY two");
+    assert.equal(sessions().length, count);
+  });
+
   it("starts a clean session after a while, and carries a summary over", async (t) => {
     const { chat, sessions } = await withBrain(t, { turnsPerSession: 2 });
     await ask(chat, "SAY one");

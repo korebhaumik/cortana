@@ -74,6 +74,7 @@ export interface BrainOptions {
 interface Open {
   session: AgentSession;
   key: string;
+  /** The facts it knows: those it was given, and its own changes since. */
   memory: string;
   turns: number;
 }
@@ -202,7 +203,6 @@ export class Brain {
         return await this.#prompt(open, `<now>\n${now()}\n</now>\n\n${words}${note}`, pictures);
       } finally {
         this.#message = undefined;
-        open.memory = this.#options.memory.forPrompt(); // It knows what it saved itself.
       }
     };
     try {
@@ -325,8 +325,20 @@ export class Brain {
     if (opencode && !this.#named(/open\s?code/i)) {
       return "OpenCode runs only when the user names it. Choose another model.";
     }
-    const { tools, liveTools } = this.#options;
-    return callTool(this.#message.live ? { ...tools, ...liveTools } : tools, tool, input);
+    const { tools, liveTools, memory } = this.#options;
+    const before = memory.forPrompt();
+    const answer = callTool(this.#message.live ? { ...tools, ...liveTools } : tools, tool, input);
+    // Facts are saved before the call returns, so nothing of yours can be in between.
+    if (tool === "remember" || tool === "forget") this.#learn(tool, before, memory.forPrompt());
+    return answer;
+  }
+
+  /** Notes only what the session changed itself. What you change meanwhile still calls for a new session. */
+  #learn(tool: "remember" | "forget", before: string, after: string): void {
+    if (!this.#open) return;
+    const [known, old, now] = [this.#open.memory, before, after].map((facts) => facts.split("\n").filter(Boolean)) as [string[], string[], string[]];
+    const facts = tool === "remember" ? [...known, ...now.filter((fact) => !old.includes(fact))] : known.filter((fact) => !old.includes(fact) || now.includes(fact));
+    this.#open.memory = facts.join("\n");
   }
 
   /** Whether the user said something themselves, now or recently, or has it saved. */
