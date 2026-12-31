@@ -5,7 +5,7 @@ import { mkdir, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { AgentCommand, AgentId } from "../agents/commands.ts";
 import { resetOf, usedUp, type UsedUp } from "../agents/limits.ts";
-import { profileFor, reviewProfileFor, type ModelName } from "../agents/profiles.ts";
+import { profileFor, REVIEW_MODELS, reviewProfileFor, type ModelName } from "../agents/profiles.ts";
 import type { Readiness } from "../agents/readiness.ts";
 import type { Answer, Question } from "../agents/questions.ts";
 import { AgentSession, nextText } from "../agents/session.ts";
@@ -13,7 +13,7 @@ import { Steps } from "../agents/steps.ts";
 import { PLAN_AGENTS, type PlanAgent } from "../agents/usage.ts";
 import type { WorkerConfig } from "../config.ts";
 import { clip } from "../hub/text.ts";
-import { isActive, PERSONAL, type AgentUsage, type AnswerMessage, type Cleaned, type FileLink, type FinalState, type Leftover, type Reasoning, type Survey, type TaskEvent, type TaskStart } from "../protocol.ts";
+import { isActive, PERSONAL, type AgentUsage, type AnswerMessage, type Cleaned, type FileLink, type FinalState, type Leftover, type Reasoning, type Survey, type TaskEvent, type TaskMode, type TaskStart } from "../protocol.ts";
 import type { WorkerStore, WorkerTask } from "../store/worker-store.ts";
 import { runSetup } from "./setup.ts";
 import { DESCRIBE, isMerged, openPullRequest, type PullRequest } from "./pull-request.ts";
@@ -45,6 +45,11 @@ const planBrief = (request: string) => `${request}
 You are working unattended, and this is only the planning. You can read files and run commands that change nothing. Anything else is refused, so don't try to build it yet. Look at what is there, then reply with a plan that the user can judge in Discord: what will change and where, the choices you made and why, what could go wrong, and how you will check it. Keep it short and plain, without tables. Put questions that only the user can answer at the end, each with your suggestion. The user may reply several times. Answer, and always end with the whole plan as it now stands. You are told when you have the go-ahead, and nothing else counts as one.`;
 
 const APPROVED = "The user approved your plan, so you can change files now. Carry it out as you last agreed. If you have to do something important differently, say so in your summary.";
+
+const UNPLANNED = "The user ended the planning, so you can change files now. Do what they ask here. Build your plan only if this asks for it.\n\n";
+
+/** Whether it may only plan. */
+const onlyPlans = ({ phase }: WorkerTask) => phase === "plan" || phase === "replan";
 
 const personalBrief = (request: string, asks: keyof typeof HOW_TO_ASK) => `${request}
 
@@ -251,7 +256,7 @@ export class Runner {
     const task = store.get(taskId);
     if (!task) return;
     const notice = (text: string) => emit(taskId, { kind: "notice", text });
-    if (task.phase !== "plan") return notice("There's no plan here that waits for a go-ahead.");
+    if (!onlyPlans(task)) return notice("There's no plan here that waits for a go-ahead.");
     if (this.#runs.has(taskId) || isActive(task.state) || !task.planned) return notice("The plan isn't ready yet. Give the go-ahead once you've seen it.");
     store.approve(taskId);
     store.enqueue(taskId, text.trim() || undefined);
@@ -272,6 +277,27 @@ export class Runner {
           ? "The agent uses it when this task goes on."
           : "The agent uses it from your next message on.";
     emit(taskId, { kind: "notice", text: `🧠 Reasoning is set to ${level}. ${when}`, quiet: true });
+  }
+
+  /** Switches between planning and building. A running agent keeps its mode, since its limits are set when its session opens. */
+  setMode(taskId: string, mode: TaskMode): void {
+    const { store, emit } = this.#options;
+    const task = store.get(taskId);
+    if (!task) return;
+    const notice = (text: string) => emit(taskId, { kind: "notice", text, quiet: true });
+    const plan = mode === "plan";
+    if (plan && !REVIEW_MODELS.some((name) => name === task.model)) return notice(`${task.model} can't be kept from changing files, so it has no plan mode.`);
+    const current: TaskMode = onlyPlans(task) ? "plan" : "agent";
+    if (mode === (task.next_mode ?? current)) return notice(`This task is already in ${mode} mode.`);
+    store.setNextMode(taskId, mode === current ? null : mode);
+    const name = plan ? "📝 Plan mode is on" : "🛠️ Agent mode is on";
+    const then = plan ? "the agent only plans, and changes nothing until you say so" : "the agent can change files";
+    if (mode === current) return notice(`${name}, as before.`);
+    if (this.#runs.has(taskId)) {
+      return notice(`${name} once the agent has finished its current work.${plan ? " Until then it can still change files. To end that now, write \"stop\"." : ""} For what you send after that, ${then}.`);
+    }
+    const when = task.state === "queued" ? "When this task starts" : task.state === "waiting" ? "When this task goes on" : "From your next message on";
+    notice(`${name}. ${when}, ${then}.`);
   }
 
   /** Goes on with a task that a limit stopped, because you don't want to wait or think it can work again. */
@@ -526,17 +552,24 @@ export class Runner {
     }
     const { pending } = store.get(task.id)!;
     store.clearPending(task.id);
+    /** Tells the session that you switched its mode, if it doesn't know yet. */
+    const switched = (request: string) => {
+      if (task.phase === "replan") return planBrief(request);
+      if (task.phase !== "unplan") return undefined;
+      return branch ? brief(branch, UNPLANNED + request, asks) : personalBrief(UNPLANNED + request, asks);
+    };
     if (task.handed_from) {
       const last = requestIn(task.cut_off ?? "");
       const request = last.includes(task.prompt) ? last : [task.prompt, last && `The user's latest message was:\n\n${last}`].filter(Boolean).join("\n\n");
       const all = takeOver(task, [request, pending].filter(Boolean).join("\n\n"));
-      if (task.phase === "plan") return planBrief(all);
+      if (onlyPlans(task)) return planBrief(all);
       return branch ? brief(branch, all, asks) : personalBrief(all, asks);
     }
     // A review that was cut off goes on with the same copy, rather than looking again at what changed.
     if (task.cut_off && task.session_id) {
       store.setCutOff(task.id, null);
-      return [afterLimit(task.cut_off), pending].filter(Boolean).join("\n\n");
+      const all = [afterLimit(task.cut_off), pending].filter(Boolean).join("\n\n");
+      return switched(all) ?? all;
     }
     if (again && reviewed) {
       const moved = await moveReviewTree(task.path!, reviewed);
@@ -547,7 +580,7 @@ export class Runner {
       const all = [APPROVED, pending && `The user added:\n\n${pending}`].filter(Boolean).join("\n\n");
       return branch ? brief(branch, all, asks) : personalBrief(all, asks);
     }
-    if (task.session_id) return pending ?? "Continue.";
+    if (task.session_id) return switched(pending ?? "Continue.") ?? pending ?? "Continue.";
     const request = pending ? `${task.prompt}\n\n${pending}` : task.prompt;
     if (review) return reviewBrief(request, base!, reviewed?.branch);
     if (task.phase === "plan") return planBrief(request);
@@ -556,8 +589,10 @@ export class Runner {
 
   async #execute(taskId: string, run: Run): Promise<void> {
     const { store, config, agents, check, emit } = this.#options;
-    const { model: wanted, review: reviewing, phase } = store.get(taskId)!;
-    const planning = phase === "plan";
+    store.switchMode(taskId);
+    const starting = store.get(taskId)!;
+    const { model: wanted, review: reviewing } = starting;
+    const planning = onlyPlans(starting);
     const readOnly = reviewing !== null || planning;
     let told = planning;
     const profile = profileFor(wanted, config.opencodeModel);
@@ -708,9 +743,9 @@ export class Runner {
   async #setUp(task: WorkerTask, run: Run): Promise<string> {
     const { config, emit } = this.#options;
     const command = Object.hasOwn(config.projects, task.project) ? config.projects[task.project]!.setup : undefined;
-    if (task.phase === "plan") return ""; // It is set up once there is something to build.
+    if (onlyPlans(task)) return ""; // It is set up once there is something to build.
     // A worktree is only set up again if it was removed in between, or if that never got as far as a session.
-    const fresh = this.#fresh.delete(task.id) || task.phase === "build" || (!task.session_id && !task.handed_from);
+    const fresh = this.#fresh.delete(task.id) || ((task.phase === "build" || task.phase === "unplan") && !task.built) || (!task.session_id && !task.handed_from);
     if (!command || !task.branch || !fresh) return ""; // Reviews only look, so they have no branch.
     emit(task.id, { kind: "activity", text: `🔧 Setting up: \`${command.replaceAll("`", "'")}\`` });
     run.setup = new AbortController();

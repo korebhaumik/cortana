@@ -120,7 +120,7 @@ Sonnet and OpenCode run only when you name them.
 | `/delete [task]` | Deletes archived threads for good, after asking you: several IDs, or without one every thread archived with `/archive`. The bot needs the **Manage Threads** permission for this. |
 | `/cleanup` | Shows what finished tasks left on each Mac, and removes what you choose |
 | `/steer message` | In a task's thread, reaches the agent or reviewer at work there now, without queueing. The same as starting a message with `!`. |
-| `/mode reasoning` | In a task's thread, changes how hard its agent thinks: `low`, `medium` or `high`. |
+| `/mode [reasoning] [plan]` | In a task's thread, changes how hard its agent thinks, and turns plan mode on or off |
 | `/stop [task]` | Stops a task, or removes it from the queue. Inside its thread, no ID is needed. |
 
 **Deleting threads.** `/delete` removes the thread, its post in Cortana's channel and what Cortana knows about the task. Discord can't bring them back. Branches, pull requests and worktrees stay, but you can't go on with the task. Threads that Discord archived by itself only count once you use `/archive`. If you invited the bot before this existed, turn on **Manage Threads** for its role under Server Settings → Roles.
@@ -225,6 +225,13 @@ It runs once per task, not for reviews, and counts towards the task's time limit
 **Plans.** For heavy work, the agent first says in the thread what it is going to do, and then goes ahead without waiting. Write in the thread if you want something else.
 
 To agree on a plan before anything changes, say so, such as "plan the new search first, don't build it yet", or set `plan` in `/task`. The agent then reads the code and replies with a plan. Ask questions and change it in the thread as often as you like. It starts building when you press **Build it**, write "go ahead", or tell Cortana to go ahead. Until then it can't change files, for the same reason as a reviewer below, so Helium and OpenCode can't plan first. The project's setup command also waits until then.
+
+**Plan mode.** To plan the next step of a task that already runs or is done, write "switch to plan mode" in its thread, or use `/mode` with `plan` on. The conversation, the branch and the work so far stay.
+
+- It starts with your next message, which gets a plan instead of changes. **Build it** and "go ahead" then work as above.
+- Work that is already running finishes first, and can still change files until then. Write "stop" to end it.
+- "Switch to agent mode" ends the planning without building the plan. From your next message on, the agent can change files again.
+- As with the reasoning, write nothing else in that message. Helium and OpenCode have no plan mode.
 
 **Chains.** To line up work that builds on other work, tell Cortana the steps, such as "when that's done, build the settings page on top of it", or give `/task` an ID in `after`. It works for project tasks, general work and research, in any mix.
 

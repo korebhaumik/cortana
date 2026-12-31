@@ -3,7 +3,7 @@ import { MODEL_NAMES, profileFor, REVIEW_MODELS } from "../agents/profiles.ts";
 import { daysLeft, signInCommand } from "../agents/readiness.ts";
 import { updateCommand, type AdapterVersions } from "../agents/updates.ts";
 import { branchName } from "../branch-name.ts";
-import { isActive, PERSONAL, PROTOCOL, REASONING, type AnswerMessage, type Condition, type FileLink, type FinalState, type Hello, type JoinReply, type JoinRequest, type Leftover, type Reasoning, type Survey, type TaskEvent, type TaskStart } from "../protocol.ts";
+import { isActive, PERSONAL, PROTOCOL, REASONING, type AnswerMessage, type Condition, type FileLink, type FinalState, type Hello, type JoinReply, type JoinRequest, type Leftover, type Reasoning, type Survey, type TaskEvent, type TaskMode, type TaskStart } from "../protocol.ts";
 import { HubStore, threadOf, type HubTask, type TaskKind } from "../store/hub-store.ts";
 import { BrainStore } from "../store/brain-store.ts";
 import { ChainStore, type Link, type NextWork } from "../store/chain-store.ts";
@@ -441,11 +441,13 @@ export class Hub {
       }
       case "mode": {
         const here = this.#store.byThread(command.channelId);
-        const level = REASONING.find((each) => each === command.options.reasoning);
-        if (!here || !level) return "Use this in a task's thread, with the reasoning you want.";
+        const { reasoning, plan } = command.options;
+        const level = REASONING.find((each) => each === reasoning);
+        const mode = plan === "true" ? "plan" : plan === "false" ? "agent" : undefined;
+        if (!here || !(level || mode)) return "Use this in a task's thread, with the reasoning you want, or with plan mode on or off.";
         if (this.#deleting.has(threadTask(here))) return BEING_DELETED;
         this.#store.setArchived(threadTask(here), false);
-        return this.#setReasoning(here, level) ? "The answer is in this thread." : `${plain(here.host)} isn't connected, so nothing changed. Try again when it's back.`;
+        return this.#change(here, { level, mode }) ? "The answer is in this thread." : `${plain(here.host)} isn't connected, so nothing changed. Try again when it's back.`;
       }
       case "stop":
         return this.#stop(command);
@@ -573,7 +575,7 @@ export class Hub {
     if (this.#deleting.has(author.id)) return BEING_DELETED;
     if (author.project === PERSONAL) return "That task ran in the personal space, which has no branches, so there is nothing to review.";
     if (!author.branch) return "That task has no branch to review yet.";
-    if (author.planning) return "That task is only a plan so far, so there is nothing to review yet.";
+    if (author.planning && !author.commits) return "That task is only a plan so far, so there is nothing to review yet.";
     if (isActive(author.state)) return `\`${author.id}\` is still ${author.state}. Review it once it's done.`;
     if (this.#store.reviewsOf(author.id).length) return "A review of that task is already under way.";
     // A second opinion should come from a different model than the author.
@@ -754,7 +756,7 @@ export class Hub {
   #offerBuild(task: HubTask): void {
     this.#offer(
       task,
-      "Nothing is changed yet. Write here to change the plan or ask about it, as often as you like. When it's right, press **Build it** or write \"go ahead\".",
+      "Nothing changes until you say so. Write here to change the plan or ask about it, as often as you like. When it's right, press **Build it** or write \"go ahead\".",
       [BUILD],
       true,
     );
@@ -1614,27 +1616,28 @@ export class Hub {
   }
 
   /** Changes the thread's own task, also while a review of it runs. False if its Mac isn't connected. */
-  #setReasoning(task: HubTask, level: Reasoning): boolean {
-    return this.#link.send(task.host, { type: "reasoning", taskId: threadTask(task), level });
+  #change(task: HubTask, { level, mode }: { level?: Reasoning | undefined; mode?: TaskMode | undefined }): boolean {
+    const taskId = threadTask(task);
+    return (!level || this.#link.send(task.host, { type: "reasoning", taskId, level })) && (!mode || this.#link.send(task.host, { type: "mode", taskId, mode }));
   }
 
-  /** Changes the reasoning if you wrote nothing but that, since no agent can do it itself. False if the message is for the agent. */
-  #reasoningIfAsked(task: HubTask, text: string): boolean {
+  /** Changes the reasoning or the mode if you wrote nothing but that, since no agent can do it itself. False if the message is for the agent. */
+  #changeIfAsked(task: HubTask, text: string): boolean {
     if (task.question) return false; // It may be the answer to the question.
-    const asked = reasoningIn(text);
+    const asked: { level?: Reasoning; mode?: TaskMode; model?: string } | undefined = reasoningIn(text) ?? modeIn(text);
     if (!asked) return false;
     const own = this.#store.get(threadTask(task)) ?? task;
     if (asked.model && asked.model !== "opencode" && !own.model.split(/[^a-z]+/i).includes(asked.model)) {
       this.#relay.say(own, `This thread runs on ${own.model}, not ${asked.model}, so I changed nothing. Leave out the model to change it here.`);
-    } else if (!this.#setReasoning(own, asked.level)) {
-      this.#relay.say(own, `${own.host} isn't connected, so the reasoning didn't change. Send it again later.`);
+    } else if (!this.#change(own, asked)) {
+      this.#relay.say(own, `${own.host} isn't connected, so nothing changed. Send it again later.`);
     }
     return true;
   }
 
   /** Gives a task's agent what you said to it, or builds its plan if that was a go-ahead. */
   #passOn(task: HubTask, text: string, files: FileLink[], urgent = false): void {
-    if (!files.length && this.#reasoningIfAsked(task, text)) return;
+    if (!files.length && this.#changeIfAsked(task, text)) return;
     if (planReady(task) && !files.length && GO_AHEAD.test(text)) {
       if (!this.#build(task)) this.#relay.say(task, `${task.host} isn't connected, so it can't start yet. Say it again later.`);
       return;
@@ -1908,15 +1911,32 @@ const HERE = `(?:for|in) (?:this|the) (?:session|thread|task|chat|conversation)|
 const LEVEL = `(${REASONING.join("|")})`;
 const NAMED = `(?:(?:the|your|its|this (?:session|thread|task)'?s?) )?(?:(${MODEL_NAMES.join("|")})(?:'s)? )?`;
 const THINKING = `(?:reasoning|thinking)(?: (?:effort|level|mode))?`;
+const BEFORE = `^(?:(?:ok|okay|hey|please|now|can you|could you|${HERE}) )*`;
+const AFTER = `(?: (?:${HERE}|please|now|thanks))*$`;
 const SET_REASONING = new RegExp(
-  `^(?:(?:ok|okay|hey|please|now|can you|could you|${HERE}) )*(?:(?:set|change|switch|turn|raise|lower|increase|reduce|bump|put) (?:up |down )?${NAMED}${THINKING}(?: (?:${HERE}))? to ${LEVEL}|(?:use|set|switch to|change to) ${LEVEL} ${THINKING})(?: (?:${HERE}|please|now|thanks))*$`,
+  `${BEFORE}(?:(?:set|change|switch|turn|raise|lower|increase|reduce|bump|put) (?:up |down )?${NAMED}${THINKING}(?: (?:${HERE}))? to ${LEVEL}|(?:use|set|switch to|change to) ${LEVEL} ${THINKING})${AFTER}`,
   "i",
 );
 
+/** The same for plan mode and agent mode. */
+const WHAT = `(?:(?:it|(?:the|this|your) (?:session|thread|task|chat|conversation|agent|mode)|(${MODEL_NAMES.join("|")})) )?`;
+const SET_MODE = new RegExp(
+  `${BEFORE}(?:(?:(?:set|change|switch|put|turn|move|go|use|enter) ${WHAT}(?:back )?(?:(?:to|into) )?)?(plan|planning|agent) mode|(?:set|change|switch) (?:the|your) (?:session )?mode (?:back )?to (plan|agent)|(?:turn|switch) (on|off) plan mode|(?:turn|switch) plan mode (on|off)|(exit|leave|end) plan mode)${AFTER}`,
+  "i",
+);
+
+const plainWords = (text: string) => text.replace(/[\s,.!?*`]+/g, " ").replaceAll("’", "'").trim();
+
+/** The mode you asked for, and the model if you named one. */
+export function modeIn(text: string): { mode: TaskMode; model?: string } | undefined {
+  const [, model, ...asked] = SET_MODE.exec(plainWords(text).replace(/\b(plan|agent)-mode\b/i, "$1 mode")) ?? [];
+  const word = asked.find(Boolean)?.toLowerCase();
+  return word ? { mode: ["plan", "planning", "on"].includes(word) ? "plan" : "agent", ...(model ? { model: model.toLowerCase() } : {}) } : undefined;
+}
+
 /** The level you asked for, and the model if you named one. */
 export function reasoningIn(text: string): { level: Reasoning; model?: string } | undefined {
-  const words = text.replace(/[\s,.!?*`]+/g, " ").replaceAll("’", "'").trim();
-  const [, model, to, plainly] = SET_REASONING.exec(words) ?? [];
+  const [, model, to, plainly] = SET_REASONING.exec(plainWords(text)) ?? [];
   const level = REASONING.find((each) => each === (to ?? plainly)?.toLowerCase());
   return level && { level, ...(model ? { model: model.toLowerCase() } : {}) };
 }

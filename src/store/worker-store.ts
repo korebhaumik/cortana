@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { ModelName } from "../agents/profiles.ts";
-import { taskEvent, type Hello, type TaskEvent, type TaskStart, type TaskState } from "../protocol.ts";
+import { taskEvent, type Hello, type TaskEvent, type TaskMode, type TaskStart, type TaskState } from "../protocol.ts";
 import { openDatabase } from "./database.ts";
 
 export interface WorkerTask {
@@ -32,8 +32,15 @@ export interface WorkerTask {
   handed_from: string | null;
   /** The commit its worktree was at when that was removed. */
   removed_at: string | null;
-  /** Whether it only plans for now, or has your go-ahead and is about to build. */
-  phase: "plan" | "build" | null;
+  /**
+   * Whether it only plans for now, or has your go-ahead and is about to build. "replan" and "unplan"
+   * mean that you switched the mode, and its session hasn't been told yet.
+   */
+  phase: "plan" | "build" | "replan" | "unplan" | null;
+  /** The mode you switched to, which counts from its next run on. */
+  next_mode: TaskMode | null;
+  /** Whether it already did more than plan, so its worktree has been set up. */
+  built: number;
   /** The latest plan, for a model that takes over. */
   planned: string | null;
   /** The earlier task it was asked to build on. */
@@ -71,6 +78,8 @@ export class WorkerStore {
       ["tasks", "planned", "TEXT"],
       ["tasks", "follows", "TEXT"],
       ["tasks", "stands_on", "TEXT"],
+      ["tasks", "next_mode", "TEXT"],
+      ["tasks", "built", "INTEGER NOT NULL DEFAULT 0"],
     ]);
   }
 
@@ -125,7 +134,7 @@ export class WorkerStore {
   }
 
   approve(id: string): void {
-    this.#db.prepare("UPDATE tasks SET phase = 'build', cut_off = NULL WHERE id = ?").run(id);
+    this.#db.prepare("UPDATE tasks SET phase = 'build', next_mode = NULL, cut_off = NULL WHERE id = ?").run(id);
   }
 
   /** What the hub is told on connecting. */
@@ -193,6 +202,23 @@ export class WorkerStore {
     this.#db.prepare("UPDATE tasks SET reasoning = ? WHERE id = ?").run(level, id);
   }
 
+  setNextMode(id: string, mode: TaskMode | null): void {
+    this.#db.prepare("UPDATE tasks SET next_mode = ? WHERE id = ?").run(mode, id);
+  }
+
+  /** Applies a switch of the mode. Only for a run that starts, since a running one must keep its limits. */
+  switchMode(id: string): void {
+    this.#db
+      .prepare(
+        `UPDATE tasks SET next_mode = NULL,
+          built = CASE WHEN next_mode = 'plan' AND phase IS NULL AND path IS NOT NULL THEN 1 ELSE built END,
+          planned = CASE WHEN next_mode = 'plan' THEN NULL ELSE planned END,
+          phase = CASE WHEN next_mode = 'plan' THEN iif(session_id IS NULL, 'plan', 'replan') ELSE iif(session_id IS NULL, NULL, 'unplan') END
+        WHERE id = ? AND next_mode IS NOT NULL`,
+      )
+      .run(id);
+  }
+
   /** Another model goes on, in a session of its own. */
   handOver(id: string, model: ModelName): void {
     this.#db.prepare("UPDATE tasks SET handed_from = model, model = ?, session_id = NULL WHERE id = ?").run(model, id);
@@ -200,7 +226,7 @@ export class WorkerStore {
 
   /** From now on the session knows what was cut off, handed over or approved. */
   setSession(id: string, sessionId: string): void {
-    this.#db.prepare("UPDATE tasks SET session_id = ?, cut_off = NULL, handed_from = NULL, phase = nullif(phase, 'build') WHERE id = ?").run(sessionId, id);
+    this.#db.prepare("UPDATE tasks SET session_id = ?, cut_off = NULL, handed_from = NULL, phase = CASE WHEN phase IN ('plan', 'replan') THEN 'plan' END WHERE id = ?").run(sessionId, id);
   }
 
   setPullRequest(id: string, pr: { url: string; body?: string | undefined }): void {
