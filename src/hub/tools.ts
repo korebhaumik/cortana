@@ -102,6 +102,10 @@ export const TOOLS = {
     description: "For when the user wants to think out loud in the voice channel. While notes are taken, what they say there isn't answered or acted on. It arrives as one message once they are done.",
     input: z.object({ action: z.enum(["start", "finish", "drop"]).describe("finish when they say that they are done, drop to throw the notes away") }),
   },
+  talk_to_task: {
+    description: "In the voice channel, puts the user through to a task's agent. What they say then goes straight to it, until they say \"back to Cortana\". Only when the user asks to talk to it directly; use message_task to pass on a single thing.",
+    input: z.object({ task: taskId.optional().describe("The task's 6-character ID. Leave out to have the user talk to you again") }),
+  },
   leave_voice: { description: "Leaves the voice channel and stops listening.", input: z.object({}) },
   remember: {
     description: "Saves one lasting fact.",

@@ -168,6 +168,13 @@ Things can repeat hourly, daily, on weekdays, weekly or monthly, in the local ti
 - **With other people there,** say "Cortana" in the sentence you start with. After that, everything you say counts as a note until you're done. What the others say still isn't heard.
 - Each note is shown in Cortana's channel, so nothing is lost if the hub restarts, but you have to ask again.
 
+**Talking to one task.** In a voice channel, say "put me through to the dark mode task". From then on, what you say goes straight to that agent, word for word, and shows up in the task's thread with 🎙️. Its answers appear there too, as usual.
+
+- **Keep talking while it connects.** Cortana needs a few seconds to find the task, and what you say meanwhile still reaches the agent.
+- **"Back to Cortana"** brings you back at once. You can go on in the same breath, such as "back to Cortana, what's running?". "Put me through to ..." takes you to another task.
+- **It works like writing in the thread,** so a finished task carries on, and "go ahead" starts a plan. Everything until you come back is for the agent, including "done" and "leave the voice channel".
+- **With other people there,** only sentences with "Cortana" in them are passed on.
+
 **Pictures and files.** Cortana can see pictures you send, so you can ask about a screenshot directly. Of a recording you attach, such as an `.mp3` or `.m4a`, it gets the words. For other files it only sees the name, and an agent has to open them. You can also refer to a file from an earlier message, such as "send that screenshot to the to-do task".
 
 ### In a task's thread
