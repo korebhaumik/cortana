@@ -1,7 +1,11 @@
 import { z } from "zod";
 import { MODEL_NAMES } from "./agents/profiles.ts";
 
-export const PROTOCOL = 12;
+export const PROTOCOL = 13;
+
+/** The reasoning levels you can choose. Not every model offers each of them. */
+export const REASONING = ["low", "medium", "high"] as const;
+export type Reasoning = (typeof REASONING)[number];
 
 /** Every Mac has this space for work that belongs to no project. It is a plain folder, so there are no branches. */
 export const PERSONAL = "personal";
@@ -114,6 +118,8 @@ export const toWorker = z.discriminatedUnion("type", [
   z.object({ type: z.literal("retry"), taskId: z.string() }),
   /** The same, but another model takes over the work. */
   z.object({ type: z.literal("handover"), taskId: z.string(), model: z.enum(MODEL_NAMES) }),
+  /** How hard the agent thinks from its next run on. The conversation stays the same. */
+  z.object({ type: z.literal("reasoning"), taskId: z.string(), level: z.enum(REASONING) }),
   z.object({ type: z.literal("ack"), taskId: z.string(), seq: z.number() }),
   /** Asks how much of each agent's plan is used. */
   z.object({ type: z.literal("usage"), id: z.string() }),

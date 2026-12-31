@@ -120,6 +120,7 @@ Sonnet and OpenCode run only when you name them.
 | `/delete [task]` | Deletes archived threads for good, after asking you: several IDs, or without one every thread archived with `/archive`. The bot needs the **Manage Threads** permission for this. |
 | `/cleanup` | Shows what finished tasks left on each Mac, and removes what you choose |
 | `/steer message` | In a task's thread, reaches the agent or reviewer at work there now, without queueing. The same as starting a message with `!`. |
+| `/mode reasoning` | In a task's thread, changes how hard its agent thinks: `low`, `medium` or `high`. |
 | `/stop [task]` | Stops a task, or removes it from the queue. Inside its thread, no ID is needed. |
 
 **Deleting threads.** `/delete` removes the thread, its post in Cortana's channel and what Cortana knows about the task. Discord can't bring them back. Branches, pull requests and worktrees stay, but you can't go on with the task. Threads that Discord archived by itself only count once you use `/archive`. If you invited the bot before this existed, turn on **Manage Threads** for its role under Server Settings → Roles.
@@ -213,6 +214,13 @@ It runs once per task, not for reviews, and counts towards the task's time limit
 - **Helium and OpenCode are interrupted,** and go on with your message in the same session.
 - **A queued task moves to the front of the queue.** It doesn't interrupt work in other threads.
 - **To stop, just write it,** such as "stop" or "stop the review now". This needs no `!`, but only works if the message says nothing else. In a voice message it goes to the agent instead, because it may have been misheard.
+
+**Reasoning.** To change how hard a task's agent thinks, write that in its thread, such as "set the reasoning to high", or use `/mode`. The conversation and the branch stay the same.
+
+- It applies from the next message on. Work that is already running finishes at its old level, and a queued task starts with the new one.
+- As a message, it only works if you write nothing else. Otherwise the agent gets it, and no agent can change its own reasoning.
+- It is for the task itself, not for a review in its thread. To change the model, start a new task.
+- If the model doesn't have that level, the thread says what it uses instead.
 
 **Plans.** For heavy work, the agent first says in the thread what it is going to do, and then goes ahead without waiting. Write in the thread if you want something else.
 

@@ -13,7 +13,7 @@ import { Steps } from "../agents/steps.ts";
 import { PLAN_AGENTS, type PlanAgent } from "../agents/usage.ts";
 import type { WorkerConfig } from "../config.ts";
 import { clip } from "../hub/text.ts";
-import { isActive, PERSONAL, type AgentUsage, type AnswerMessage, type Cleaned, type FileLink, type FinalState, type Leftover, type Survey, type TaskEvent, type TaskStart } from "../protocol.ts";
+import { isActive, PERSONAL, type AgentUsage, type AnswerMessage, type Cleaned, type FileLink, type FinalState, type Leftover, type Reasoning, type Survey, type TaskEvent, type TaskStart } from "../protocol.ts";
 import type { WorkerStore, WorkerTask } from "../store/worker-store.ts";
 import { runSetup } from "./setup.ts";
 import { DESCRIBE, isMerged, openPullRequest, type PullRequest } from "./pull-request.ts";
@@ -256,6 +256,22 @@ export class Runner {
     store.approve(taskId);
     store.enqueue(taskId, text.trim() || undefined);
     this.#queued(taskId);
+  }
+
+  /** Changes how hard the agent thinks. Each run applies this when it opens the session, so a running one keeps what it has. */
+  setReasoning(taskId: string, level: Reasoning): void {
+    const { store, emit } = this.#options;
+    const task = store.get(taskId);
+    if (!task) return;
+    store.setReasoning(taskId, level);
+    const when = this.#runs.has(taskId)
+      ? "The agent finishes its current work as it is, and uses this for what you send after that."
+      : task.state === "queued"
+        ? "The agent uses it when this task starts."
+        : task.state === "waiting"
+          ? "The agent uses it when this task goes on."
+          : "The agent uses it from your next message on.";
+    emit(taskId, { kind: "notice", text: `🧠 Reasoning is set to ${level}. ${when}`, quiet: true });
   }
 
   /** Goes on with a task that a limit stopped, because you don't want to wait or think it can work again. */

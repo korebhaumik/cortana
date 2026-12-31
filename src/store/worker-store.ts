@@ -189,6 +189,10 @@ export class WorkerStore {
     this.#db.prepare("UPDATE tasks SET base = ? WHERE id = ?").run(base, id);
   }
 
+  setReasoning(id: string, level: string): void {
+    this.#db.prepare("UPDATE tasks SET reasoning = ? WHERE id = ?").run(level, id);
+  }
+
   /** Another model goes on, in a session of its own. */
   handOver(id: string, model: ModelName): void {
     this.#db.prepare("UPDATE tasks SET handed_from = model, model = ?, session_id = NULL WHERE id = ?").run(model, id);

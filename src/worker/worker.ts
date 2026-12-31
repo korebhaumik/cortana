@@ -258,6 +258,9 @@ export class Worker {
       case "handover":
         this.#runner.handOver(message.taskId, message.model);
         break;
+      case "reasoning":
+        this.#runner.setReasoning(message.taskId, message.level);
+        break;
       case "build":
         this.#runner.build(message.taskId, message.text ?? "");
         break;

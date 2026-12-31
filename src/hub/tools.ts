@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { MODEL_NAMES } from "../agents/profiles.ts";
-import { PERSONAL } from "../protocol.ts";
+import { PERSONAL, REASONING } from "../protocol.ts";
 import { MAX_FACT_LENGTH } from "./memory.ts";
 import { REPEATS } from "./times.ts";
 
@@ -22,7 +22,7 @@ export const TOOLS = {
       prompt: z.string().describe("Everything the agent needs. It sees nothing else of this conversation."),
       kind: z.enum(["light", "heavy", "review"]),
       model: z.enum(MODEL_NAMES),
-      reasoning: z.enum(["low", "medium", "high"]),
+      reasoning: z.enum(REASONING),
       review_of: z.string().optional().describe("For a review of a task's work: that task's ID"),
       branch: z.string().optional().describe("For a review of a branch that isn't from a task here"),
       plan: z.boolean().optional().describe("True only if the user asks to see or agree on a plan before anything is built. The agent then changes nothing until build_plan"),
