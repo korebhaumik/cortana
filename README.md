@@ -2,6 +2,8 @@
 
 Tell a private Discord bot what you want, and it hands the work to the right coding agent on one of your Macs. Each task runs in its own git worktree, on its own branch.
 
+<picture><img src="docs/media/cortana-demo.webp" alt="Animated demo: Cortana takes a request in Discord, hands it to a coding agent, asks a question and merges the result"></picture>
+
 - **Agents:** Claude Code, Codex, Antigravity and OpenCode, through plain messages or slash commands.
 - **Results:** reviews, an agent's questions, files, diffs and draft pull requests, all in the task's thread. Merge from Discord when you're happy with it.
 - **While you're away:** reminders, web research and nightly tasks, with an alerts channel for what comes later.
