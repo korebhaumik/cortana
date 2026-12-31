@@ -20,7 +20,7 @@ import {
 import { MODEL_NAMES } from "../agents/profiles.ts";
 import type { DiscordPlace } from "../config.ts";
 import { BRAIN_MODELS } from "./brain.ts";
-import { LONG_ANSWER, NotAllowed, type BinaryFile, type ButtonPress, type Call, type CallEvents, type Chat, type Room, type Command, type Message, type Said, type TextFile } from "./chat.ts";
+import { DISMISS, LONG_ANSWER, NotAllowed, type BinaryFile, type ButtonPress, type Call, type CallEvents, type Chat, type Room, type Command, type Message, type Said, type TextFile } from "./chat.ts";
 import { findVoice, joinCall, watchArrivals } from "./discord-voice.ts";
 import { DISCORD_LIMIT, clip, split } from "./text.ts";
 
@@ -142,7 +142,8 @@ export class DiscordChat implements Chat {
     this.#client.on(Events.InteractionCreate, (interaction) => {
       if (!interaction.isButton()) return;
       const { customId: id, message, user, guildId } = interaction;
-      void this.#answer(interaction, () => handler({ id, messageId: message.id, userId: user.id, guildId }));
+      const press = () => handler({ id, messageId: message.id, userId: user.id, guildId });
+      void (id === DISMISS ? this.#dismiss(interaction, press) : this.#answer(interaction, press));
     });
   }
 
@@ -223,6 +224,12 @@ export class DiscordChat implements Chat {
     );
   }
 
+  async deletePost(messageId: string): Promise<void> {
+    await (await this.#channel()).messages.delete(messageId).catch((error: { code?: unknown }) => {
+      if (error.code !== RESTJSONErrorCodes.UnknownMessage) throw error;
+    });
+  }
+
   async archive(threadId: string): Promise<boolean> {
     try {
       await (await this.#thread(threadId)).setArchived(true);
@@ -270,7 +277,7 @@ export class DiscordChat implements Chat {
 
   async sendCard(text: string, buttons: { id: string; label: string }[], threadId?: string, notify = false): Promise<string> {
     const all = buttons.map(({ id, label }, n) =>
-      new ButtonBuilder().setCustomId(id).setLabel(clip(label, 80)).setStyle(n ? ButtonStyle.Secondary : ButtonStyle.Primary),
+      new ButtonBuilder().setCustomId(id).setLabel(clip(label, 80)).setStyle(n || id === DISMISS ? ButtonStyle.Secondary : ButtonStyle.Primary),
     );
     // Discord takes 5 rows of 5.
     const components = Array.from({ length: Math.min(5, Math.ceil(all.length / 5)) }, (_, row) =>
@@ -286,6 +293,18 @@ export class DiscordChat implements Chat {
   async closeCard(messageId: string, text: string, threadId?: string): Promise<void> {
     const place = threadId ? await this.#thread(threadId) : await this.#channel();
     await place.messages.edit(messageId, { content: clip(text, DISCORD_LIMIT), components: [] });
+  }
+
+  /** Says nothing if it works, or you would have an answer to dismiss instead. */
+  async #dismiss(interaction: ButtonInteraction, handler: () => Promise<string>): Promise<void> {
+    try {
+      await interaction.deferUpdate();
+      const problem = await handler();
+      if (problem) await interaction.followUp({ content: problem, flags: MessageFlags.Ephemeral });
+    } catch (error) {
+      this.#log(`could not dismiss a notice: ${nameOf(error)}`);
+      await interaction.followUp({ content: "I couldn't remove that. Try again.", flags: MessageFlags.Ephemeral }).catch(() => {});
+    }
   }
 
   async #answer(

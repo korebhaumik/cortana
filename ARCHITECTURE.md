@@ -31,6 +31,7 @@ Discord ── hub ──────── WebSocket ──┬── worker (th
 | `src/hub/chat.ts`, `discord.ts` | What the hub needs from a chat, and Discord's version of it |
 | `src/hub/voice.ts`, `names.ts`, `transcribe.swift` | Turns recordings into text, with the speech model of macOS |
 | `src/hub/listener.ts`, `spoken.ts`, `discord-voice.ts`, `speech.ts` | Listening in a voice channel: what is passed on, phrases it knows, the connection, and cutting speech into sentences |
+| `src/hub/notices.ts` | Messages that you can dismiss, or that go away by themselves |
 | `src/hub/scheduler.ts`, `times.ts`, `research.ts`, `brief.ts` | What happens later: reminders, research, tasks and briefs |
 | `src/hub/waiting.ts` | What needs you: questions, plans, failed tasks, pull requests and finished work |
 | `src/hub/relay.ts`, `cards.ts` | Task progress and answers in threads, and questions with buttons |

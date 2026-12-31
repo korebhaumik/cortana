@@ -1,5 +1,5 @@
 import type { Heard } from "./brain.ts";
-import type { Call, Chat } from "./chat.ts";
+import { YOU_LEFT, type Call, type Chat } from "./chat.ts";
 import { calls, comesBack, finishes, mutes, startsNotes, switchesTask } from "./spoken.ts";
 import { clip, plain } from "./text.ts";
 import { NoWords, type Recording, type Transcribe } from "./voice.ts";
@@ -13,6 +13,8 @@ export interface ListenerOptions {
   /** Tells a task's agent what you said, and shows it in the thread. Returns why, if you can't talk to it any more. */
   tell(taskId: string, text: string): string | undefined;
   post(text: string): Promise<void>;
+  /** Posts something you can dismiss. If it is passing, it also goes away by itself. */
+  notice(text: string, passing: boolean): Promise<void>;
   redact(text: string): string;
   mayAct(): boolean;
   log(line: string): void;
@@ -121,7 +123,7 @@ export class Listener {
   }
 
   async join(wanted?: string): Promise<string> {
-    const { chat, transcribe, post, mayAct, log } = this.#options;
+    const { chat, transcribe, notice, mayAct } = this.#options;
     if (!transcribe) return "I can't listen on this Mac.";
     if (this.#joining) return "I'm already joining a voice channel.";
     this.#joining = true;
@@ -147,7 +149,7 @@ export class Listener {
             this.#muted = false;
             if (this.#options.mayAct()) this.finishNotes();
           });
-          if (why && channel && mayAct()) post(`👋 I left **${plain(channel)}**, because ${why}.`).catch(() => log("could not say that I left a voice channel"));
+          if (why && channel && mayAct()) void notice(`👋 I left **${plain(channel)}**, because ${why}.`, why === YOU_LEFT);
         },
       });
       if ("problem" in call) return call.problem;

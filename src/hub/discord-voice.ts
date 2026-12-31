@@ -1,6 +1,6 @@
 import { entersState, EndBehaviorType, joinVoiceChannel, VoiceConnectionStatus } from "@discordjs/voice";
 import { ChannelType, Events, type Client, type Guild, type VoiceState } from "discord.js";
-import type { Call, CallEvents, Room } from "./chat.ts";
+import { YOU_LEFT, type Call, type CallEvents, type Room } from "./chat.ts";
 import { oggFile, Sentences } from "./speech.ts";
 
 const CONNECT_MS = 20_000;
@@ -64,7 +64,7 @@ export class Attendance {
     const left = this.#yours === this.#here && channel !== this.#here;
     this.#yours = channel;
     if (channel === this.#here) this.stop();
-    else if (left) this.#wait(this.#leaveMs, "you left");
+    else if (left) this.#wait(this.#leaveMs, YOU_LEFT);
   }
 
   /** Someone dragged Cortana to this channel. */

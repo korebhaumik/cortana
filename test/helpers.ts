@@ -70,6 +70,11 @@ export class FakeChat implements Chat {
   async closeCard(messageId: string, text: string, thread?: string) {
     this.cards[Number(messageId.slice(5)) - 1] = { text, buttons: [], thread };
   }
+  /** Cards that were deleted, by number. */
+  dismissed: number[] = [];
+  async deletePost(messageId: string) {
+    this.dismissed.push(Number(messageId.slice(5)));
+  }
   /** Presses a button on the nth card, as it looked when it was posted. */
   press(n: number, id: string, from: Partial<ButtonPress> = {}) {
     return this.#button({ id, messageId: `card-${n}`, userId: "owner", guildId: "guild", ...from });
