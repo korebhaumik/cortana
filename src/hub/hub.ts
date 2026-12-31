@@ -17,6 +17,7 @@ import { chooseHost, findHost, type HostView } from "./choose-host.ts";
 import { Enrolment } from "./enrolment.ts";
 import { Listener } from "./listener.ts";
 import { MAX_FACTS, Memory } from "./memory.ts";
+import { spoken } from "./names.ts";
 import { moment, planReady, Relay } from "./relay.ts";
 import { researcher } from "./research.ts";
 import { Scheduler } from "./scheduler.ts";
@@ -171,7 +172,7 @@ export class Hub {
     });
     this.#listener = new Listener({
       chat: options.chat,
-      transcribe: options.transcribe && (async (speech) => clip(await options.transcribe!(speech), MAX_TRANSCRIPT)),
+      transcribe: options.transcribe && (async (speech) => clip(await options.transcribe!(speech, this.#names()), MAX_TRANSCRIPT)),
       hear: async (message) => this.#brain?.hear(message),
       tell: (id, text) => this.#sayTo(id, text),
       post: (text) => this.#post(text),
@@ -1266,6 +1267,14 @@ export class Hub {
   }
 
   /** What Cortana is shown with every message, so it never relies on an old picture. */
+  /** What you may well say and macOS doesn't know. */
+  #names(): string[] {
+    const hosts = this.#hostViews();
+    // A branch says what its task is about, as in feat/dark-mode.
+    const tasks = this.#store.recent(12).flatMap(({ branch }) => (branch ? [spoken(branch.slice(branch.indexOf("/") + 1))] : []));
+    return [...new Set(["Cortana", ...MODEL_NAMES, ...hosts.flatMap(({ name, projects }) => [name, ...projects]), ...tasks])].slice(0, 100);
+  }
+
   /** The voice channel that Cortana follows you into. */
   get #autoJoin(): Room | undefined {
     const saved = this.#store.setting("auto join");
@@ -1480,7 +1489,7 @@ export class Hub {
     if (!transcribe || !recordings.length) return { text, files };
     if (voice) {
       try {
-        const said = clip(await transcribe(recordings[0]!), MAX_TRANSCRIPT);
+        const said = clip(await transcribe(recordings[0]!, this.#names()), MAX_TRANSCRIPT);
         // An agent acts on this without asking, so you should see what was understood.
         if (this.#mayAct()) {
           await say(`🎙️ I heard: ${plain(clip(redactor(secrets)(said), 1500))}`).catch(() => log("could not show what a voice message said"));

@@ -29,7 +29,7 @@ Discord ── hub ──────── WebSocket ──┬── worker (th
 | `src/hub/hub.ts` | The core of the hub: commands, tasks, hosts, buttons |
 | `src/hub/brain.ts`, `instructions.ts`, `tools.ts` | Cortana's own session, its standing instructions and its tools |
 | `src/hub/chat.ts`, `discord.ts` | What the hub needs from a chat, and Discord's version of it |
-| `src/hub/voice.ts`, `transcribe.swift` | Turns recordings into text, with the speech model of macOS |
+| `src/hub/voice.ts`, `names.ts`, `transcribe.swift` | Turns recordings into text, with the speech model of macOS |
 | `src/hub/listener.ts`, `spoken.ts`, `discord-voice.ts`, `speech.ts` | Listening in a voice channel: what is passed on, phrases it knows, the connection, and cutting speech into sentences |
 | `src/hub/scheduler.ts`, `times.ts`, `research.ts`, `brief.ts` | What happens later: reminders, research, tasks and briefs |
 | `src/hub/waiting.ts` | What needs you: questions, plans, failed tasks, pull requests and finished work |
@@ -112,6 +112,7 @@ Work for the project `personal` skips steps 4 and 6. It runs in `~/.cortana/pers
 
 The hub turns speech into text before anything else sees a message, so Cortana's session and the workers only get text. `transcribe.swift` uses the speech model of macOS, and `Build` compiles it when it is first needed. The file's name holds a hash of the source, so an old one is never used.
 
+- **Names come from a second model.** The speech model ignores hints. The dictation model takes them, but leaves out punctuation, which the phrases in `spoken.ts` need. So `transcribe.swift` runs both, and `names.ts` takes only known names from the second, where the two differ. If both miss a name, it goes by sound: "cutton" isn't a word, and "in cut on" makes no sense, so both become catan.
 - **A voice message is what you said.** Its transcript replaces the message, and is shown to you, because agents act on it without asking.
 - **Any other recording is a file.** Its transcript goes along as information, not as instructions.
 - **Messages in a channel stay in order.** One that you write while the hub listens waits its turn.

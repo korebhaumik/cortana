@@ -151,7 +151,7 @@ Things can repeat hourly, daily, on weekdays, weekly or monthly, in the local ti
 
 - It needs macOS 26 and Apple's command line tools (`xcode-select --install`) on that Mac. The first message takes a few seconds longer.
 - It listens for the language that Mac is set to. If macOS doesn't have the speech model for it yet, it downloads that once.
-- Names can be misheard. Cortana knows your projects and usually works out which one you mean, but an agent in a thread gets the words as they were heard.
+- It listens for the names of your projects, Macs, models and recent tasks, here and in a voice channel. That makes them more likely to come out right, but not certain. Cortana usually works out which one you mean, but an agent in a thread gets the words as they were heard. The first time, macOS may download its dictation model for this.
 
 **Talking in a voice channel.** Say "join my voice channel" or "join General" in Cortana's channel. It then listens as you talk, and does what you say as if you had typed it. It can't speak, so what it heard and its answers appear in Cortana's channel.
 
