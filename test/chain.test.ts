@@ -53,7 +53,7 @@ describe("chains", { concurrency: 4 }, () => {
     assert.match(chat.said(), /➡️ Next, \*\*WRITE b\.txt\*\*: Started/);
     for (const name of ["a.txt", "b.txt", "c.txt"]) assert.ok(existsSync(join(dir, "worktrees/demo", last, name)), name);
     assert.equal(git("rev-list", "--count", "main..feat/write-c-txt"), "3");
-    assert.match(chat.said(3), /1 commit, 1 file changed/); // Only its own work counts.
+    assert.match(chat.said(3), /1 commit · 1 file changed/); // Only its own work counts.
     const told = readFileSync(join(dir, "worktrees/demo", `${id}.told`), "utf8");
     assert.match(told, /^WRITE b\.txt[^]*Your branch starts from its branch feat\/write-txt-pause,[^]*<earlier>\nHeard: go on\n<\/earlier>/);
     assert.equal(await chat.command("schedules"), "Nothing is scheduled.");

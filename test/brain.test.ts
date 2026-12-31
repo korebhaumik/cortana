@@ -48,7 +48,7 @@ describe("Cortana", { concurrency: 4 }, () => {
   it("starts, follows up and stops tasks from plain messages", async (t) => {
     const { chat, git } = await withBrain(t);
     assert.match(await ask(chat, start()), /Started `\w{6}` on air in <#thread-1>/);
-    await until(() => chat.said().includes("Branch"), "the task to finish");
+    await until(() => chat.said().includes("\n-# "), "the task to finish");
     assert.match(chat.status(), /Done · [^\n]*haiku, medium[^]*`fix\/login-redirect`/);
     assert.match(git("log", "--format=%s", "fix/login-redirect"), /feat: add a.txt/);
 
@@ -129,7 +129,7 @@ describe("Cortana", { concurrency: 4 }, () => {
   it("archives a thread from inside it, after answering", async (t) => {
     const { chat } = await withBrain(t);
     await ask(chat, start());
-    await until(() => chat.said().includes("Branch"), "the task to finish");
+    await until(() => chat.said().includes("\n-# "), "the task to finish");
     await until(() => chat.status().includes("Done ·"), "the end");
     assert.match(await chat.command("archive", {}, { channelId: "thread-1" }), /Archiving this thread/);
     assert.deepEqual(chat.archived, []);
@@ -169,7 +169,7 @@ describe("Cortana", { concurrency: 4 }, () => {
   it("starts reviews that can't edit", async (t) => {
     const { chat } = await withBrain(t);
     await ask(chat, start({ kind: "light" }));
-    await until(() => chat.said().includes("Branch"), "the task");
+    await until(() => chat.said().includes("\n-# "), "the task");
     const id = /`(\w{6})`/.exec(chat.status())![1]!;
     const review = (more: object) => start({ kind: "review", title: "Review it", prompt: "Look at it", model: "opus", reasoning: "high", ...more });
     assert.match(await ask(chat, review({ review_of: id, model: "helium" })), /can't be kept from editing/);

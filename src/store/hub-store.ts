@@ -268,6 +268,11 @@ export class HubStore {
       | undefined;
   }
 
+  /** Every open button on a message. */
+  actionsOn(messageId: string): Action[] {
+    return this.#db.prepare("SELECT id, label, kind, task_id, data FROM actions WHERE message_id = ? ORDER BY rowid").all(messageId) as unknown as Action[];
+  }
+
   /** Closes a message's buttons. False if they already were, so that two quick presses count once. */
   closeActions(messageId: string): boolean {
     return this.#db.prepare("DELETE FROM actions WHERE message_id = ?").run(messageId).changes > 0;

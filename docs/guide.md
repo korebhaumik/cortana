@@ -192,6 +192,8 @@ Your Mac still turns what you say into text while it's muted, only to notice the
 
 **The personal space.** Work that belongs to no project, such as research with a model you name, a plan or a comparison, runs in `~/.cortana/personal`. It is a plain folder without branches, reviews or pull requests, and the answer comes in the task's thread. Files stay there for later tasks, but each Mac has its own. In `/task`, use `personal` as the project.
 
+**When a task ends,** its answer, a small line with the branch and what changed, and the buttons that fit come in one message. Once you press a button or the task goes on, the message says so and only **Open pull request** stays. Results and failures notify you, and plans and questions ping you. Notes about progress, such as "Queued" or what the agent is going to do, arrive silently.
+
 **The latest code.** A new task first fetches the project's main branch, or the base you set for it, from `origin` and starts from there. Your own branch and files aren't touched. If your local branch has commits that aren't on `origin`, the task starts from your branch instead. If `origin` can't be reached, the task uses what the Mac already has and says so.
 
 **A setup command.** New worktrees don't have installed dependencies. To prepare them before the agent starts, give the project a command. Each Mac has its own setting.
