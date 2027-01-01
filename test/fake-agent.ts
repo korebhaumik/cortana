@@ -150,6 +150,7 @@ acp
       if (limit) useUp(limit[0]);
       if (text.includes("REVIEW PAUSE")) {
         const heard = new Promise<string>((resolve) => (steered = resolve));
+        writeFileSync(`${cwd}.listening`, "");
         const words = await Promise.race([heard, stop]);
         if (words === undefined) return { stopReason: "cancelled" };
         await say(`Heard: ${words}`);

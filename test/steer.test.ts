@@ -1,20 +1,24 @@
 import assert from "node:assert/strict";
+import { readdirSync } from "node:fs";
+import { join } from "node:path";
 import { describe, it } from "node:test";
-import { setUp, until, type FakeChat } from "./helpers.ts";
+import { setUp, until } from "./helpers.ts";
 
 /** Finished work in the first thread, with a review of it that runs until it is told something. */
-async function reviewing(chat: FakeChat) {
+async function reviewing({ chat, dir }: Awaited<ReturnType<typeof setUp>>) {
   await chat.command("task", { project: "demo", prompt: "WRITE a.txt\nREVIEW PAUSE" });
   await chat.choose(1, "Review");
   await until(() => chat.said().includes("is reviewing this"), "the review");
-  await new Promise((resolve) => setTimeout(resolve, 1000)); // Nothing in Discord shows what a reviewer does.
+  // Nothing in Discord shows what a reviewer does, and what you say before it listens is lost.
+  await until(() => readdirSync(join(dir, "worktrees"), { recursive: true }).some((name) => String(name).endsWith(".listening")), "the reviewer to listen");
 }
 
 describe("steering", { concurrency: 4 }, () => {
   it("stops a review when you write that, instead of queueing it for the author", async (t) => {
     for (const words of ["Stop the review", "Nope stop the review on priority now!!!!", "! stop"]) {
-      const { chat } = await setUp(t);
-      await reviewing(chat);
+      const env = await setUp(t);
+      const { chat } = env;
+      await reviewing(env);
       await chat.reply("thread-1", words);
       await until(() => chat.said().includes("⏹️"), `the review to stop after "${words}"`);
       assert.doesNotMatch(chat.said(), /Queued, with/);
@@ -22,8 +26,9 @@ describe("steering", { concurrency: 4 }, () => {
   });
 
   it("passes an urgent message to the reviewer, and queues any other for the author", async (t) => {
-    const { chat } = await setUp(t);
-    await reviewing(chat);
+    const env = await setUp(t);
+    const { chat } = env;
+    await reviewing(env);
     await chat.reply("thread-1", "SAY later");
     await until(() => chat.said().includes("To reach the reviewer now"), "the hint");
     assert.match(chat.said(), /Queued, with 1 task ahead/);
@@ -34,8 +39,9 @@ describe("steering", { concurrency: 4 }, () => {
   });
 
   it("does the same with /steer, and shows what you said", async (t) => {
-    const { chat } = await setUp(t);
-    await reviewing(chat);
+    const env = await setUp(t);
+    const { chat } = env;
+    await reviewing(env);
     assert.match(await chat.command("steer", { message: "be brief" }), /in a task's thread/);
     await chat.command("steer", { message: "be brief" }, { channelId: "thread-1" });
     await until(() => chat.said().includes("Heard: be brief"), "the reviewer");
