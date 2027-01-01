@@ -1,5 +1,4 @@
-import { createWriteStream, existsSync } from "node:fs";
-import { mkdir, readFile, realpath, rm, stat } from "node:fs/promises";
+import { mkdir, open, readFile, realpath, rm, stat, type FileHandle } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join, resolve, sep } from "node:path";
 import { Readable, Transform } from "node:stream";
@@ -22,7 +21,7 @@ export async function saveFiles(dir: string, files: FileLink[], get: Fetch = fet
   const failed: string[] = [];
   await mkdir(dir, { recursive: true, mode: 0o700 });
   for (const { name, url } of files) {
-    const path = freePath(dir, name);
+    let path: string | undefined; // Only set once the file is ours, so that a failure never removes another one.
     try {
       const response = await get(url, { redirect: "error", signal: AbortSignal.timeout(60_000) });
       if (!response.ok || !response.body) throw new Error(`HTTP ${response.status}`);
@@ -33,10 +32,12 @@ export async function saveFiles(dir: string, files: FileLink[], get: Fetch = fet
           done(size > MAX_BYTES ? new Error("too large") : null, chunk);
         },
       });
-      await pipeline(Readable.fromWeb(response.body as ReadableStream), limit, createWriteStream(path, { mode: 0o600, flags: "wx" }));
+      const free = await createFree(dir, name);
+      path = free.path;
+      await pipeline(Readable.fromWeb(response.body as ReadableStream), limit, free.file.createWriteStream());
       paths.push(path);
     } catch {
-      await rm(path, { force: true });
+      if (path) await rm(path, { force: true });
       failed.push(name);
     }
   }
@@ -95,10 +96,15 @@ function decoded(path: string): string {
   }
 }
 
-/** A plain name inside the folder, whatever the attachment was called. */
-function freePath(dir: string, name: string): string {
+/** Creates a file with a plain name inside the folder, whatever the attachment was called. Another message's files may arrive at the same time. */
+async function createFree(dir: string, name: string): Promise<{ path: string; file: FileHandle }> {
   const safe = name.replace(/[^\w. -]/g, "_").replace(/^[. ]+/, "").slice(-100) || "file";
-  let path = join(dir, safe);
-  for (let n = 2; existsSync(path); n++) path = join(dir, `${n}-${safe}`);
-  return path;
+  for (let n = 1; ; n++) {
+    const path = join(dir, n === 1 ? safe : `${n}-${safe}`);
+    try {
+      return { path, file: await open(path, "wx", 0o600) };
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    }
+  }
 }
