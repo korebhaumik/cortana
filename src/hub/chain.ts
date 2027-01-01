@@ -5,6 +5,7 @@ import type { Schedule } from "../store/schedule-store.ts";
 import { planReady } from "./relay.ts";
 import { SCHEDULE_ICONS } from "./scheduler.ts";
 import { plain } from "./text.ts";
+import type { Launch } from "./tools.ts";
 
 const MAX_WAITING = 50;
 const NO_REVIEWS = "Nothing can wait for a review. Use its **Send to author** button, or wait for the task it reviews.";
@@ -25,7 +26,7 @@ export interface ChainOptions {
   task(id: string): HubTask | undefined;
   schedule(id: string): Schedule | undefined;
   /** Starts it now, under the ID of the link. */
-  start(link: Link, before: Before): Promise<{ started: boolean; text: string }>;
+  start(link: Link, before: Before): Promise<Launch>;
   /** True while a finished task is about to go on, because it was just sent a message. */
   goingOn(id: string): boolean;
   /** Has Cortana do a follow-up. Resolves once its turn is over, or if it couldn't have one. */
@@ -162,11 +163,11 @@ export class Chain {
 
   async #start(link: Link, before: Before): Promise<void> {
     const { store, start, tell } = this.#options;
-    const { started, text } = await start(link, before);
-    if (started) {
+    const { outcome, text } = await start(link, before);
+    if (outcome !== "refused") {
       store.remove(link.id);
       this.#told.delete(link.id);
-      tell(link.after, `➡️ Next, **${plain(link.title)}**: ${text}`, link.work.channelId);
+      tell(link.after, outcome === "started" ? `➡️ Next, **${plain(link.title)}**: ${text}` : `⚠️ **${plain(link.title)}**: ${text}`, link.work.channelId);
     } else if (this.#told.get(link.id) !== text) {
       this.#told.set(link.id, text);
       tell(link.after, `⚠️ **${plain(link.title)}** should start now, but can't yet: ${text}\nI keep trying. To drop it, use \`/schedules\` with cancel: ${link.id}`, link.work.channelId);

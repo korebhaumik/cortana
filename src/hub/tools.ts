@@ -140,6 +140,15 @@ export type TaskRequest = Omit<ToolInput<"start_task">, "files" | "at" | "repeat
 /** What each tool does. The text goes back to Cortana. */
 export type ToolHandlers = { [N in ToolName]: (input: ToolInput<N>) => string | Promise<string> };
 
+/**
+ * What came of starting work. `refused` means that nothing was made, so it can be tried again. `failed`
+ * means that it has a place in a thread, which says why, so trying again would only make another one.
+ */
+export interface Launch {
+  outcome: "started" | "refused" | "failed";
+  text: string;
+}
+
 /** Checks a call before running it, since it comes from a model. */
 export async function callTool(handlers: ToolHandlers, name: string, input: unknown): Promise<string> {
   if (!Object.hasOwn(TOOLS, name)) return "There is no such tool.";
