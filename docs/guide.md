@@ -264,6 +264,19 @@ You don't need a chain to go on with the same work: a reply in a task's thread c
 
 **Draft pull requests.** If the project's `origin` is on GitHub and `gh` is signed in on that Mac, finished work is pushed and opened as a draft. Later changes update it, along with its description unless you edited that on GitHub. Cortana never pushes to the main branch and never forces a push. It merges only when you press the button for it (see below). If it can't or shouldn't publish, the thread says why and the branch stays on the Mac. That includes commits that seem to contain a key, and local commits on your main branch that aren't on GitHub yet. To turn this off for a project, set `"pullRequests": false` beside its path in `~/.cortana/config.json`.
 
+**Following up on GitHub.** Cortana can watch a task's pull request and send its agent back when something needs doing. This is off until you turn it on for a project, beside its path in `~/.cortana/config.json`. It counts within a few seconds, for pull requests that are opened or updated from then on.
+
+```json
+"scratch": { "path": "/Users/you/dev/projects/scratch", "follow": true, "reviewers": ["coderabbitai"] }
+```
+
+- **What wakes the agent:** failed checks, once all of them are done, conflicts with the main branch, and new comments. Several things at once go to it together. It works in the same thread and conversation, and its commits update the pull request.
+- **Whose comments count:** only yours and those of the GitHub names in `reviewers`, where an app's name also works. Agents work without asking, so list only people and apps that you would let give them work. Comments by anyone else are ignored.
+- **It stops after 3 times in a row** without a word from you, and tells you what is left. Write in the thread to let it go on.
+- **It waits** while the task is at work, was stopped or has failed, is in plan mode, or while its Mac saves power. It ends once the pull request is merged or closed, or you delete the thread.
+- **Archiving a thread doesn't end it.** Close the pull request if you no longer want it.
+- **Each time uses your plan,** like a message from you. Looking at GitHub, about once a minute, doesn't.
+
 **Ready and merge.** Once a task with a pull request is done, its post has **Mark ready** and **Merge** buttons. Neither does anything at once. Cortana first asks GitHub and shows you what would happen: where it goes, how it is merged, and how its checks stand. Only **Yes** goes ahead.
 
 - **What to look out for** is marked with ⚠️: failed or running checks, a missing or critical review, commits that aren't on GitHub yet, and a base that isn't the main branch, as in a chain.

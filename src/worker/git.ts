@@ -100,6 +100,13 @@ export async function partsFrom({ path, branch, base }: Worktree, on: string): P
   return shared && shared !== tip ? shared : base;
 }
 
+/** The latest commit of the base on GitHub that the branch has, so that what was merged in from there doesn't count as its own work. */
+export async function mergedUpTo({ path, branch, base }: Worktree, into: string): Promise<string> {
+  const [tip, shared] = await Promise.all([git(path, "rev-parse", `refs/heads/${branch}`), git(path, "merge-base", `refs/remotes/origin/${into}`, `refs/heads/${branch}`)]).catch(() => []);
+  // If the base has all of this branch, there would be nothing left to show.
+  return shared && shared !== tip && (await succeeds(git(path, "merge-base", "--is-ancestor", base, shared))) ? shared : base;
+}
+
 /** What a review looks at. A task's branch is made on this Mac. Any other may have newer commits on the remote. */
 export interface Reviewed {
   branch: string;

@@ -15,12 +15,12 @@ import { PLAN_AGENTS, type PlanAgent } from "../agents/usage.ts";
 import type { WorkerConfig } from "../config.ts";
 import { clip } from "../hub/text.ts";
 import { isActive, PERSONAL, type AgentUsage, type AnswerMessage, type Cleaned, type Discarded, type FileLink, type FinalState, type Leftover, type Picked, type Reasoning, type Survey, type TaskEvent, type TaskMode, type TaskStart } from "../protocol.ts";
-import type { WorkerStore, WorkerTask } from "../store/worker-store.ts";
+import type { Following, WorkerStore, WorkerTask } from "../store/worker-store.ts";
 import { runSetup } from "./setup.ts";
 import { DESCRIBE, isMerged, openPullRequest, type PullRequest } from "./pull-request.ts";
 import { reasonToKeep, removeTree, restoreTree, sizesOf } from "./cleanup.ts";
 import { filesIn, saveFiles, type Fetch } from "./files.ts";
-import { createReviewTree, createWorktree, diffOf, moveReviewTree, partsFrom, summarize, type WorkSummary, type Worktree } from "./git.ts";
+import { createReviewTree, createWorktree, diffOf, mergedUpTo, moveReviewTree, partsFrom, summarize, type WorkSummary, type Worktree } from "./git.ts";
 
 const STOP_GRACE_MS = 5000;
 const MAX_TEXT = 100_000;
@@ -196,7 +196,9 @@ export class Runner {
 
   async message(taskId: string, words: string, files: FileLink[] = [], urgent = false): Promise<void> {
     const { store, emit } = this.#options;
-    if (!store.get(taskId)) return;
+    const { follow } = store.get(taskId) ?? {};
+    if (follow === undefined) return;
+    if (follow) store.setFollowing(taskId, { ...(JSON.parse(follow) as Following), tries: 0, told: false }); // You are looking after it.
     let text = words;
     const earlier = this.#arriving.get(taskId);
     // Only wait for files, or behind a message that does, so that messages stay in order.
@@ -249,6 +251,18 @@ export class Runner {
     if (urgent) store.enqueueFirst(taskId, text);
     else store.enqueue(taskId, text);
     this.#queued(taskId);
+  }
+
+  /** Sends the agent back to finished work because of its pull request. False if the task is at work, or you have other plans for it. */
+  followUp(taskId: string, text: string, notice: string): boolean {
+    const { store, emit } = this.#options;
+    const task = store.get(taskId);
+    if (this.#closing || task?.state !== "done" || onlyPlans(task) || task.next_mode === "plan") return false;
+    if (this.#runs.has(taskId) || this.#arriving.has(taskId) || this.#cleaning.has(taskId)) return false;
+    emit(taskId, { kind: "notice", text: notice, quiet: true });
+    store.enqueue(taskId, text);
+    this.#queued(taskId);
+    return true;
   }
 
   /** Your go-ahead for a plan. Only this lets its agent change anything. */
@@ -454,6 +468,7 @@ export class Runner {
         continue;
       }
       this.#cleaning.add(id);
+      store.setFollowing(id, null);
       try {
         for (const { model, session } of store.sessions(id)) {
           const { agent } = profileFor(model, config.opencodeModel);
@@ -666,6 +681,7 @@ export class Runner {
 
   async #execute(taskId: string, run: Run): Promise<void> {
     const { store, config, agents, check, emit } = this.#options;
+    const began = Date.now();
     store.switchMode(taskId);
     const starting = store.get(taskId)!;
     const { model: wanted, review: reviewing } = starting;
@@ -763,6 +779,8 @@ export class Runner {
       }
       if (planning && !failure && !run.ending) store.setPlan(taskId, text.trim());
       if (task.stands_on && !planning) store.setBase(taskId, await partsFrom(worktreeOf(task), task.stands_on));
+      const { base: into } = JSON.parse(store.get(taskId)!.follow ?? "{}") as Partial<Following>;
+      if (into && !task.stands_on && !planning && task.branch) store.setBase(taskId, await mergedUpTo(worktreeOf(task), into));
       if (!failure && !run.ending && !planning && task.branch) {
         run.finishing = true;
         summary = text.trim();
@@ -787,7 +805,11 @@ export class Runner {
     const work = tree && (await summarize(tree).catch(() => undefined));
     const diff = tree && work?.commits ? await diffOf(tree) : undefined;
     const { url, note } = pr ?? {};
-    if (url) store.setPullRequest(taskId, { url, body: pr!.body });
+    if (url) {
+      store.setPullRequest(taskId, { url, body: pr!.body });
+      const { projects } = this.#options.config;
+      if (!task.follow && Object.hasOwn(projects, task.project) && projects[task.project]!.follow) store.setFollowing(taskId, { since: began, seen: [], tries: 0 });
+    }
     const outcome = { ...work, diff, planned: planning, ...(pr ? { pr: { ...(url ? { url } : {}), ...(note ? { note } : {}) } } : {}) };
     if (limit && !run.ending) {
       store.setCutOff(taskId, current!);

@@ -102,9 +102,9 @@ async function main([command, ...args]: string[]): Promise<void> {
         throw new Error(`${resolve(folder)} is not a git repository.`);
       });
       const config = home.config();
-      const { pullRequests = true, setup: known } = config.worker.projects[name] ?? {};
+      const { pullRequests = true, setup: known, follow, reviewers } = config.worker.projects[name] ?? {};
       const setup = values.setup ?? known; // An empty one removes it.
-      config.worker.projects[name] = { path, pullRequests, ...(values.base ? { base: values.base } : {}), ...(setup?.trim() ? { setup } : {}) };
+      config.worker.projects[name] = { path, pullRequests, ...(values.base ? { base: values.base } : {}), ...(setup?.trim() ? { setup } : {}), ...(follow === undefined ? {} : { follow }), ...(reviewers ? { reviewers } : {}) };
       home.saveConfig(configSchema.parse(config));
       return console.log(`Added ${name}: ${path}. ${NOTICED}`);
     }

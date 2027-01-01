@@ -8,6 +8,7 @@ import { isActive, PERSONAL, PROTOCOL, toWorker, type PullAnswer, type PullChang
 import { WorkerStore } from "../store/worker-store.ts";
 import type { Fetch } from "./files.ts";
 import { hubUrl as urlOf } from "../network.ts";
+import { Follower } from "./follow.ts";
 import { readPower } from "./power.ts";
 import { changePull, lookAtPull } from "./merge.ts";
 import { pullStates, type PullRequest } from "./pull-request.ts";
@@ -43,6 +44,8 @@ export interface WorkerOptions {
   gh?: string;
   /** How often to look for tasks whose plan has a new limit, and how long after the reset they go on. */
   limits?: { everyMs: number; marginMs: number };
+  /** How often to look at the pull requests of finished tasks. */
+  followMs?: number;
   /** Keeps this Mac awake during tasks. */
   awake?: Pick<Awake, "hold">;
 }
@@ -54,6 +57,7 @@ export class Worker {
   readonly #config: WorkerConfig;
   readonly #store: WorkerStore;
   readonly #runner: Runner;
+  readonly #follower: Follower;
   #socket: WebSocket | undefined;
   #welcomed = false;
   #condition: Condition | undefined;
@@ -86,6 +90,16 @@ export class Worker {
       answerMs: options.answerMs ?? 12 * 3_600_000,
       emit: (taskId, event) => this.#emit(taskId, event),
     });
+    this.#follower = new Follower({
+      config: this.#config,
+      store: this.#store,
+      followUp: (...news) => this.#runner.followUp(...news),
+      say: (taskId, text) => this.#emit(taskId, { kind: "notice", text }),
+      mayStart: () => !!this.#condition && !this.#condition.savingPower,
+      log: options.log,
+      gh: options.gh,
+      everyMs: options.followMs,
+    });
     this.#connect();
     void this.#checkPower().then(() => this.#checkAgents());
     this.#checks = [
@@ -100,6 +114,7 @@ export class Worker {
   }
 
   async #close(): Promise<void> {
+    await this.#follower.close();
     await this.#runner.close();
     this.#closed = true;
     clearTimeout(this.#retry);
