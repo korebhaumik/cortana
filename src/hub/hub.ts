@@ -547,7 +547,7 @@ export class Hub {
     return schedulesCard(planned, links.map((link) => ({ ...link, afterTitle: titled(link.after) })), note);
   }
 
-  #cancel(id: string): string {
+  #cancel(id: string): string | Promise<string> {
     return this.#chain.cancel(id) ?? this.#scheduler.cancel(id);
   }
 
@@ -622,7 +622,7 @@ export class Hub {
       return "";
     }
     if (press.id.startsWith(CLEAR)) return this.#waitingOnYou.press(press.id.slice(CLEAR.length));
-    if (press.id.startsWith(CANCEL)) return this.#planned(this.#cancel(press.id.slice(CANCEL.length)));
+    if (press.id.startsWith(CANCEL)) return this.#planned(await this.#cancel(press.id.slice(CANCEL.length)));
     if (press.id.startsWith(SURE)) return this.#pulls.change(press.id.slice(SURE.length));
     const [, wants, about] = /^(ready|merge):(\w+)$/.exec(press.id) ?? [];
     if (wants) return this.#pulls.look(wants as "ready" | "merge", about!, press.messageId);

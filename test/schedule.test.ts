@@ -107,13 +107,13 @@ describe("the scheduler", () => {
     assert.equal(made.list().length, 1);
   });
 
-  it("refuses times it can't use", (t) => {
+  it("refuses times it can't use", async (t) => {
     const { made } = scheduler(t);
     assert.match(made.add("x", remind("x"), "2026-12-30T13:00"), /That time has passed. It is 2026-12-30T14:00 now/);
     assert.match(made.add("x", remind("x"), "soon"), /isn't a time/);
     assert.match(made.add("x", remind("x"), undefined, "daily"), /Give the first time/);
     assert.match(made.add("x", topic(), "2026-12-30T15:00"), /Research is off/);
-    assert.match(made.cancel("nope"), /no schedule/);
+    assert.match(await made.cancel("nope"), /no schedule/);
     assert.deepEqual(made.list(), []);
   });
 
@@ -242,11 +242,32 @@ describe("the scheduler", () => {
     const next = make();
     await to("2026-12-30T14:02", next);
     assert.equal(runs, 2);
-    assert.match(next.cancel(/`(\w{6})`/.exec(next.list()[0]!)![1]!), /Cancelled: Bun/);
+    assert.match(await next.cancel(/`(\w{6})`/.exec(next.list()[0]!)![1]!), /Cancelled: Bun/);
     await to("2026-12-30T14:03", next);
     await next.close();
     assert.equal(runs, 2);
     assert.deepEqual(alerts, []);
+  });
+
+  it("says what really happened when you cancel a task that is just starting", async (t) => {
+    for (const repeat of [undefined, "daily"] as const) {
+      for (const starts of [true, false]) {
+        const launch = Promise.withResolvers<{ started: boolean; text: string }>();
+        const ended: string[] = [];
+        let tries = 0;
+        const { made, alerts, to } = scheduler(t, { startTask: () => (tries++, launch.promise), ended: (id) => void ended.push(id) });
+        made.add("Tidy up", task, "2026-12-30T15:00", repeat);
+        await to("2026-12-30T15:00");
+        const said = made.cancel(made.all()[0]!.id);
+        launch.resolve({ started: starts, text: "No worker is connected." });
+        if (starts) assert.match(await said, /had just started[^]*Stop it in its thread/);
+        else assert.equal(await said, "Cancelled: Tidy up");
+        await to("2026-12-31T15:00");
+        assert.equal(tries, 1);
+        assert.deepEqual([made.list(), alerts], [[], []]);
+        assert.equal(ended.length, !starts && !repeat ? 1 : 0); // What waits for it stays if it did start.
+      }
+    }
   });
 
   it("does nothing once another hub may be active", async (t) => {
