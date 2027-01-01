@@ -32,6 +32,23 @@ describe("an agent that goes quiet", { concurrency: 4 }, () => {
     await until(() => chat.said().includes("⏹️"), "the stop");
   });
 
+  it("leaves no button behind when it works again before Discord has the alert", async (t) => {
+    const env = await start(t);
+    const { chat } = env;
+    const { port } = env.hub;
+    const send = chat.sendCard.bind(chat);
+    chat.sendCard = async (...card) => (await wait(300), send(...card));
+    await chat.command("task", { project: "demo", prompt: "SLEEP 2\nSAY finished" });
+    await until(() => chat.working(), "the agent to work");
+    // Everything that happens meanwhile reaches the next hub at once.
+    await env.hub.close();
+    await wait(4000);
+    env.hub = await env.startHub(port);
+    await until(() => chat.said().includes("✅"), "the end");
+    await until(() => chat.cards.length === 1 && !chat.cards[0]!.buttons.length, () => JSON.stringify(chat.cards));
+    assert.match(chat.cards[0]!.text, /-# No longer needed\./);
+  });
+
   it("isn't reported while it waits for your answer", async (t) => {
     const { chat } = await start(t);
     await chat.command("task", { project: "demo", prompt: `ASK ${JSON.stringify({ colour: { type: "string", enum: ["Red", "Blue"] } })}` });

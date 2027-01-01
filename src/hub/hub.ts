@@ -116,6 +116,8 @@ export class Hub {
   readonly #messaged = new Map<string, number>();
   /** Tasks whose thread is being deleted. They take no more work, since nobody would see it. */
   readonly #deleting = new Set<string>();
+  /** The latest alert about each agent that has gone quiet, while it lasts. */
+  readonly #alerts = new Map<string, object>();
   readonly #state: State;
   readonly standbys: Standbys;
 
@@ -717,12 +719,13 @@ export class Hub {
     return "Resuming.";
   }
 
-  #offer(task: HubTask, text: string, buttons: Button[], notify = false): void {
+  /** Posting takes a moment, so `fits` says whether it is still true by then. */
+  #offer(task: HubTask, text: string, buttons: Button[], notify = false, fits = () => true): void {
     const full = buttons.map((button) => ({ data: "", ...button, task_id: task.id }));
     this.#relay.offer(task, text, full, (messageId, shown, actions) => {
       this.#store.addActions(messageId, shown, actions);
       const { question, state } = this.#store.get(task.id)!;
-      if ((task.question && question !== task.question) || (task.state === "waiting" && state !== "waiting")) this.#retireOffers(task, "No longer needed"); // It closed before this was posted.
+      if (!fits() || (task.question && question !== task.question) || (task.state === "waiting" && state !== "waiting")) this.#retireOffers(task, "No longer needed"); // It closed before this was posted.
     }, notify);
   }
 
@@ -826,8 +829,13 @@ export class Hub {
 
   /** An agent went quiet, or works again after that. Only you can tell whether it is worth waiting for. */
   #showStuck(task: HubTask, text: string, stuck: boolean): void {
-    if (stuck) this.#offer(task, text, [{ label: "Stop", kind: "stop" }]);
-    else this.#retireOffers(task, text);
+    if (!stuck) {
+      this.#alerts.delete(task.id);
+      return this.#retireOffers(task, text);
+    }
+    const alert = {};
+    this.#alerts.set(task.id, alert);
+    this.#offer(task, text, [{ label: "Stop", kind: "stop" }], false, () => this.#alerts.get(task.id) === alert && this.#store.get(task.id)?.state === "running");
   }
 
   #offerReview(task: HubTask): void {
