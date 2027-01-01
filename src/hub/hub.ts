@@ -1485,7 +1485,8 @@ export class Hub {
 
   /** What can't easily be undone waits for a button when you only said it, because it may have been misheard. */
   #confirming(tools: ToolHandlers): Partial<ToolHandlers> {
-    const planned = (id: string) => [...this.#scheduler.list(), ...this.#chain.list()].find((line) => line.includes(`\`${id.trim()}\``));
+    // Read like the cancelling itself does, or an ID in capitals would seem unknown and skip the question.
+    const planned = (id: string) => [...this.#scheduler.list(), ...this.#chain.list()].find((line) => line.includes(`\`${id.trim().toLowerCase()}\``));
     const about = (id: string) => {
       const task = this.#store.get(id.trim());
       return task && `\`${task.id}\` (${plain(clip(redactor(this.#options.secrets)(task.prompt), 100))}) in <#${threadOf(task)}>`;

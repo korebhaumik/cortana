@@ -537,6 +537,26 @@ describe("risky requests in a voice channel", { concurrency: 4 }, () => {
     await until(() => chat.status().includes("Stopped") || chat.said().includes("topped"), () => `${chat.status()} ${chat.said()}`);
   });
 
+  it("need a Yes however the ID is written", async (t) => {
+    const { chat, say, posted } = await inCall(t);
+    await posted("Joined General");
+    const ids: string[] = [];
+    // An ID of digits only has no uppercase form.
+    while (!/[a-f]/.test(ids.at(-1) ?? "")) {
+      const before = chat.posts.length;
+      await chat.reply("main", 'TOOL remind {"text":"Renew the passport","at":"2099-01-01T09:00"}');
+      await until(() => chat.posts.length > before, "the reminder");
+      ids.push(/`([0-9a-f]{6})`/.exec(chat.posts.slice(before).join())![1]!);
+    }
+    const id = ids.at(-1)!;
+    say(`TOOL cancel_schedule {"id":" ${id.toUpperCase()} "}`);
+    await posted("Not done yet");
+    assert.match(chat.cards[0]!.text, new RegExp(`Cancel this\\?\n\`${id}\``));
+    assert.ok(JSON.stringify(await chat.command("schedules")).includes(id));
+    await chat.choose(1, "Yes");
+    await posted("Cancelled: Renew the passport");
+  });
+
   it("don't happen after a No, and aren't asked twice at a time", async (t) => {
     const { chat, say, posted } = await inCall(t);
     await chat.reply("main", 'TOOL remember {"fact":"likes tea"}');
