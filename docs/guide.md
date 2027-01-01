@@ -203,6 +203,8 @@ Your Mac still turns what you say into text while it's muted, only to notice the
 
 **While an agent works,** its thread shows that Cortana is typing. It stops while a question waits for you, and once the task ends.
 
+**When an agent goes quiet** for 10 minutes, its thread says so, with what it was last doing and a **Stop** button. It isn't stopped by itself, because a long build or test run looks the same. If it goes on, the message says that and the button goes away. Time in which it waits for your answer doesn't count. Change `quietMinutes` in `~/.cortana/config.json` for a longer or shorter time, then run `bun run cortana restart`.
+
 **When a task ends,** its answer, a small line with the branch and what changed, and the buttons that fit come in one message. Once you press a button or the task goes on, the message says so and only **Open pull request** stays. Results and failures notify you, and plans and questions ping you. Notes about progress, such as "Queued" or what the agent is going to do, arrive silently.
 
 **The latest code.** A new task first fetches the project's main branch, or the base you set for it, from `origin` and starts from there. Your own branch and files aren't touched. If your local branch has commits that aren't on `origin`, the task starts from your branch instead. If `origin` can't be reached, the task uses what the Mac already has and says so.
@@ -261,6 +263,11 @@ You don't need a chain to go on with the same work: a reply in a task's thread c
 **Questions.** If an agent needs a decision, you get a ping and buttons. You can also type your answer in the thread. The time limit stands still while it waits, and after 12 hours the agent goes on without an answer. Codex asks in its last message instead, and you reply.
 
 **Files.** Attach files to a message, in a thread or along with a request to Cortana, up to 25 MB each. They are saved in `~/.cortana/attachments` on the Mac that runs the task, outside the project. You get the full diff as a file, and long answers too. Discord can't show tables, small headings, lines or checkboxes, so Cortana turns those into lists, bold text and symbols. The file with a long answer keeps them as the agent wrote them. Pictures and videos that an agent links to in its answer are attached to it, so you can ask for a screenshot. For general work, that goes for any file it made. An answer can bring 8 files and 8 MB in all, and the thread says if something didn't fit.
+
+**Before and after.** When a task changes how an app or a page looks, its agent takes a screenshot before and after the change if it can run it, and both come with the answer. If files such as `.tsx`, `.vue` or `.css` changed and the answer has no picture, the agent is asked once for one. It says so if it can't take any.
+
+- The pictures come to the thread only. They aren't committed, and aren't added to the pull request.
+- Taking them uses some more of your plan. To turn this off for a project, set `"screenshots": false` beside its path in `~/.cortana/config.json`. That counts within a few seconds.
 
 **Draft pull requests.** If the project's `origin` is on GitHub and `gh` is signed in on that Mac, finished work is pushed and opened as a draft. Later changes update it, along with its description unless you edited that on GitHub. Cortana never pushes to the main branch and never forces a push. It merges only when you press the button for it (see below). If it can't or shouldn't publish, the thread says why and the branch stays on the Mac. That includes commits that seem to contain a key, and local commits on your main branch that aren't on GitHub yet. To turn this off for a project, set `"pullRequests": false` beside its path in `~/.cortana/config.json`.
 

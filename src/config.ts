@@ -51,6 +51,8 @@ export const configSchema = z.object({
     /** Take new work while on battery, without being named. */
     workOnBattery: z.boolean().default(false),
     taskMinutes: z.number().positive().default(60),
+    /** You are told when an agent shows no sign of life for this long. */
+    quietMinutes: z.number().positive().default(10),
     opencodeModel: z.string().default("opencode/deepseek-v4.1-flash-free"),
     projects: z.record(
       z.string().regex(/^[a-z0-9][a-z0-9_-]*$/).refine((name) => name !== PERSONAL, `"${PERSONAL}" is the name of Cortana's own space, so give this project another one`),
@@ -59,6 +61,8 @@ export const configSchema = z.object({
         base: z.string().optional(),
         /** Push finished work and open a draft pull request, if the project is on GitHub. */
         pullRequests: z.boolean().default(true),
+        /** Ask for pictures of changes that you can see in the app. */
+        screenshots: z.boolean().default(true),
         /** Send the agent back when its pull request has failed checks, conflicts or new comments. */
         follow: z.boolean().optional(),
         /** GitHub names whose comments count for that, besides your own. */

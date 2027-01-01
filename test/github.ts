@@ -63,7 +63,7 @@ export async function onGitHub(t: Parameters<typeof setUp>[0], project: { pullRe
   env.worker = env.startWorker({
     gh,
     ...more,
-    config: { name: "air", maxTasks: 1, workOnBattery: false, taskMinutes: 1, opencodeModel: "free/model", projects: { demo: { path: repo, ...project } } },
+    config: { name: "air", maxTasks: 1, workOnBattery: false, taskMinutes: 1, quietMinutes: 10, opencodeModel: "free/model", projects: { demo: { path: repo, ...project } } },
   });
   await connected(env.chat);
   const remote = (...args: string[]) => execFileSync("git", args, { cwd: github, encoding: "utf8" }).trim();

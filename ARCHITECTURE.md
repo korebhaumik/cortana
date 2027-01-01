@@ -55,7 +55,7 @@ Discord ── hub ──────── WebSocket ──┬── worker (th
 3. The hub opens a thread, saves the task and sends `start` to that worker.
 4. The worker saves the task and queues it. When there is room, it fetches the project's base branch, creates a branch and a worktree from it, and runs the project's setup command there if it has one.
 5. The runner opens an ACP session there with the chosen model, reasoning and mode. Progress and questions go back as events.
-6. If the agent leaves uncommitted changes, it is reminded once. Finished work on GitHub projects is then pushed as a draft pull request.
+6. If the agent leaves uncommitted changes, it is reminded once. The same goes for a changed look without a picture in the answer, which the runner tells by the names of the files in this run's own commits. Finished work on GitHub projects is then pushed as a draft pull request.
 7. A `finished` event carries the summary, the changed files, the diff and the pull request.
 
 The worktree and the session ID are kept, so a later message continues the same conversation on the same branch. A review gets a detached worktree and a read-only session instead of a branch.
@@ -79,6 +79,8 @@ Work for the project `personal` skips steps 4 and 6. It runs in `~/.cortana/pers
 **A task belongs to its worker.** It carries on without the hub. If the worker itself restarts, running tasks become `interrupted` and queued ones stay queued.
 
 **A used-up plan makes a task wait.** Claude's and Codex's adapters report it with the ACP error `-32003`, usually with the time of the reset. `src/agents/limits.ts` reads that, and the runner looks up the plan's usage if the time is missing. The worker saves the time and the message that was cut off, so a restart changes nothing, and gives the task's place to others. It looks every 10 seconds for tasks that can go on. The hub only shows the wait, and sends `retry` or `handover` when you press a button. A handover keeps the worktree and branch, but starts a new session with the other model.
+
+**A quiet agent is only reported.** The runner looks every 10 seconds and counts how often it found no update from the agent, so that a Mac that slept doesn't raise an alarm. After `quietMinutes` it sends a `notice` with `stuck`, which the hub posts with a **Stop** button. The next update sends another that takes the button away.
 
 **Cleaning up takes two steps.** The hub asks a worker for a `survey` of what finished tasks left, shows it, and sends `clean` with that survey's ID and what you picked when you press a button. Each change in the menu gives the buttons new IDs, so an older one can't remove something else than it said. The worker removes only what the latest survey found, and checks each thing again first. It keeps the commit a worktree was at, so `restoreTree` can bring it back in the same place, which the agent's session needs.
 
