@@ -271,7 +271,7 @@ You don't need a chain to go on with the same work: a reply in a task's thread c
 ```
 
 - **What wakes the agent:** failed checks, once all of them are done, conflicts with the main branch, and new comments. Several things at once go to it together. It works in the same thread and conversation, and its commits update the pull request.
-- **Whose comments count:** only yours and those of the GitHub names in `reviewers`, where an app's name also works. Agents work without asking, so list only people and apps that you would let give them work. Comments by anyone else are ignored.
+- **Whose comments count:** only yours and those of the GitHub names in `reviewers`, where an app's name also works. Agents work without asking, so list only people and apps that you would let give them work. Comments by anyone else are ignored, and so is the text of an approval. An app that also posts summaries wakes the agent with those, so turn them off there if you can.
 - **It stops after 3 times in a row** without a word from you, and tells you what is left. Write in the thread to let it go on.
 - **It waits** while the task is at work, was stopped or has failed, is in plan mode, or while its Mac saves power. It ends once the pull request is merged or closed, or you delete the thread.
 - **Archiving a thread doesn't end it.** Close the pull request if you no longer want it.

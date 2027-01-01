@@ -105,6 +105,8 @@ export class Follower {
   #looking: Promise<void> | undefined;
   #problem: string | undefined;
   #closed = false;
+  /** Ends a question to GitHub that is still open, so that it can't hold up a shutdown. */
+  readonly #ending = new AbortController();
 
   constructor(options: FollowerOptions) {
     this.#options = options;
@@ -116,6 +118,7 @@ export class Follower {
   async close(): Promise<void> {
     this.#closed = true;
     clearInterval(this.#timer);
+    this.#ending.abort();
     await this.#looking;
   }
 
@@ -127,6 +130,7 @@ export class Follower {
       try {
         await this.#look(task);
       } catch (error) {
+        if (this.#closed) return;
         const { stderr, message } = error as { stderr?: string; message?: string };
         problem = clip(redactor([])((stderr || message || "unknown error").trim().replace(/\s+/g, " ")), 300);
       }
@@ -173,7 +177,7 @@ export class Follower {
   async #ask(owner: string, name: string, number: string): Promise<Answer> {
     const args = ["api", "graphql", "-f", `query=${QUERY}`, "-f", `owner=${owner}`, "-f", `name=${name}`, "-F", `number=${number}`];
     const env = { ...process.env, GH_PROMPT_DISABLED: "1" };
-    const { stdout } = await run(this.#options.gh ?? "gh", args, { env, timeout: 30_000, maxBuffer: 16 * 1024 * 1024 });
+    const { stdout } = await run(this.#options.gh ?? "gh", args, { env, timeout: 30_000, maxBuffer: 16 * 1024 * 1024, signal: this.#ending.signal });
     return (JSON.parse(stdout) as { data: Answer }).data;
   }
 }
@@ -221,7 +225,8 @@ Find out why. For GitHub Actions, "gh run view RUN_ID --log-failed" shows the lo
     !!author && trusted.has(loginOf(author.login)) && state !== "PENDING" && !!body.trim() && Date.parse(createdAt) >= since && isNew(id);
   const comments = [
     ...pull.reviewThreads.nodes.flatMap(({ isResolved, path, line, comments }) => (isResolved ? [] : comments.nodes.filter(counts).map((comment) => ({ ...comment, where: ` on ${path}${line ? `:${line}` : ""}` })))),
-    ...[...pull.reviews.nodes, ...pull.comments.nodes].filter(counts).map((comment) => ({ ...comment, where: "" })),
+    // An approval asks for nothing. What it says about single lines is in the threads.
+    ...[...pull.reviews.nodes.filter(({ state }) => state !== "APPROVED" && state !== "DISMISSED"), ...pull.comments.nodes].filter(counts).map((comment) => ({ ...comment, where: "" })),
   ].slice(0, MAX_COMMENTS);
   if (comments.length) {
     keys.push(...comments.map(({ id }) => id));

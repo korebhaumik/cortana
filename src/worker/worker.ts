@@ -114,8 +114,7 @@ export class Worker {
   }
 
   async #close(): Promise<void> {
-    await this.#follower.close();
-    await this.#runner.close();
+    await Promise.all([this.#follower.close(), this.#runner.close()]);
     this.#closed = true;
     clearTimeout(this.#retry);
     this.#checks.forEach(clearInterval);
