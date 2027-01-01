@@ -34,12 +34,17 @@ const HOW_TO_ASK = {
   text: "If you can't continue without an answer, don't use a question tool. Ask in your final message and stop.",
 };
 
+/** When to use them is up to the agent. */
+const HELPERS = " Judge for yourself whether and where subagents help, and use them wherever they do. They work in this same folder.";
+
+const HELPERS_DONE = "Your subagents were still working when you finished, and are done now. Take in what they did, finish and check the work, and commit it if this is work on a branch. Then give your whole final answer again.";
+
 const PICTURES = " If the work changes what the user sees in an app or on a page, and you can run it here, take a screenshot of it before you change anything and one of the same view afterwards. Save them in a temporary folder outside the worktree, with names that start with before- and after-, and link to them that way.";
 
 const brief = (branch: string, request: string, asks: keyof typeof HOW_TO_ASK, pictures: boolean) => `${request}
 
 ---
-You are working unattended in your own git worktree, on the branch ${branch}. Do the work, run the relevant checks, and commit it on this branch with a brief Conventional Commits message. Don't push, switch branches or open a pull request: Cortana does that, and keeps the pull request's description up to date. ${HOW_TO_ASK[asks]} Finish with a short summary of what changed and how you checked it. To send the user a picture or video, such as a screenshot, link to it with its full path in your final message, and it is attached there.${pictures ? PICTURES : ""}`;
+You are working unattended in your own git worktree, on the branch ${branch}. Do the work, run the relevant checks, and commit it on this branch with a brief Conventional Commits message. Don't push, switch branches or open a pull request: Cortana does that, and keeps the pull request's description up to date. ${HOW_TO_ASK[asks]}${HELPERS} Finish with a short summary of what changed and how you checked it. To send the user a picture or video, such as a screenshot, link to it with its full path in your final message, and it is attached there.${pictures ? PICTURES : ""}`;
 
 /** One line after the request, as in the others, so that `requestIn` finds the request again. */
 const planBrief = (request: string) => `${request}
@@ -47,7 +52,7 @@ const planBrief = (request: string) => `${request}
 ---
 You are working unattended, and this is only the planning. You can read files and run commands that change nothing. Anything else is refused, so don't try to build it yet. Look at what is there, then reply with a plan that the user can judge in Discord: what will change and where, the choices you made and why, what could go wrong, and how you will check it. Keep it short and plain, without tables. Put questions that only the user can answer at the end, each with your suggestion. The user may reply several times. Answer, and always end with the whole plan as it now stands. You are told when you have the go-ahead, and nothing else counts as one.`;
 
-const APPROVED = "The user approved your plan, so you can change files now. Carry it out as you last agreed. If you have to do something important differently, say so in your summary.";
+const APPROVED = `The user approved your plan, so you can change files now. Carry it out as you last agreed. If you have to do something important differently, say so in your summary.${HELPERS}`;
 
 const UNPLANNED = "The user ended the planning, so you can change files now. Do what they ask here. Build your plan only if this asks for it.\n\n";
 
@@ -57,7 +62,7 @@ const onlyPlans = ({ phase }: WorkerTask) => phase === "plan" || phase === "repl
 const personalBrief = (request: string, asks: keyof typeof HOW_TO_ASK) => `${request}
 
 ---
-You are working unattended in the user's personal space, a plain folder for work that belongs to no project. Don't use git here. Give the answer itself in your final message, which is all the user sees. Only create files if the request needs them. Put them in a folder of their own with a clear name, and link to each one the user should get with its full path in your final message. It is attached there, up to 8 MB in all. Other tasks share this space, so leave files that aren't yours alone unless the request is about them. ${HOW_TO_ASK[asks]}`;
+You are working unattended in the user's personal space, a plain folder for work that belongs to no project. Don't use git here. Give the answer itself in your final message, which is all the user sees. Only create files if the request needs them. Put them in a folder of their own with a clear name, and link to each one the user should get with its full path in your final message. It is attached there, up to 8 MB in all. Other tasks share this space, so leave files that aren't yours alone unless the request is about them. ${HOW_TO_ASK[asks]}${HELPERS}`;
 
 const reviewBrief = (request: string, base: string, branch?: string | null) => `${request}
 
@@ -780,6 +785,7 @@ export class Runner {
       if (!run.ending) first += await this.#setUp(task, run);
       if (!run.ending) {
         const steps = new Steps(task.path!);
+        let speaking: string | null | undefined;
         run.session = await AgentSession.open({
           agent: agents[profile.agent],
           cwd: task.path!,
@@ -787,12 +793,25 @@ export class Runner {
           readOnly,
           ask: asks === "cards" && !readOnly ? ask : undefined,
           resumeId: task.session_id ?? undefined,
-          onUpdate: (update) => {
+          helpers: true,
+          onUpdate: (update, helper) => {
             this.#alive(taskId, run);
+            if (helper) {
+              // What they say is for the agent, and not part of its answer.
+              const step = steps.read(update);
+              if (!step) return;
+              run.step = `🧩 ${helper.title?.replace(/\s+/g, " ").trim() || "Subagent"}: ${step}`;
+              return emit(taskId, { kind: "activity", text: run.step });
+            }
             const headsUp = told || update.sessionUpdate !== "tool_call" ? undefined : HEADS_UP.exec(text)?.[1]?.trim();
             if (headsUp) {
               told = true;
               emit(taskId, { kind: "notice", text: `📝 **What I'll do**\n${clip(headsUp, 1500)}`, quiet: true });
+            }
+            // While subagents work, it can say several things without a step of its own in between.
+            if (update.sessionUpdate === "agent_message_chunk") {
+              if (text && update.messageId && update.messageId !== speaking) text += "\n\n";
+              speaking = update.messageId;
             }
             text = nextText(text, update);
             const step = steps.read(update);
@@ -836,6 +855,13 @@ export class Runner {
         }
         if (reason !== "end_turn" && !run.ending) failure = `The agent stopped early (${reason}).`;
         next = run.waiting.shift();
+        const { helpersRunning: helpers } = run.session!;
+        if (next === undefined && !failure && !run.ending && helpers) {
+          emit(taskId, { kind: "activity", text: `🧩 Waiting for ${helpers} subagent${helpers === 1 ? "" : "s"}` });
+          await run.session!.helpersDone();
+          if (run.ending) break;
+          next = run.waiting.shift() ?? HELPERS_DONE;
+        }
         if (next === undefined && !failure && !reminded && !planning && task.branch && (await summarize(worktreeOf(task))).uncommitted > 0) {
           reminded = true;
           next = run.waiting.shift() ?? COMMIT_REMINDER;
