@@ -4,7 +4,7 @@ import type { Research } from "./research.ts";
 import type { TaskRequest } from "./tools.ts";
 import type { ListCard, Reply } from "./chat.ts";
 import { clip, plain } from "./text.ts";
-import { clock, nextTime, parseTime, writeTime, type Repeat } from "./times.ts";
+import { clock, localTime, nextTime, parseTime, writeTime, type Repeat } from "./times.ts";
 
 const MINUTE = 60_000;
 const MAX_SCHEDULES = 50;
@@ -81,6 +81,7 @@ export class Scheduler {
     if (repeat && !at) return "Give the first time in `at` as well.";
     const now = this.#now();
     const first = at === undefined ? new Date(now) : parseTime(at);
+    if (!first && localTime(at!)) return `The clocks skip ${at!.trim()}, because they go forward then. Choose another time.`;
     if (!first) return `"${at}" isn't a time. Use the user's local time, like ${writeTime(new Date(now))}.`;
     // "In a minute" may just have passed by the time Cortana has worked it out.
     if (!repeat && first.getTime() < now - 2 * MINUTE) return `That time has passed. It is ${writeTime(new Date(now))} now.`;
@@ -234,7 +235,7 @@ export class Scheduler {
   /** Repeats that were missed are not made up for. */
   #finish({ id, title, work, first, repeat, last }: Schedule, found?: string, started = false): void {
     this.#tried.delete(id);
-    if (repeat) this.#options.store.advance(id, nextTime(parseTime(first)!, repeat, this.#now()), found ?? last);
+    if (repeat) this.#options.store.advance(id, nextTime(localTime(first)!, repeat, this.#now()), found ?? last);
     else this.#options.store.remove(id);
     const findings = work.kind === "research" ? found : undefined;
     if (findings !== undefined || (!repeat && !started)) this.#options.ended?.(id, title, findings);

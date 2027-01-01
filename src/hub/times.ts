@@ -3,8 +3,17 @@ export type Repeat = (typeof REPEATS)[number];
 
 const HOUR = 3_600_000;
 
-/** Reads a local time like 2026-12-31T09:00. Undefined if there is no such day or time. */
+/** Reads a local time like 2026-12-31T09:00. Undefined if there is no such day or time, also because the clocks skip it. */
 export function parseTime(text: string): Date | undefined {
+  const date = localTime(text);
+  return date && writeTime(date) === text.trim() ? date : undefined;
+}
+
+/**
+ * The same, but a time that the clocks skip becomes the one they show instead. For saved times, which
+ * were real where they were saved, but may not be where a hub that took over runs.
+ */
+export function localTime(text: string): Date | undefined {
   const match = /^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d)$/.exec(text.trim());
   if (!match) return undefined;
   const [year, month, day, hour, minute] = match.slice(1).map(Number) as [number, number, number, number, number];

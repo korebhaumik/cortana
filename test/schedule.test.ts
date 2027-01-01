@@ -18,6 +18,13 @@ const at = (text: string) => parseTime(text)!.getTime();
 
 const says = (text: string) => ({ parts: [{ text }] });
 
+/** Where the clocks go from 02:00 to 03:00 on 28 March 2027. */
+function inBerlin(t: Test) {
+  const before = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  process.env.TZ = "Europe/Berlin";
+  t.after(async () => void (process.env.TZ = before));
+}
+
 describe("times", () => {
   it("says a moment in everyday words", () => {
     const from = (time: string, now = "2026-12-31T14:00") => clock(at(time), at(now));
@@ -33,6 +40,12 @@ describe("times", () => {
   it("reads only real local times", () => {
     assert.equal(writeTime(parseTime("2026-12-31T09:05")!), "2026-12-31T09:05");
     for (const wrong of ["2026-02-30T09:00", "2026-12-31T24:00", "2026-12-31T09:60", "tomorrow", "2026-12-31"]) assert.equal(parseTime(wrong), undefined, wrong);
+  });
+
+  it("refuses a time that the clocks skip", (t) => {
+    inBerlin(t);
+    for (const skipped of ["2027-03-28T02:00", "2027-03-28T02:30"]) assert.equal(parseTime(skipped), undefined, skipped);
+    for (const real of ["2027-03-28T01:59", "2027-03-28T03:00", "2027-10-31T02:30"]) assert.equal(writeTime(parseTime(real)!), real);
   });
 
   it("finds the next repeat, counted from the first time", () => {
@@ -247,6 +260,18 @@ describe("the scheduler", () => {
     await next.close();
     assert.equal(runs, 2);
     assert.deepEqual(alerts, []);
+  });
+
+  it("says that the clocks skip a time, but goes on with one saved where they don't", async (t) => {
+    inBerlin(t);
+    const { made, store, alerts, to } = scheduler(t);
+    assert.match(made.add("x", remind("x"), "2027-03-28T02:30"), /clocks skip 2027-03-28T02:30/);
+    // A hub in another time zone took over.
+    store.add({ id: "abc123", title: "Water", work: remind("Water"), first: "2027-03-28T02:30", repeat: "daily", due: at("2027-03-28T03:30") });
+    await to("2027-03-28T03:30");
+    await to("2027-03-28T03:31");
+    assert.equal(alerts.length, 1);
+    assert.equal(writeTime(new Date(store.get("abc123")!.due)), "2027-03-29T03:30");
   });
 
   it("says what really happened when you cancel a task that is just starting", async (t) => {
