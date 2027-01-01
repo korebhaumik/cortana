@@ -18,7 +18,7 @@ import { isActive, PERSONAL, type AgentUsage, type AnswerMessage, type Cleaned, 
 import type { Following, WorkerStore, WorkerTask } from "../store/worker-store.ts";
 import { runSetup } from "./setup.ts";
 import { DESCRIBE, isMerged, openPullRequest, type PullRequest } from "./pull-request.ts";
-import { reasonToKeep, removeTree, restoreTree, sizesOf } from "./cleanup.ts";
+import { reasonToKeep, removeTree, restoreTree, sizesOf, stampOf } from "./cleanup.ts";
 import { filesIn, saveFiles, type Fetch } from "./files.ts";
 import { createReviewTree, createWorktree, diffOf, git, mergedUpTo, moveReviewTree, ownFiles, partsFrom, summarize, type WorkSummary, type Worktree } from "./git.ts";
 
@@ -164,7 +164,7 @@ export class Runner {
   /** Tasks whose worktree was just made or brought back, and has yet to be set up. */
   readonly #fresh = new Set<string>();
   /** The latest look at what can be removed. Only what you were shown is ever removed. */
-  #surveyed: { id: string; found: Record<Leftover, string[]>; tasks: Map<string, number>; general: string } | undefined;
+  #surveyed: { id: string; found: Record<Leftover, string[]>; tasks: Map<string, number>; general: string; stamps: Map<string, string | undefined> } | undefined;
   /** Tasks, or the personal space, that can't start while something of theirs is removed. */
   readonly #cleaning = new Set<string>();
   #cleanup: Promise<unknown> = Promise.resolve();
@@ -419,7 +419,9 @@ export class Runner {
     const general = await readdir(personal).catch(() => []);
     if (busy && general.length) kept.push({ name: PERSONAL, why: "is in use by a task" });
     const found = { trees: trees.map((task) => task.id), files: files.map((task) => task.id), general: busy ? [] : general };
-    this.#surveyed = { id, found, tasks: new Map(all.map((task) => [task.id, task.seq])), general: generalWork(all) };
+    const stamps = new Map<string, string | undefined>();
+    for (const path of [...found.files.map((name) => join(attachments, name)), ...found.general.map((name) => join(personal, name))]) stamps.set(path, await stampOf(path));
+    this.#surveyed = { id, found, tasks: new Map(all.map((task) => [task.id, task.seq])), general: generalWork(all), stamps };
     const [treeSizes, fileSizes, generalSizes] = await Promise.all([
       sizesOf([...trees, ...staying].map((task) => task.path!)),
       sizesOf(files.map((task) => join(attachments, task.id))),
@@ -470,6 +472,13 @@ export class Runner {
         this.#cleaning.delete(lock);
       }
     };
+    /** Nothing brings these back, so you may only lose what you were shown. */
+    const removeSame = async (path: string): Promise<string | undefined> => {
+      const stamp = await stampOf(path);
+      if (!stamp || stamp !== known!.stamps.get(path)) return "changed since you looked";
+      await rm(path, { recursive: true });
+      return undefined;
+    };
     const chosen = (["trees", "files", "general"] as const).flatMap((what) => {
       const wanted = new Set(picked[what]);
       return known?.id === survey ? known.found[what].filter((name) => wanted.has(name)).map((name) => ({ what, name })) : [];
@@ -478,15 +487,14 @@ export class Runner {
       if (what === "general") {
         await attempt(what, name, PERSONAL, async () => {
           if (generalWork(store.all()) !== known!.general) return "may have changed since you looked";
-          await rm(join(personal, name), { recursive: true });
-          return undefined;
+          return removeSame(join(personal, name));
         });
         continue;
       }
       await attempt(what, name, name, async () => {
         const task = store.get(name)!;
         if (isActive(task.state) || this.#runs.has(name) || this.#arriving.has(name) || task.seq !== known!.tasks.get(name)) return "was used since you looked";
-        if (what === "files") return void (await rm(join(attachments, name), { recursive: true }));
+        if (what === "files") return removeSame(join(attachments, name));
         const why = await reasonToKeep({ ...task, path: task.path! });
         if (!why) store.setRemovedAt(name, await removeTree(task.path!));
         return why;

@@ -1,5 +1,8 @@
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
+import { lstat, readdir } from "node:fs/promises";
+import { join } from "node:path";
 import { promisify } from "node:util";
 import { git } from "./git.ts";
 
@@ -35,6 +38,23 @@ export async function restoreTree(repo: string, path: string, branch: string | n
     throw new Error(branch ? `Its worktree was removed and its branch ${branch} no longer exists, so this can't go on.` : "The copy it looked at was removed. Start a new review.");
   }
   await git(repo, "worktree", "add", ...(branch ? [path, branch] : ["--detach", path, commit!]));
+}
+
+/** Changes when a file, or anything in a folder, is edited, replaced, added or removed. Undefined if it can't be read. */
+export async function stampOf(path: string): Promise<string | undefined> {
+  const hash = createHash("sha256");
+  const add = async (at: string): Promise<void> => {
+    const info = await lstat(at, { bigint: true }); // A link counts as itself, since only the link would be removed.
+    const folder = info.isDirectory();
+    hash.update(JSON.stringify(folder ? [at] : [at, `${info.ino}`, `${info.size}`, `${info.mtimeNs}`]));
+    if (folder) for (const name of (await readdir(at)).sort()) await add(join(at, name));
+  };
+  try {
+    await add(path);
+    return hash.digest("hex");
+  } catch {
+    return undefined;
+  }
 }
 
 /** How much space each folder or file takes up. Files that share their contents count in full. */

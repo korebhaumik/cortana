@@ -178,6 +178,29 @@ describe("/cleanup", { concurrency: 4 }, () => {
     assert.equal(existsSync(attachments), false);
   });
 
+  it("keeps files that were edited since you looked", async (t) => {
+    const { chat, dir } = await setUp(t);
+    await chat.command("task", { project: "demo", prompt: "SAY hi" });
+    await until(() => chat.said(1).includes("✅"), "the task");
+    const [attachments, personal] = [join(dir, "attachments", idOf(chat)), join(dir, "personal")];
+    mkdirSync(attachments, { recursive: true });
+    mkdirSync(join(personal, "trip/days"), { recursive: true });
+    for (const path of [join(attachments, "a.txt"), join(personal, "plan.md"), join(personal, "same.md"), join(personal, "trip/days/one.md")]) writeFileSync(path, "old");
+
+    await chat.command("cleanup");
+    await until(() => cardWith(chat, "Remove general files") > 0, "the question");
+    for (const path of [join(attachments, "a.txt"), join(personal, "plan.md"), join(personal, "trip/days/one.md")]) writeFileSync(path, "new"); // As long as before.
+    assert.match(await remove(chat, "Remove general files"), /Removed 1 general file or folder[^]*changed since you looked/);
+    assert.deepEqual(readdirSync(personal).sort(), ["plan.md", "trip"]);
+    assert.equal(readFileSync(join(personal, "trip/days/one.md"), "utf8"), "new");
+
+    await chat.command("cleanup");
+    await until(() => cardWith(chat, "Remove attachments") > 0, "the question");
+    writeFileSync(join(attachments, "a.txt"), "newer");
+    assert.match(await remove(chat, "Remove attachments"), /Removed 0 tasks' attachments[^]*changed since you looked/);
+    assert.equal(readFileSync(join(attachments, "a.txt"), "utf8"), "newer");
+  });
+
   it("removes only what you picked", async (t) => {
     const { chat, dir, repo } = await setUp(t);
     for (const n of [1, 2, 3]) {
