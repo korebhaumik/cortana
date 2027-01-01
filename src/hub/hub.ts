@@ -824,6 +824,12 @@ export class Hub {
     );
   }
 
+  /** An agent went quiet, or works again after that. Only you can tell whether it is worth waiting for. */
+  #showStuck(task: HubTask, text: string, stuck: boolean): void {
+    if (stuck) this.#offer(task, text, [{ label: "Stop", kind: "stop" }]);
+    else this.#retireOffers(task, text);
+  }
+
   #offerReview(task: HubTask): void {
     this.#offer(task, "Want a second pair of eyes on this?", [REVIEW]);
   }
@@ -1775,6 +1781,7 @@ export class Hub {
   }
 
   #handle(taskId: string, event: TaskEvent): void {
+    if (event.kind === "notice" && event.stuck !== undefined) return this.#showStuck(this.#store.get(taskId)!, event.text, event.stuck);
     if (event.kind === "queued") {
       const before = this.#store.get(taskId)!;
       if (before.state === "waiting") this.#retireOffers(before);

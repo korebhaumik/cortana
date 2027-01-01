@@ -203,6 +203,8 @@ Your Mac still turns what you say into text while it's muted, only to notice the
 
 **While an agent works,** its thread shows that Cortana is typing. It stops while a question waits for you, and once the task ends.
 
+**When an agent goes quiet** for 10 minutes, its thread says so, with what it was last doing and a **Stop** button. It isn't stopped by itself, because a long build or test run looks the same. If it goes on, the message says that and the button goes away. Time in which it waits for your answer doesn't count. Change `quietMinutes` in `~/.cortana/config.json` for a longer or shorter time, then run `bun run cortana restart`.
+
 **When a task ends,** its answer, a small line with the branch and what changed, and the buttons that fit come in one message. Once you press a button or the task goes on, the message says so and only **Open pull request** stays. Results and failures notify you, and plans and questions ping you. Notes about progress, such as "Queued" or what the agent is going to do, arrive silently.
 
 **The latest code.** A new task first fetches the project's main branch, or the base you set for it, from `origin` and starts from there. Your own branch and files aren't touched. If your local branch has commits that aren't on `origin`, the task starts from your branch instead. If `origin` can't be reached, the task uses what the Mac already has and says so.

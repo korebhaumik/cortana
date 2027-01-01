@@ -15,7 +15,7 @@ async function withSetup(t: Parameters<typeof setUp>[0]) {
   const { chat, dir, repo } = env;
   await env.worker.close();
   await disconnected(chat);
-  const config = { name: "air", maxTasks: 1, workOnBattery: false, taskMinutes: 1, opencodeModel: "free/model", projects: { demo: { path: repo, setup: 'echo ran >> "$PWD.setup"' } } };
+  const config = { name: "air", maxTasks: 1, workOnBattery: false, taskMinutes: 1, quietMinutes: 10, opencodeModel: "free/model", projects: { demo: { path: repo, setup: 'echo ran >> "$PWD.setup"' } } };
   env.worker = env.startWorker({ config });
   await connected(chat);
   await chat.command("task", { project: "demo", prompt: "SAY hello" });

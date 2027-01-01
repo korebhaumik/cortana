@@ -300,7 +300,7 @@ export async function setUp(
     const start = (more: Partial<WorkerOptions> = {}, config: Partial<WorkerOptions["config"]> = {}) => {
       const worker = startWorker({
         key,
-        config: { name, maxTasks: 1, workOnBattery: false, taskMinutes: 1, opencodeModel: "free/model", projects: { demo: { path: copy } }, ...config },
+        config: { name, maxTasks: 1, workOnBattery: false, taskMinutes: 1, quietMinutes: 10, opencodeModel: "free/model", projects: { demo: { path: copy } }, ...config },
         database: join(home, "worker.db"),
         worktrees: join(home, "worktrees"),
         personal: join(home, "personal"),
@@ -328,7 +328,7 @@ export async function setUp(
   }
   function startWorker(more: Partial<WorkerOptions> = {}) {
     return new Worker({
-      config: { name: "air", maxTasks: 1, workOnBattery: false, taskMinutes: 1, opencodeModel: "free/model", projects: { demo: { path: repo } }, ...worker },
+      config: { name: "air", maxTasks: 1, workOnBattery: false, taskMinutes: 1, quietMinutes: 10, opencodeModel: "free/model", projects: { demo: { path: repo } }, ...worker },
       hubUrl: `ws://127.0.0.1:${env.hub.port}`,
       key: KEY,
       database: join(dir, "worker.db"),
