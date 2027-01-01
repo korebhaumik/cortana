@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -112,6 +112,22 @@ it("saves files under safe names, and nothing too large", async (t) => {
   const huge: Fetch = async () => new Response(new Uint8Array(26 * 1024 * 1024));
   assert.deepEqual(await saveFiles(join(dir, "big"), [link("big.bin")], huge), { paths: [], failed: ["big.bin"] });
   assert.deepEqual(readdirSync(join(dir, "big")), []);
+});
+
+it("keeps files with the same name apart when they arrive at once", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "cortana-files-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  let arrived = 0;
+  const both = Promise.withResolvers<void>();
+  const together: Fetch = async (url) => {
+    if (++arrived === 2) both.resolve();
+    await both.promise;
+    return new Response(url.split("/").at(-1));
+  };
+  const saved = await Promise.all(["one", "two"].map((path) => saveFiles(dir, [link("a.txt", path)], together)));
+  assert.deepEqual(saved.flatMap(({ failed }) => failed), []);
+  assert.deepEqual(saved.map(({ paths }) => readFileSync(paths[0]!, "utf8")), ["one", "two"]);
+  assert.deepEqual(readdirSync(dir).sort(), ["2-a.txt", "a.txt"]);
 });
 
 it("only reads files that an agent may send", async (t) => {
