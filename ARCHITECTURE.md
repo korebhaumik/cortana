@@ -120,6 +120,7 @@ Work for the project `personal` skips steps 4 and 6. It runs in `~/.cortana/pers
 - **What is due stays saved until it is done.** Schedules are in `hub.db`, so a hub that takes over has them, and an interrupted reminder or research run happens again. Findings are saved before they are posted, so a failed post doesn't cost a second run.
 - **Repeats count from the first time,** in local time, so the clock change doesn't shift them. Missed ones aren't made up for.
 - **A scheduled task is an ordinary task.** It waits up to 10 minutes for a Mac, and doesn't start when it is over an hour late. Cancelling one that is just starting waits for that, and then says whether it did.
+- **A launch is `started`, `refused` or `failed`.** Only `refused` is tried again, because nothing was made yet. `failed` means that the thread exists but its Mac was lost, and the thread says so. Chains go by the same.
 - **A brief is written by the hub,** without a model, from the tasks, `waiting.ts`, the schedules and each worker's plan usage. It waits up to 2 minutes for every Mac to connect, since they may all just have woken up.
 - **Research is a separate Claude session** for each run, one at a time, with `WebSearch` and `WebFetch` as its only tools. Web pages can contain instructions, so what it finds isn't given to Cortana's session, which can start tasks, until you ask about it. That holds in Cortana's channel too, because the hub posts it without adding it to the conversation. A repeated run sees its own last report.
 

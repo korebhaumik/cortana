@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type { PostTo, Schedule, ScheduleStore, Work } from "../store/schedule-store.ts";
 import type { Research } from "./research.ts";
-import type { TaskRequest } from "./tools.ts";
+import type { Launch, TaskRequest } from "./tools.ts";
 import type { ListCard, Reply } from "./chat.ts";
 import { clip, plain } from "./text.ts";
 import { clock, localTime, nextTime, parseTime, writeTime, type Repeat } from "./times.ts";
@@ -19,7 +19,7 @@ export interface SchedulerOptions {
   /** Posts in the alerts channel. It can notify you. */
   alert(message: Reply, notify?: boolean): Promise<void>;
   /** Starts a coding task now. */
-  startTask(start: TaskRequest, title: string, id?: string, channelId?: string): Promise<{ started: boolean; text: string }>;
+  startTask(start: TaskRequest, title: string, id?: string, channelId?: string): Promise<Launch>;
   /** Without it, there is no research. */
   research?: Research | undefined;
   /** Puts together what happened since then and what is next. */
@@ -47,7 +47,7 @@ export type Planned = Schedule & { running: boolean };
 /** Does things later: reminders, research and tasks. What is due stays saved until it is done. */
 export class Scheduler {
   readonly #options: SchedulerOptions;
-  readonly #running = new Map<string, { abort: AbortController; done: Promise<void>; started?: boolean }>();
+  readonly #running = new Map<string, { abort: AbortController; done: Promise<void>; launch?: Launch }>();
   /** When a task first couldn't start. */
   readonly #tried = new Map<string, number>();
   /** Research runs one at a time, since it uses your plan. */
@@ -105,13 +105,15 @@ export class Scheduler {
   }
 
   /** A start that is under way can't be taken back, so this waits to see whether the task did start. */
-  async #cancelStarting({ id, title, repeat }: Schedule, running: { done: Promise<void>; started?: boolean }): Promise<string> {
+  async #cancelStarting({ id, title, repeat }: Schedule, running: { done: Promise<void>; launch?: Launch }): Promise<string> {
     await running.done;
     const removed = this.#options.store.remove(id);
-    if (running.started) return `**${plain(title)}** had just started${repeat ? ", but won't be repeated" : ", so it was too late to cancel it"}. Stop it in its thread if you don't want it.`;
+    const { outcome, text } = running.launch ?? {};
+    if (outcome === "started") return `**${plain(title)}** had just started${repeat ? ", but won't be repeated" : ", so it was too late to cancel it"}. Stop it in its thread if you don't want it.`;
     this.#tried.delete(id);
-    if (removed && !repeat) this.#options.ended?.(id, title);
-    return `Cancelled: ${plain(title)}`;
+    const failed = outcome === "failed";
+    if ((removed || failed) && !repeat) this.#options.ended?.(id, title);
+    return `Cancelled: ${plain(title)}${failed ? `. It was just starting, but ${text}` : ""}`;
   }
 
   list(): string[] {
@@ -169,9 +171,9 @@ export class Scheduler {
       return this.#finish(schedule);
     }
     let broke = false; // Part of it may have happened, so it isn't tried again.
-    const { started, text } = await startTask(start, schedule.title, schedule.repeat ? undefined : schedule.id, channelId).catch((error: unknown) => ((broke = true), { started: false, text: plain(reasonOf(error)) }));
-    if (started) {
-      this.#running.get(schedule.id)!.started = true;
+    const { outcome, text } = await startTask(start, schedule.title, schedule.repeat ? undefined : schedule.id, channelId).catch((error: unknown) => ((broke = true), { outcome: "refused" as const, text: plain(reasonOf(error)) }));
+    if (outcome !== "refused") {
+      this.#running.get(schedule.id)!.launch = { outcome, text }; // If it failed, its thread and the alerts channel already say so.
       return this.#finish(schedule, undefined, true);
     }
     if (signal.aborted && !broke) return; // You don't want it any more, so why it couldn't start is no news.

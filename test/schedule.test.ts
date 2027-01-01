@@ -8,9 +8,10 @@ import type { HubOptions } from "../src/hub/hub.ts";
 import type { Topic } from "../src/hub/research.ts";
 import { Scheduler, type SchedulerOptions } from "../src/hub/scheduler.ts";
 import { clock, nextTime, parseTime, writeTime, type Repeat } from "../src/hub/times.ts";
+import type { Launch } from "../src/hub/tools.ts";
 import { BrainStore } from "../src/store/brain-store.ts";
 import { ScheduleStore } from "../src/store/schedule-store.ts";
-import { FAKE_AGENTS, setUp, until, wordsOf } from "./helpers.ts";
+import { disconnected, FAKE_AGENTS, setUp, until, wordsOf } from "./helpers.ts";
 
 type Test = Parameters<typeof setUp>[0];
 const MINUTE = 60_000;
@@ -75,7 +76,7 @@ function scheduler(t: Test, more: Partial<SchedulerOptions> = {}) {
       store,
       post: async (message) => void posts.push(wordsOf(message)),
       alert: async (message, notify) => void alerts.push(`${notify ? "🔔 " : ""}${wordsOf(message)}`),
-      startTask: async () => ({ started: true, text: "Started" }),
+      startTask: async () => ({ outcome: "started" as const, text: "Started" }),
       brief: async () => says("brief"),
       allConnected: () => true,
       redact: (text) => text,
@@ -132,7 +133,7 @@ describe("the scheduler", () => {
 
   it("gives a missed reminder once, says when it was due, and doesn't start a missed task", async (t) => {
     let started = 0;
-    const { made, alerts, to } = scheduler(t, { startTask: async () => (started++, { started: true, text: "" }) });
+    const { made, alerts, to } = scheduler(t, { startTask: async () => (started++, { outcome: "started" as const, text: "" }) });
     made.add("Water", remind("Water"), "2026-12-30T15:00", "daily");
     made.add("Tidy up", task, "2026-12-31T02:00");
     await to("2027-01-02T10:00");
@@ -157,7 +158,7 @@ describe("the scheduler", () => {
 
   it("waits a while for a Mac, then says why a task can't start", async (t) => {
     let tries = 0;
-    const { made, alerts, to } = scheduler(t, { startTask: async () => (tries++, { started: false, text: "No worker is connected." }) });
+    const { made, alerts, to } = scheduler(t, { startTask: async () => (tries++, { outcome: "refused" as const, text: "No worker is connected." }) });
     made.add("Tidy up", task, "2026-12-30T15:00");
     await to("2026-12-30T15:00");
     await to("2026-12-30T15:05");
@@ -166,6 +167,16 @@ describe("the scheduler", () => {
     assert.match(alerts.join(), /Tidy up\*\* couldn't start: No worker is connected/);
     await to("2026-12-30T15:11");
     assert.equal(tries, 3);
+  });
+
+  it("doesn't try again when a task failed in its thread", async (t) => {
+    let tries = 0;
+    const ended: string[] = [];
+    const { made, alerts, to } = scheduler(t, { startTask: async () => (tries++, { outcome: "failed" as const, text: "its Mac was lost" }), ended: (id) => void ended.push(id) });
+    made.add("Tidy up", task, "2026-12-30T15:00");
+    for (const minute of ["00", "01", "20"]) await to(`2026-12-30T15:${minute}`);
+    assert.equal(tries, 1);
+    assert.deepEqual([made.list(), alerts, ended], [[], [], []]); // The thread and its report say it, and what waits for it stays.
   });
 
   it("gives a brief about the time since the last one, once every Mac had a chance to connect", async (t) => {
@@ -276,21 +287,22 @@ describe("the scheduler", () => {
 
   it("says what really happened when you cancel a task that is just starting", async (t) => {
     for (const repeat of [undefined, "daily"] as const) {
-      for (const starts of [true, false]) {
-        const launch = Promise.withResolvers<{ started: boolean; text: string }>();
+      for (const outcome of ["started", "failed", "refused"] as const) {
+        const launch = Promise.withResolvers<Launch>();
         const ended: string[] = [];
         let tries = 0;
         const { made, alerts, to } = scheduler(t, { startTask: () => (tries++, launch.promise), ended: (id) => void ended.push(id) });
         made.add("Tidy up", task, "2026-12-30T15:00", repeat);
         await to("2026-12-30T15:00");
         const said = made.cancel(made.all()[0]!.id);
-        launch.resolve({ started: starts, text: "No worker is connected." });
-        if (starts) assert.match(await said, /had just started[^]*Stop it in its thread/);
+        launch.resolve({ outcome, text: "its Mac was lost" });
+        if (outcome === "started") assert.match(await said, /had just started[^]*Stop it in its thread/);
+        else if (outcome === "failed") assert.equal(await said, "Cancelled: Tidy up. It was just starting, but its Mac was lost");
         else assert.equal(await said, "Cancelled: Tidy up");
         await to("2026-12-31T15:00");
         assert.equal(tries, 1);
         assert.deepEqual([made.list(), alerts], [[], []]);
-        assert.equal(ended.length, !starts && !repeat ? 1 : 0); // What waits for it stays if it did start.
+        assert.equal(ended.length, outcome !== "started" && !repeat ? 1 : 0); // What waits for it stays if it did start.
       }
     }
   });
@@ -362,6 +374,30 @@ describe("schedules in the hub", { concurrency: 4 }, () => {
     await chat.reply("thread-1", "WRITE b.txt");
     await until(() => chat.said().includes("Wrote b.txt"), "the follow-up");
     assert.equal(chat.alerts.length, 1);
+  });
+
+  it("doesn't say that a task started if its Mac was lost at that moment", async (t) => {
+    const { chat, ask, worker } = await withBrain(t);
+    const open = chat.openThread.bind(chat);
+    const [opening, cancelled] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+    chat.openThread = async (...args) => {
+      opening.resolve();
+      await cancelled.promise;
+      await worker.close();
+      await disconnected(chat);
+      return open(...args);
+    };
+    const start = { project: "demo", title: "Add a file", prompt: "WRITE a.txt", kind: "light", model: "haiku", reasoning: "medium" };
+    const id = /`(\w{6})`/.exec(await ask("start_task", { ...start, at: now(), repeat: "daily" }))![1]!;
+    await opening.promise;
+    const cancelling = chat.command("schedules", { cancel: id });
+    cancelled.resolve();
+    assert.match(await cancelling, /^Cancelled: Add a file\. It was just starting, but `\w{6}` couldn't start: the worker on air disconnected/);
+    await until(() => chat.alerts.length > 0, "the report");
+    await new Promise((resolve) => setTimeout(resolve, 150)); // Enough to look at the clock a few more times.
+    assert.equal(chat.alerts.length, 1);
+    assert.match(chat.alerts[0]!, /Add a file\*\* is failed[^]*disconnected before the task could start/);
+    assert.equal(chat.threads.size, 1);
   });
 
   it("gives a brief of what ended, what needs you, what is planned and how much of the plans is used", async (t) => {

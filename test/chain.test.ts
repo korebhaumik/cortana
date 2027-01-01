@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 import type { HubOptions } from "../src/hub/hub.ts";
 import { onGitHub } from "./github.ts";
-import { FAKE_AGENTS, setUp, until, type FakeChat } from "./helpers.ts";
+import { disconnected, FAKE_AGENTS, setUp, until, type FakeChat } from "./helpers.ts";
 
 type Test = Parameters<typeof setUp>[0];
 const idOf = (chat: FakeChat, n = 1) => /`(\w{6})`/.exec(chat.status(n))![1]!;
@@ -154,6 +154,27 @@ describe("chains", { concurrency: 4 }, () => {
     await ask("cancel_schedule", { id });
     await until(() => chat.posts.some((post) => /\*\*Next step\*\* won't start/.test(post)), () => chat.posts.join("\n"));
     assert.equal(chat.threads.size, 0);
+  });
+
+  it("says once that the next task failed if its Mac was lost at that moment", async (t) => {
+    const { chat, worker } = await setUp(t, {}, undefined, { scheduleEveryMs: 20 });
+    await chat.command("task", { project: "demo", prompt: "WRITE a.txt\nPAUSE" });
+    await until(() => chat.status().includes("**Now** · waiting"), "the first task to run");
+    waiting(await chat.command("task", { project: "demo", prompt: "WRITE b.txt", after: idOf(chat) }));
+    const open = chat.openThread.bind(chat);
+    chat.openThread = async (...args) => {
+      await worker.close();
+      await disconnected(chat);
+      return open(...args);
+    };
+    await chat.reply("thread-1", "go on");
+    await until(() => chat.said().includes("**WRITE b.txt**"), () => chat.said());
+    await new Promise((resolve) => setTimeout(resolve, 150)); // Enough to look a few more times.
+    assert.match(chat.said(), /⚠️ \*\*WRITE b\.txt\*\*: `\w{6}` couldn't start: the worker on air disconnected/);
+    assert.doesNotMatch(chat.said(), /➡️|I keep trying/);
+    assert.equal(chat.threads.size, 2);
+    assert.match(chat.said(2), /disconnected before the task could start/);
+    assert.equal(await chat.command("schedules"), "Nothing is scheduled.");
   });
 
   it("still starts the next task when the hub restarted in between", async (t) => {

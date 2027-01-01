@@ -29,7 +29,7 @@ import { Standbys } from "./standbys.ts";
 import { State } from "./state.ts";
 import { clip, closed, forDiscord, plain, redactor, split, withoutLocalLinks } from "./text.ts";
 import { writeTime } from "./times.ts";
-import type { TaskRequest, ToolHandlers, ToolInput } from "./tools.ts";
+import type { Launch, TaskRequest, ToolHandlers, ToolInput } from "./tools.ts";
 import { Waiting } from "./waiting.ts";
 import { isRecording, type Transcribe } from "./voice.ts";
 import { hashKey, WorkerLink } from "./worker-link.ts";
@@ -135,10 +135,7 @@ export class Hub {
       store: this.#schedules,
       post: (message, channelId) => (typeof message === "string" ? this.#post(redactor(options.secrets)(message), channelId) : options.chat.post(message, channelId)),
       alert: (message, notify) => (typeof message === "string" ? this.#alert(message, notify) : options.chat.alert(message)),
-      startTask: async (start, title, id, channelId) => {
-        const text = await this.#startNow(start, [], { scheduled: title, id, channelId });
-        return { started: /^(Started|Queued)/.test(text), text };
-      },
+      startTask: async (start, title, id, channelId) => this.#startNow(start, [], { scheduled: title, id, channelId }),
       brief: (since) => this.#brief(since),
       allConnected: () => this.#store.hosts().every(({ name }) => this.#link.hello(name)),
       ended: (id, title, found) => {
@@ -171,10 +168,7 @@ export class Hub {
       store: this.#links,
       task: (id) => this.#store.get(id),
       schedule: (id) => this.#schedules.get(id),
-      start: async (link, before) => {
-        const text = await this.#startNext(link, before);
-        return { started: /^(Started|Queued)/.test(text), text };
-      },
+      start: async (link, before) => this.#startNext(link, before),
       goingOn: (id) => Date.now() - (this.#messaged.get(id) ?? 0) < RESUMING_MS,
       wake: (link, before, turn) => this.#followUp(link, before, turn),
       tell: (id, text, channelId) => {
@@ -491,23 +485,24 @@ export class Hub {
   }
 
   /** Opus is what heavy work runs on, so a task on it gets a Review button. */
-  #taskCommand({ plan, after, ...options }: Command["options"]): Promise<string> {
+  async #taskCommand({ plan, after, ...options }: Command["options"]): Promise<string> {
     const { project = "", prompt = "", model = "opus", reasoning = "medium", host } = options;
     const kind = model === "opus" ? "heavy" : "light";
-    if (!after) return this.#start(options, { kind, plan: plan === "true" });
+    if (!after) return (await this.#start(options, { kind, plan: plan === "true" })).text;
     const name = MODEL_NAMES.find((known) => known === model);
-    if (!name || !prompt.trim()) return this.#start(options, { kind });
+    if (!name || !prompt.trim()) return (await this.#start(options, { kind })).text;
     const start = { project, prompt, title: prompt, kind, model: name, reasoning: reasoning as TaskRequest["reasoning"], host, plan: plan === "true" } as const;
     return this.#chain.add(prompt, after, { kind: "task", start });
   }
 
   /** Starts work whose turn has come, and tells its agent what came before. */
-  #startNext({ id, title, work }: Link, before: Before, files: FileLink[] = []): string | Promise<string> {
+  #startNext({ id, title, work }: Link, before: Before, files: FileLink[] = []): Launch | Promise<Launch> {
     const earlier = "task" in before ? before.task : undefined;
     const about = "task" in before ? clip(before.task.prompt.replace(/\s+/g, " "), 200) : before.finding.title;
     const report = "task" in before ? (before.task.report ?? "") : before.finding.text;
     if (work.kind === "research") {
-      return this.#scheduler.add(title, { ...work, prompt: work.prompt + follow(about, report), onlyIfNew: false }, undefined, undefined, id);
+      const text = this.#scheduler.add(title, { ...work, prompt: work.prompt + follow(about, report), onlyIfNew: false }, undefined, undefined, id);
+      return this.#schedules.get(id) ? { outcome: "started", text } : refused(text);
     }
     if (work.kind === "follow_up") throw new Error("only Cortana can do a follow-up");
     const { start } = work;
@@ -551,23 +546,23 @@ export class Hub {
     return this.#chain.cancel(id) ?? this.#scheduler.cancel(id);
   }
 
-  async #start({ project = "", prompt = "", model = "opus", reasoning = "medium", host: named }: Command["options"], more: Details): Promise<string> {
+  async #start({ project = "", prompt = "", model = "opus", reasoning = "medium", host: named }: Command["options"], more: Details): Promise<Launch> {
     const { kind, title = prompt, note = "", review, files = [], scheduled, plan = false, id = randomBytes(3).toString("hex"), on, channelId } = more;
-    if (!this.#link.workers().length) return "No worker is connected. Start one with `cortana worker`.";
+    if (!this.#link.workers().length) return refused("No worker is connected. Start one with `cortana worker`.");
     const name = MODEL_NAMES.find((known) => known === model);
-    if (!name) return `I don't know the model "${plain(model)}". Choose one of: ${MODEL_NAMES.join(", ")}.`;
-    if (!prompt.trim()) return "Tell me what to do in `prompt`.";
+    if (!name) return refused(`I don't know the model "${plain(model)}". Choose one of: ${MODEL_NAMES.join(", ")}.`);
+    if (!prompt.trim()) return refused("Tell me what to do in `prompt`.");
     if (review && !REVIEW_MODELS.some((known) => known === name)) {
-      return `${name} can't be kept from editing, so it can't review. Use one of: ${REVIEW_MODELS.join(", ")}.`;
+      return refused(`${name} can't be kept from editing, so it can't review. Use one of: ${REVIEW_MODELS.join(", ")}.`);
     }
     if (plan && !REVIEW_MODELS.some((known) => known === name)) {
-      return `${name} can't be kept from building right away, so it can't plan first. Use one of: ${REVIEW_MODELS.join(", ")}.`;
+      return refused(`${name} can't be kept from building right away, so it can't plan first. Use one of: ${REVIEW_MODELS.join(", ")}.`);
     }
-    if (review && project === PERSONAL) return "The personal space has no branches, so there is nothing to review.";
+    if (review && project === PERSONAL) return refused("The personal space has no branches, so there is nothing to review.");
     const { agent } = profileFor(name, "");
     const usual = this.#store.usualHost(project);
     const choice = chooseHost(this.#hostViews(), { project, agent, host: named, usual });
-    if ("problem" in choice) return choice.problem;
+    if ("problem" in choice) return refused(choice.problem);
     const host = choice.host.name;
     const full = this.#store.places(host) >= this.#link.hello(host)!.maxTasks;
     const author = review?.task ? this.#store.get(review.task) : undefined;
@@ -585,21 +580,23 @@ export class Hub {
     const { id: taskId } = task;
     if (!this.#link.send(host, { type: "start", taskId, project, prompt: prompt + note + (kind === "heavy" && !plan ? HEADS_UP : ""), branch: branchName(title), model: name, reasoning, files, plan, ...(on ? { on } : {}), ...(review ? { review } : {}) })) {
       this.#fail(this.#store.get(taskId)!, "The worker disconnected before the task could start.");
-    } else if (author) this.#relay.say(this.#store.get(taskId)!, `🔍 ${name} is reviewing this, at ${reasoning} reasoning. It can't change anything.`, true);
-    return `${full ? "Queued" : "Started"} \`${taskId}\` on ${plain(host)} in <#${author ? threadOf(author) : threadId}>.`;
+      return { outcome: "failed", text: `\`${taskId}\` couldn't start: the worker on ${plain(host)} disconnected. See <#${author ? threadOf(author) : threadId}>.` };
+    }
+    if (author) this.#relay.say(this.#store.get(taskId)!, `🔍 ${name} is reviewing this, at ${reasoning} reasoning. It can't change anything.`, true);
+    return { outcome: "started", text: `${full ? "Queued" : "Started"} \`${taskId}\` on ${plain(host)} in <#${author ? threadOf(author) : threadId}>.` };
   }
 
   /** Reviews a task's branch, on the Mac that has it. */
-  #review(id: string, options: { prompt?: string; model?: string; reasoning?: string } = {}): string | Promise<string> {
+  #review(id: string, options: { prompt?: string; model?: string; reasoning?: string } = {}): Launch | Promise<Launch> {
     const author = this.#store.get(id.trim());
-    if (!author) return "There's no task with that ID.";
-    if (author.kind === "review") return "That task is a review itself.";
-    if (this.#deleting.has(author.id)) return BEING_DELETED;
-    if (author.project === PERSONAL) return "That task ran in the personal space, which has no branches, so there is nothing to review.";
-    if (!author.branch) return "That task has no branch to review yet.";
-    if (author.planning && !author.commits) return "That task is only a plan so far, so there is nothing to review yet.";
-    if (isActive(author.state)) return `\`${author.id}\` is still ${author.state}. Review it once it's done.`;
-    if (this.#store.reviewsOf(author.id).length) return "A review of that task is already under way.";
+    if (!author) return refused("There's no task with that ID.");
+    if (author.kind === "review") return refused("That task is a review itself.");
+    if (this.#deleting.has(author.id)) return refused(BEING_DELETED);
+    if (author.project === PERSONAL) return refused("That task ran in the personal space, which has no branches, so there is nothing to review.");
+    if (!author.branch) return refused("That task has no branch to review yet.");
+    if (author.planning && !author.commits) return refused("That task is only a plan so far, so there is nothing to review yet.");
+    if (isActive(author.state)) return refused(`\`${author.id}\` is still ${author.state}. Review it once it's done.`);
+    if (this.#store.reviewsOf(author.id).length) return refused("A review of that task is already under way.");
     // A second opinion should come from a different model than the author.
     const model = options.model ?? (/\bsol\b/.test(author.model) ? "opus" : "sol");
     const reasoning = options.reasoning ?? "high";
@@ -645,9 +642,9 @@ export class Hub {
       case "answer":
         return this.#answer({ type: "answer", taskId: task.id, ...(JSON.parse(action.data) as { questionId: string; option?: number }) });
       case "review": {
-        const answer = await this.#review(task.id);
-        if (!/^(Started|Queued)/.test(answer)) this.#offerReview(task); // Its Mac may be back later.
-        return answer;
+        const { outcome, text } = await this.#review(task.id);
+        if (outcome !== "started") this.#offerReview(task); // Its Mac may be back later.
+        return text;
       }
       case "revise": {
         const text = `Another model reviewed your work and reported the points below. Check each one. Fix those that are right, and say why for any you leave.\n\n${action.data}`;
@@ -842,13 +839,13 @@ export class Hub {
     this.#offer(task, "Want a second pair of eyes on this?", [REVIEW]);
   }
 
-  #reviewAgain(author: HubTask, review: HubTask, model: string, text: string): string {
+  #reviewAgain(author: HubTask, review: HubTask, model: string, text: string): Launch {
     const { host, id: taskId } = review;
     const full = this.#store.places(host) >= (this.#link.hello(host)?.maxTasks ?? 1);
-    if (!this.#link.send(host, { type: "message", taskId, text })) return `${plain(host)} isn't connected. Try again when it's back.`;
+    if (!this.#link.send(host, { type: "message", taskId, text })) return refused(`${plain(host)} isn't connected. Try again when it's back.`);
     this.#store.setArchived(author.id, false); // In use from now on, although the worker may take a while to say so.
     this.#relay.say(review, `🔍 ${model} is reviewing this again. It continues its earlier review and looks at what changed.`, true);
-    return `${full ? "Queued" : "Started"} \`${taskId}\` again on ${plain(host)} in <#${threadOf(author)}>.`;
+    return { outcome: "started", text: `${full ? "Queued" : "Started"} \`${taskId}\` again on ${plain(host)} in <#${threadOf(author)}>.` };
   }
 
   #offerRevision(author: HubTask, findings: string): void {
@@ -1300,7 +1297,7 @@ export class Hub {
     for (const [n, part] of parts.entries()) await this.#options.chat.alert(part, notify && !n);
   }
 
-  #startNow({ title, kind, review_of, branch, plan, ...task }: TaskRequest, files: FileLink[], { note = "", ...more }: Pick<Details, "scheduled" | "id" | "note" | "on" | "channelId"> = {}): string | Promise<string> {
+  #startNow({ title, kind, review_of, branch, plan, ...task }: TaskRequest, files: FileLink[], { note = "", ...more }: Pick<Details, "scheduled" | "id" | "note" | "on" | "channelId"> = {}): Launch | Promise<Launch> {
     if (kind !== "review") return this.#start(task, { kind, title, files, ...more, plan, note: note + (kind === "light" && task.project !== PERSONAL ? KEEP_SMALL : "") });
     return review_of ? this.#review(review_of, task) : this.#start(task, { kind, title, files, ...more, note, review: branch ? { branch } : {} });
   }
@@ -1322,7 +1319,7 @@ export class Hub {
       return task ? use(task) : "There's no task with that ID. Use task_status to see them.";
     };
     return {
-      start_task: ({ files: ids, at, repeat, after, ...start }: ToolInput<"start_task">) => {
+      start_task: async ({ files: ids, at, repeat, after, ...start }: ToolInput<"start_task">) => {
         const { review_of } = start;
         const { channelId } = this.#brain!;
         const picked = this.#brain!.pick(ids);
@@ -1331,10 +1328,10 @@ export class Hub {
         if (after) {
           if (at || repeat) return "Use either after or a time, not both.";
           if (files.length && !this.#chain.ready(after)) return FILES_EXPIRE;
-          const next = async (link: Link, before: Before) => ({ started: true, text: await this.#startNext(link, before, files) });
+          const next = async (link: Link, before: Before) => this.#startNext(link, before, files);
           return this.#chain.add(start.title, after, { kind: "task", start, channelId }, next);
         }
-        if (!at && !repeat) return this.#startNow(start, files, { channelId });
+        if (!at && !repeat) return (await this.#startNow(start, files, { channelId })).text;
         if (review_of) return "A review of a task can't be scheduled. Give the task's branch in `branch` instead.";
         if (files.length) return FILES_EXPIRE;
         // Better to hear about a wrong name now than in the middle of the night.
@@ -1893,6 +1890,8 @@ const revision = (findings: string): Button[] => [
   { label: "Send to author", kind: "revise", data: findings },
   { label: "Not now", kind: "close" },
 ];
+
+const refused = (text: string): Launch => ({ outcome: "refused", text });
 
 interface Details {
   kind: TaskKind;
