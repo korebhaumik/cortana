@@ -264,6 +264,13 @@ You don't need a chain to go on with the same work: a reply in a task's thread c
 
 **Files.** Attach files to a message, in a thread or along with a request to Cortana, up to 25 MB each. They are saved in `~/.cortana/attachments` on the Mac that runs the task, outside the project. You get the full diff as a file, and long answers too. Discord can't show tables, small headings, lines or checkboxes, so Cortana turns those into lists, bold text and symbols. The file with a long answer keeps them as the agent wrote them. Pictures and videos that an agent links to in its answer are attached to it, so you can ask for a screenshot. For general work, that goes for any file it made. An answer can bring 8 files and 8 MB in all, and the thread says if something didn't fit.
 
+**Subagents.** Claude Code and Codex can split a task among helpers of their own. Cortana tells each agent to judge for itself whether and where they help. So a big piece of work is best given as one request: you get one thread, one branch and one pull request. Ask for it "in parallel" if you want to be sure. Ask for separate tasks if you want to review and merge the parts one by one.
+
+- Helpers don't count towards `maxTasks`, but they use your plan faster.
+- Reviews and plans by Claude work without helpers, because they only get tools for reading.
+- The task's post shows what they do, marked with 🧩. Their work counts as a sign of life, so a task isn't reported as quiet while they are busy.
+- A task isn't done before they are. If Codex finishes while some still work, Cortana waits for them and then asks it for its final answer. What they say themselves isn't shown.
+
 **Before and after.** When a task changes how an app or a page looks, its agent takes a screenshot before and after the change if it can run it, and both come with the answer. If files such as `.tsx`, `.vue` or `.css` changed and the answer has no picture, the agent is asked once for one. It says so if it can't take any.
 
 - The pictures come to the thread only. They aren't committed, and aren't added to the pull request.

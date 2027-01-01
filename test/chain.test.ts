@@ -56,6 +56,7 @@ describe("chains", { concurrency: 4 }, () => {
     assert.match(chat.said(3), /1 commit · 1 file changed/); // Only its own work counts.
     const told = readFileSync(join(dir, "worktrees/demo", `${id}.told`), "utf8");
     assert.match(told, /^WRITE b\.txt[^]*Your branch starts from its branch feat\/write-txt-pause,[^]*<earlier>\nHeard: go on\n<\/earlier>/);
+    assert.match(told, /Judge for yourself whether and where subagents help/);
     assert.equal(await chat.command("schedules"), "Nothing is scheduled.");
   });
 
@@ -106,7 +107,7 @@ describe("chains", { concurrency: 4 }, () => {
     await finished(chat);
     assert.match(await chat.command("task", { project: "personal", prompt: "MESS list.md", after: idOf(chat) }), /^Started/);
     await finished(chat, 2);
-    assert.match(readFileSync(join(dir, "personal.told"), "utf8"), /same folder[^]*The blue tent is best/);
+    assert.match(readFileSync(join(dir, "personal.told"), "utf8"), /same folder[^]*The blue tent is best[^]*Judge for yourself whether and where subagents help/);
     // General work can also lead to a project task, which starts from the project's own base.
     assert.match(await chat.command("task", { project: "demo", prompt: "WRITE a.txt", after: idOf(chat) }), /^Started/);
     await finished(chat, 3);

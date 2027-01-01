@@ -21,6 +21,8 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
  *   OPEN            reply with what is in the attached files
  *   LOOK            reply with the pictures it was shown
  *   LIMIT <seconds> [times]  fail as if its plan is used up until then, that many times. "?" gives no time
+ *   HELP <seconds>  start a subagent that works that long, and go on without it. Codex reports it only to a client
+ *                   that can follow subagents. Claude keeps its turn open for it, unless the client can do that
  *   RECALL          reply with the instructions this session was given
  */
 const select = (id: string, category: string, values: string[]) => ({
@@ -49,13 +51,14 @@ let cwd = "";
 let instructions = "";
 let given: unknown;
 let tools: acp.McpServerStdio | undefined;
+let followsHelpers = false;
 let cancelled = () => {};
 let steered = (_text: string) => {};
 const git = (...args: string[]) => execFileSync("git", args, { cwd, stdio: "ignore" });
 
 acp
   .agent({ name: "fake" })
-  .onRequest(acp.methods.agent.initialize, () => ({
+  .onRequest(acp.methods.agent.initialize, ({ params }) => (followsHelpers = "subagents" in (params.clientCapabilities ?? {}), {
     protocolVersion: acp.PROTOCOL_VERSION,
     agentCapabilities: {
       sessionCapabilities: { resume: {}, ...(kind === "antigravity" ? {} : { delete: {} }), ...(kind === "claude" ? { systemPrompt: { mode: { override: {} } } } : {}) },
@@ -167,6 +170,28 @@ acp
       await say(`${kind} looked again: ${from ? execFileSync("git", ["log", "--format=%s", `${from}..HEAD`], { cwd, encoding: "utf8" }).trim() : "no change"}`);
       return { stopReason: "end_turn" };
     }
+    /** What Claude's subagents do comes as a part of the agent's own session, and Codex's as sessions of their own. */
+    const help = async (seconds: number) => {
+      const child = (value: object) =>
+        kind === "claude"
+          ? update({ ...value, _meta: { claudeCode: { parentToolUseId: "help" } } } as unknown as acp.SessionUpdate)
+          : client.notify(acp.methods.client.session.update, { sessionId: "helper", update: value as acp.SessionUpdate });
+      const state = (state: string) => update({ sessionUpdate: "subagent_update", sessionId: "helper", title: "Scout", state: { state } } as unknown as acp.SessionUpdate);
+      const silent = kind === "codex" && !followsHelpers;
+      if (kind === "codex" && !silent) await state("running");
+      for (let n = 0; n < seconds * 5; n++) {
+        if (!silent) await child({ sessionUpdate: "tool_call", toolCallId: `look-${n}`, title: `looking at part ${n}` });
+        if (!silent) await child({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "helper talk" } });
+        await new Promise((resolve) => setTimeout(resolve, 200));
+      }
+      appendFileSync(`${cwd}.helped`, "done\n");
+      if (kind === "codex" && !silent) await state("idle");
+    };
+    let held: Promise<void> | undefined;
+    if (text.startsWith("Your subagents were still working")) {
+      await say(`Helped: ${existsSync(`${cwd}.helped`)}`);
+      return { stopReason: "end_turn" };
+    }
     if (text.startsWith("That was refused")) await say("codex carried on\nWRITE fix.txt");
     if (text.startsWith("Your work is committed.")) {
       await say(kind === "codex" ? "Sure, done!" : "feat(demo): add a file\n\n## What\nAdds a file.\n\n🤖 Generated with [Claude Code](https://claude.com)\nCo-Authored-By: Claude <x@example.invalid>");
@@ -259,11 +284,20 @@ acp
       } else if (order === "LOOK") {
         const types = params.prompt.map((block) => (block.type === "image" ? `${block.mimeType} ${block.data.length > 0}` : "")).filter(Boolean);
         await say(`Saw: ${types.join(", ") || "nothing"} | ${/\[Attached: .*/.exec(text)?.[0]} | ${/\[You can't see .*/.exec(text)?.[0]}`);
+      } else if (order === "HELP") {
+        const working = help(Number(rest));
+        working.catch(() => {});
+        if (kind === "claude" && !followsHelpers) held = working;
       } else if (order === "RECALL") {
         await say(instructions);
       } else if (order === "CRASH") {
         process.exit(3);
       }
+    }
+    if (held) {
+      await Promise.race([held, stop]);
+      // As the real one does, in a message of its own.
+      if (!stopped) await update({ sessionUpdate: "agent_message_chunk", messageId: "after", content: { type: "text", text: "They are done." } });
     }
     return { stopReason: stopped ? "cancelled" : "end_turn" };
   })

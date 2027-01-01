@@ -54,7 +54,7 @@ Discord ── hub ──────── WebSocket ──┬── worker (th
 2. `choose-host.ts` picks a connected Mac that has the project and a signed-in agent.
 3. The hub opens a thread, saves the task and sends `start` to that worker.
 4. The worker saves the task and queues it. When there is room, it fetches the project's base branch, creates a branch and a worktree from it, and runs the project's setup command there if it has one.
-5. The runner opens an ACP session there with the chosen model, reasoning and mode. Progress and questions go back as events.
+5. The runner opens an ACP session there with the chosen model, reasoning and mode. Progress and questions go back as events. The agent may use subagents of its own. When to use them is its own decision. They share the worktree, and `src/agents/helpers.ts` tells their updates from the agent's own. Codex reports them only to a client with the `subagents` capability, and can end its turn before they are done, so the runner waits for them and then asks for the answer again. Claude doesn't get that capability, because its adapter then stops holding the turn open for them.
 6. If the agent leaves uncommitted changes, it is reminded once. The same goes for a changed look without a picture in the answer, which the runner tells by the names of the files in this run's own commits. Finished work on GitHub projects is then pushed as a draft pull request.
 7. A `finished` event carries the summary, the changed files, the diff and the pull request.
 

@@ -1,5 +1,6 @@
 import * as acp from "@agentclientprotocol/sdk";
 import type { AgentCommand } from "./commands.ts";
+import { Helpers, type Helper } from "./helpers.ts";
 import { startAgentProcess, type AgentProcess } from "./process.ts";
 import { answerForm, type Answer, type Question } from "./questions.ts";
 import { configure, type Applied, type Settings } from "./settings.ts";
@@ -9,7 +10,10 @@ export interface OpenSession {
   cwd: string;
   settings: Settings;
   resumeId?: string | undefined;
-  onUpdate(update: acp.SessionUpdate): void;
+  /** `helper` is set for what a subagent of its own does. */
+  onUpdate(update: acp.SessionUpdate, helper?: Helper): void;
+  /** Follows its subagents, so that it isn't ended while they work. */
+  helpers?: boolean;
   /** Passes on its questions. Without this, it can only ask in what it writes. */
   ask?: ((question: Question) => Promise<Answer>) | undefined;
   /** Lets it read files and run commands that change nothing. */
@@ -32,6 +36,7 @@ export class AgentSession {
   /** Goes with the first message: the background, and instructions the agent couldn't take as a system prompt. */
   #preface = "";
   #refusals = { count: 0 };
+  #helpers = new Helpers();
 
   private constructor(
     id: string,
@@ -47,10 +52,12 @@ export class AgentSession {
     this.canSteer = canSteer;
   }
 
-  static async open({ agent, cwd, settings, resumeId, onUpdate, only, readOnly, web, ask }: OpenSession): Promise<AgentSession> {
+  static async open({ agent, cwd, settings, resumeId, onUpdate, helpers: follow, only, readOnly, web, ask }: OpenSession): Promise<AgentSession> {
     const child = startAgentProcess(agent, cwd);
     const calls = new Map<string, acp.ToolCall>();
     const refusals = { count: 0 };
+    const helpers = new Helpers();
+    let root = "";
     let listening = false; // Resuming may replay history, which is not news.
     const { agent: ctx } = acp
       .client({ name: "cortana" })
@@ -74,7 +81,7 @@ export class AgentSession {
       .onNotification(acp.methods.client.session.update, ({ params }) => {
         const { update } = params;
         if ((only || readOnly || web) && update.sessionUpdate === "tool_call") calls.set(update.toolCallId, update);
-        if (listening) onUpdate(update);
+        if (listening) onUpdate(update, helpers.read(params, root));
       })
       .connect(child.stream);
 
@@ -87,7 +94,12 @@ export class AgentSession {
       const init = await ctx.request(acp.methods.agent.initialize, {
         protocolVersion: acp.PROTOCOL_VERSION,
         clientInfo: { name: "cortana", version: "0.0.0" },
-        clientCapabilities: ask ? { elicitation: { form: {} } } : {},
+        clientCapabilities: {
+          ...(ask ? { elicitation: { form: {} } } : {}),
+          // Without this, Codex says nothing about its subagents. Claude's adapter would no longer keep
+          // the turn open for them if it were told the same.
+          ...(follow && agent.id === "codex" ? { subagents: {} } : {}),
+        },
       });
       let id = resumeId;
       let options: acp.SessionConfigOption[];
@@ -114,11 +126,13 @@ export class AgentSession {
         options = created.configOptions ?? [];
       }
       const applied = await configure(ctx, id, options, settings);
+      root = id;
       listening = true;
       const steering = init._meta?.steering as { supported?: boolean } | undefined;
       const session = new AgentSession(id, child, ctx, applied, steering?.supported === true);
       session.#preface = preface;
       session.#refusals = refusals;
+      session.#helpers = helpers;
       return session;
     };
     try {
@@ -132,6 +146,16 @@ export class AgentSession {
   /** How many requests were refused because of the session's limits. */
   get refusals(): number {
     return this.#refusals.count;
+  }
+
+  /** How many of its subagents are still working. */
+  get helpersRunning(): number {
+    return this.#helpers.running;
+  }
+
+  /** Resolves once its subagents are done, or the session is cancelled. */
+  helpersDone(): Promise<void> {
+    return this.#process.during(this.#helpers.done());
   }
 
   async prompt(message: string, pictures: { data: string; mimeType: string }[] = []): Promise<acp.StopReason> {
@@ -158,6 +182,7 @@ export class AgentSession {
   }
 
   async cancel(): Promise<void> {
+    this.#helpers.release();
     await this.#process.noteCommands().catch(() => {});
     await this.#ctx.notify(acp.methods.agent.session.cancel, { sessionId: this.id });
   }
