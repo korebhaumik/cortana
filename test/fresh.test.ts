@@ -26,7 +26,7 @@ async function withRemote(t: Parameters<typeof setUp>[0], project: { base?: stri
   if (project.base) {
     await env.worker.close();
     await disconnected(env.chat);
-    env.worker = env.startWorker({ config: { name: "air", maxTasks: 1, workOnBattery: false, taskMinutes: 1, opencodeModel: "free/model", projects: { demo: { path: repo, ...project } } } });
+    env.worker = env.startWorker({ config: { name: "air", maxTasks: 1, workOnBattery: false, taskMinutes: 1, quietMinutes: 10, opencodeModel: "free/model", projects: { demo: { path: repo, ...project } } } });
     await connected(env.chat);
   }
   /** What is on the branch of the nth task. */
