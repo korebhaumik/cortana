@@ -361,4 +361,4 @@ The buttons remove everything of one kind. To remove less, pick from the menu: "
 - **Worktrees** go only if their task is finished and everything in them is committed and pushed. In a project without a remote, those with commits always stay. The branch is kept, and if you go on with the task, its worktree comes back.
 - **Files that Git ignores** go with their worktree, such as installed dependencies or a local `.env`. A project's setup command runs again when the worktree comes back.
 - **Attachments and general files** don't come back. General files stay while a general task is running.
-- **What changed after you looked** stays, such as a file you edited in the meantime. Use `/cleanup` again to include it.
+- **What changed after you looked** stays, such as a file you edited in the meantime. Opening one can count as a change too, because macOS notes when it was last used. Use `/cleanup` again to include it.

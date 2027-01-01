@@ -475,7 +475,7 @@ export class Runner {
     /** Nothing brings these back, so you may only lose what you were shown. */
     const removeSame = async (path: string): Promise<string | undefined> => {
       const stamp = await stampOf(path);
-      if (!stamp || stamp !== known!.stamps.get(path)) return "changed since you looked";
+      if (!stamp || stamp !== known!.stamps.get(path)) return "may have changed since you looked";
       await rm(path, { recursive: true });
       return undefined;
     };

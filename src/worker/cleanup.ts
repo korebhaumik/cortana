@@ -40,13 +40,17 @@ export async function restoreTree(repo: string, path: string, branch: string | n
   await git(repo, "worktree", "add", ...(branch ? [path, branch] : ["--detach", path, commit!]));
 }
 
-/** Changes when a file, or anything in a folder, is edited, replaced, added or removed. Undefined if it can't be read. */
+/**
+ * Changes when a file, or anything in a folder, is edited, replaced, added or removed. Undefined if it can't be read.
+ * The time of its last change of any kind counts too, since tools can put back the one of its last edit.
+ * macOS may also move that when you only open a file, which then stays for no reason. That is the safer mistake.
+ */
 export async function stampOf(path: string): Promise<string | undefined> {
   const hash = createHash("sha256");
   const add = async (at: string): Promise<void> => {
     const info = await lstat(at, { bigint: true }); // A link counts as itself, since only the link would be removed.
     const folder = info.isDirectory();
-    hash.update(JSON.stringify(folder ? [at] : [at, `${info.ino}`, `${info.size}`, `${info.mtimeNs}`]));
+    hash.update(JSON.stringify(folder ? [at] : [at, `${info.ino}`, `${info.size}`, `${info.mtimeNs}`, `${info.ctimeNs}`]));
     if (folder) for (const name of (await readdir(at)).sort()) await add(join(at, name));
   };
   try {

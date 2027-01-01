@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { ComponentType } from "discord.js";
@@ -183,13 +183,15 @@ describe("/cleanup", { concurrency: 4 }, () => {
     await chat.command("task", { project: "demo", prompt: "SAY hi" });
     await until(() => chat.said(1).includes("✅"), "the task");
     const [attachments, personal] = [join(dir, "attachments", idOf(chat)), join(dir, "personal")];
+    /** Some tools set the time of a file, so an edit may show in neither that nor the size. */
+    const write = (path: string, text: string) => (writeFileSync(path, text), utimesSync(path, 1_700_000_000, 1_700_000_000));
     mkdirSync(attachments, { recursive: true });
     mkdirSync(join(personal, "trip/days"), { recursive: true });
-    for (const path of [join(attachments, "a.txt"), join(personal, "plan.md"), join(personal, "same.md"), join(personal, "trip/days/one.md")]) writeFileSync(path, "old");
+    for (const path of [join(attachments, "a.txt"), join(personal, "plan.md"), join(personal, "same.md"), join(personal, "trip/days/one.md")]) write(path, "old");
 
     await chat.command("cleanup");
     await until(() => cardWith(chat, "Remove general files") > 0, "the question");
-    for (const path of [join(attachments, "a.txt"), join(personal, "plan.md"), join(personal, "trip/days/one.md")]) writeFileSync(path, "new"); // As long as before.
+    for (const path of [join(attachments, "a.txt"), join(personal, "plan.md"), join(personal, "trip/days/one.md")]) write(path, "new");
     assert.match(await remove(chat, "Remove general files"), /Removed 1 general file or folder[^]*changed since you looked/);
     assert.deepEqual(readdirSync(personal).sort(), ["plan.md", "trip"]);
     assert.equal(readFileSync(join(personal, "trip/days/one.md"), "utf8"), "new");
