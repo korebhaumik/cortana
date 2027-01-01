@@ -59,6 +59,8 @@ export const configSchema = z.object({
         base: z.string().optional(),
         /** Push finished work and open a draft pull request, if the project is on GitHub. */
         pullRequests: z.boolean().default(true),
+        /** Ask for pictures of changes that you can see in the app. */
+        screenshots: z.boolean().default(true),
         /** Runs in each new worktree before the agent starts, such as "bun install". */
         setup: z.string().trim().min(1).optional(),
       }),

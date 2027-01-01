@@ -262,6 +262,11 @@ You don't need a chain to go on with the same work: a reply in a task's thread c
 
 **Files.** Attach files to a message, in a thread or along with a request to Cortana, up to 25 MB each. They are saved in `~/.cortana/attachments` on the Mac that runs the task, outside the project. You get the full diff as a file, and long answers too. Discord can't show tables, small headings, lines or checkboxes, so Cortana turns those into lists, bold text and symbols. The file with a long answer keeps them as the agent wrote them. Pictures and videos that an agent links to in its answer are attached to it, so you can ask for a screenshot. For general work, that goes for any file it made. An answer can bring 8 files and 8 MB in all, and the thread says if something didn't fit.
 
+**Before and after.** When a task changes how an app or a page looks, its agent takes a screenshot before and after the change if it can run it, and both come with the answer. If files such as `.tsx`, `.vue` or `.css` changed and the answer has no picture, the agent is asked once for one. It says so if it can't take any.
+
+- The pictures come to the thread only. They aren't committed, and aren't added to the pull request.
+- Taking them uses some more of your plan. To turn this off for a project, set `"screenshots": false` beside its path in `~/.cortana/config.json`. That counts within a few seconds.
+
 **Draft pull requests.** If the project's `origin` is on GitHub and `gh` is signed in on that Mac, finished work is pushed and opened as a draft. Later changes update it, along with its description unless you edited that on GitHub. Cortana never pushes to the main branch and never forces a push. It merges only when you press the button for it (see below). If it can't or shouldn't publish, the thread says why and the branch stays on the Mac. That includes commits that seem to contain a key, and local commits on your main branch that aren't on GitHub yet. To turn this off for a project, set `"pullRequests": false` beside its path in `~/.cortana/config.json`.
 
 **Ready and merge.** Once a task with a pull request is done, its post has **Mark ready** and **Merge** buttons. Neither does anything at once. Cortana first asks GitHub and shows you what would happen: where it goes, how it is merged, and how its checks stand. Only **Yes** goes ahead.

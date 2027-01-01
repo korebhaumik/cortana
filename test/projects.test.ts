@@ -47,7 +47,7 @@ describe("projects", { concurrency: 4 }, () => {
     const cortana = (...args: string[]) => run(process.execPath, [fileURLToPath(new URL("../src/cli.ts", import.meta.url)), ...args], { env: { ...process.env, CORTANA_HOME: home.dir } });
 
     assert.match((await cortana("project", "catan", join(dir, "catan"))).stdout, /Added catan: .*notices within a few seconds/);
-    assert.deepEqual(home.config().worker.projects, { catan: { path: join(dir, "catan"), pullRequests: true } });
+    assert.deepEqual(home.config().worker.projects, { catan: { path: join(dir, "catan"), pullRequests: true, screenshots: true } });
     assert.match((await cortana("project", "catan", "--remove")).stdout, /Removed catan/);
     assert.deepEqual(home.config().worker.projects, {});
     await assert.rejects(cortana("project", "catan", "--remove"), /There is no project called "catan"/);

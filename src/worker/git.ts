@@ -143,6 +143,12 @@ async function tipOf(repo: string, { branch, own }: Reviewed): Promise<{ ref: st
   return { ref, stale };
 }
 
+/** The files that the branch's own commits changed since then, without what was merged into it. */
+export async function ownFiles({ path, branch }: Worktree, since: string): Promise<string[]> {
+  const names = await git(path, "log", "--first-parent", "--no-merges", "--name-only", "--format=", `${since}..refs/heads/${branch}`).catch(() => "");
+  return [...new Set(names.split("\n").filter(Boolean))];
+}
+
 export async function summarize({ path, branch, base }: Worktree): Promise<WorkSummary> {
   const ref = `refs/heads/${branch}`;
   const lines = (text: string) => text.split("\n").filter(Boolean);
