@@ -43,7 +43,7 @@ Discord ── hub ──────── WebSocket ──┬── worker (th
 | `src/hub/keeper.ts`, `lease.ts`, `standbys.ts`, `state.ts` | Which hub is active, and copies for the others |
 | `src/worker/worker.ts` | The connection to the hub |
 | `src/worker/runner.ts` | The task queue and each task's run |
-| `src/worker/git.ts`, `setup.ts`, `pull-request.ts`, `merge.ts`, `files.ts`, `cleanup.ts` | Worktrees and diffs, setup commands, publishing, merging, attachments, removing old work |
+| `src/worker/git.ts`, `setup.ts`, `pull-request.ts`, `merge.ts`, `follow.ts`, `files.ts`, `cleanup.ts` | Worktrees and diffs, setup commands, publishing, merging, following up on pull requests, attachments, removing old work |
 | `src/agents/` | Starting agents, sessions, models, questions, what an agent is doing in plain words, plan usage and limits, and checks of sign-ins and of the adapter's version |
 | `src/store/` | SQLite storage for the hub, the worker and Cortana's session |
 | `src/service.ts`, `doctor.ts` | Background programs at login, and setup checks |
@@ -89,6 +89,8 @@ Work for the project `personal` skips steps 4 and 6. It runs in `~/.cortana/pers
 **What waits on you is saved with the task.** `tasks.waits` holds since when. `setState` and `setQuestion` set and clear it, so every way a task can end or go on counts. Before the list is shown, the hub sends `pulls` to the workers, which ask GitHub with `gh`. A pull request that was merged or closed after the task ended takes it off the list. `waiting.ts` counts only questions, plans and failed or interrupted tasks as waiting on you. Other finished work has `waits` too, but is shown as an open session.
 
 **Merging takes two presses.** The first sends `pull` to the task's worker, which only asks GitHub, and the hub shows the answer. The ID of the **Yes** button holds the commit and the way to merge, so nothing is saved and it also works after a restart. The second press sends them along as `change`. The worker checks the commit again, passes it to `gh` as `--match-head-commit`, and never uses `--admin`. It looks up the address by the task's ID, so the hub can't name another pull request. If the reply gets lost, the hub says that it doesn't know what happened. `tasks.pr_state` only decides which buttons and words the post shows.
+
+**A pull request can wake its agent.** If a project has `follow` on, `src/worker/follow.ts` asks GitHub about the pull requests of its finished tasks every minute. This needs no hub, since the worker has the task, its branch and `gh`. `tasks.follow` holds what the agent was already sent and how often it went back, so a restart repeats nothing. News counts once it looked the same twice, because comments often come in groups. The agent then gets it as the next message, and after 3 times without one from you, it stops. Only comments from your own account and the project's `reviewers` are passed on, and only the names and links of checks. When the agent merges the base branch, `base` moves along, so that summaries and the diff still show only the task's own work.
 
 **Plan usage is looked up when you ask,** or when a limit came without a reset time. For `/usage`, the hub sends `usage` to each worker, which asks the agents' own programs, without calling a model. The answer isn't kept, so a worker that is gone or doesn't reply in time is simply reported as silent.
 
@@ -182,6 +184,7 @@ Everything is in `~/.cortana`, or in `CORTANA_HOME` if that is set.
 - **Workers:** each has its own key, and the hub stores only its hash. The key decides which host a worker is. A new Mac needs a one-time code and a confirmation in Discord.
 - **Projects:** each worker accepts only projects in its own `config.json`, and its built-in personal space.
 - **Agents:** provider keys and Discord variables are removed from their environment. A worktree is not a sandbox, so an agent can reach whatever the user account can.
+- **Comments on GitHub:** anyone can write them on a public repository, so only those of your own account and of the `reviewers` you named reach an agent, and only if the project has `follow` on.
 - **Merging:** only a button that the owner pressed can cause it. Neither Cortana's session nor an agent gets a tool for it, but an agent can still run `gh` as you.
 - **Files from agents:** the worker sends only what a finished answer links to. Pictures and videos must be in the task's folder or a temporary one, and other files in the personal space. Links that lead out of there are ignored. Text files are redacted, but pictures can't be.
 - **Text:** `redactor` in `src/hub/text.ts` hides known secrets and common key formats. Branches that seem to contain a key are not pushed.

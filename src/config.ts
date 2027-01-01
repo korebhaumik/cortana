@@ -63,6 +63,10 @@ export const configSchema = z.object({
         pullRequests: z.boolean().default(true),
         /** Ask for pictures of changes that you can see in the app. */
         screenshots: z.boolean().default(true),
+        /** Send the agent back when its pull request has failed checks, conflicts or new comments. */
+        follow: z.boolean().optional(),
+        /** GitHub names whose comments count for that, besides your own. */
+        reviewers: z.array(z.string()).optional(),
         /** Runs in each new worktree before the agent starts, such as "bun install". */
         setup: z.string().trim().min(1).optional(),
       }),

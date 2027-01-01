@@ -24,6 +24,8 @@ export interface WorkerTask {
   review: string | null;
   /** The pull request it opened, as JSON. */
   pr: string | null;
+  /** What is known about its pull request on GitHub, as JSON, while its agent goes back to that by itself. */
+  follow: string | null;
   /** The message that its plan's limit cut off, to give the agent again. */
   cut_off: string | null;
   /** When a waiting task goes on, in milliseconds. */
@@ -51,6 +53,19 @@ export interface WorkerTask {
   stands_on: string | null;
   /** Its latest event. */
   seq: number;
+}
+
+export interface Following {
+  /** Older comments don't count. */
+  since: number;
+  /** What its agent was already sent. */
+  seen: string[];
+  /** How often in a row it went back without a word from you. */
+  tries: number;
+  /** You know that it won't go back again. */
+  told?: boolean;
+  /** The branch that the pull request goes to. */
+  base?: string;
 }
 
 export interface TaskSession {
@@ -88,6 +103,7 @@ export class WorkerStore {
       ["tasks", "next_mode", "TEXT"],
       ["tasks", "built", "INTEGER NOT NULL DEFAULT 0"],
       ["tasks", "earlier", "TEXT"],
+      ["tasks", "follow", "TEXT"],
     ]);
   }
 
@@ -254,6 +270,15 @@ export class WorkerStore {
 
   setPullRequest(id: string, pr: { url: string; body?: string | undefined }): void {
     this.#db.prepare("UPDATE tasks SET pr = ? WHERE id = ?").run(JSON.stringify(pr), id);
+  }
+
+  /** Finished tasks whose pull request is watched. */
+  followed(): WorkerTask[] {
+    return this.#db.prepare("SELECT * FROM tasks WHERE state = 'done' AND follow IS NOT NULL AND pr IS NOT NULL ORDER BY rowid").all() as unknown as WorkerTask[];
+  }
+
+  setFollowing(id: string, following: Following | null): void {
+    this.#db.prepare("UPDATE tasks SET follow = ? WHERE id = ?").run(following && JSON.stringify(following), id);
   }
 
   addEvent(taskId: string, event: TaskEvent): number {

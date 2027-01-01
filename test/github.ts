@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { chmodSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { WorkerOptions } from "../src/worker/worker.ts";
 import { connected, disconnected, setUp } from "./helpers.ts";
 
 export const PR_URL = "https://github.com/me/demo/pull/1";
@@ -18,6 +19,14 @@ if (state.down && what === "pr view") process.exit(1);
 const did = (name) => fs.existsSync(at(name));
 const head = () => did("head") ? require("node:child_process").execFileSync("git", ["rev-parse", fs.readFileSync(at("head"), "utf8")], { cwd: at("github.git"), encoding: "utf8" }).trim() : "";
 if (what === "repo view") console.log(JSON.stringify({ defaultBranchRef: { name: "main" }, viewerPermission: state.permission, squashMergeAllowed: true, mergeCommitAllowed: false, rebaseMergeAllowed: true, viewerDefaultMergeMethod: "MERGE", ...state.repo }));
+else if (what === "api graphql") {
+  const { checks = [], threads = [], reviews = [], comments = [], ...pull } = state.follow ?? {};
+  console.log(JSON.stringify({ data: { viewer: { login: "me" }, repository: { defaultBranchRef: { name: "main" }, pullRequest: {
+    state: did("merged") ? "MERGED" : state.pr, baseRefName: "main", headRefOid: head(), mergeable: "MERGEABLE",
+    commits: { nodes: [{ commit: { statusCheckRollup: { contexts: { nodes: checks } } } }] },
+    reviewThreads: { nodes: threads }, reviews: { nodes: reviews }, comments: { nodes: comments }, ...pull,
+  } } } }));
+}
 else if (what === "pr ready") fs.writeFileSync(at("ready"), "");
 else if (what === "pr merge") {
   if (state.refuses) { console.error(state.refuses); process.exit(1); }
@@ -36,7 +45,7 @@ else process.exit(1);
 `.replaceAll("\\\\", "\\");
 
 /** A project whose GitHub is a folder on this Mac, so nothing is ever published. */
-export async function onGitHub(t: Parameters<typeof setUp>[0], project: { pullRequests?: boolean } = {}, options?: Parameters<typeof setUp>[2], hub?: Parameters<typeof setUp>[3]) {
+export async function onGitHub(t: Parameters<typeof setUp>[0], project: { pullRequests?: boolean; follow?: boolean; reviewers?: string[] } = {}, options?: Parameters<typeof setUp>[2], hub?: Parameters<typeof setUp>[3], more: Partial<WorkerOptions> = {}) {
   const env = await setUp(t, {}, options, hub);
   const { dir, repo, git } = env;
   const gh = join(dir, "gh");
@@ -53,6 +62,7 @@ export async function onGitHub(t: Parameters<typeof setUp>[0], project: { pullRe
   await disconnected(env.chat);
   env.worker = env.startWorker({
     gh,
+    ...more,
     config: { name: "air", maxTasks: 1, workOnBattery: false, taskMinutes: 1, quietMinutes: 10, opencodeModel: "free/model", projects: { demo: { path: repo, ...project } } },
   });
   await connected(env.chat);

@@ -48,6 +48,12 @@ describe("projects", { concurrency: 4 }, () => {
 
     assert.match((await cortana("project", "catan", join(dir, "catan"))).stdout, /Added catan: .*notices within a few seconds/);
     assert.deepEqual(home.config().worker.projects, { catan: { path: join(dir, "catan"), pullRequests: true, screenshots: true } });
+    // Adding it again changes only what you name.
+    const more = { pullRequests: false, screenshots: false, follow: true, reviewers: ["helper"] };
+    const config = home.config();
+    home.saveConfig({ ...config, worker: { ...config.worker, projects: { catan: { path: join(dir, "catan"), ...more } } } });
+    await cortana("project", "catan", join(dir, "catan"), "--setup", "make");
+    assert.deepEqual(home.config().worker.projects, { catan: { path: join(dir, "catan"), ...more, setup: "make" } });
     assert.match((await cortana("project", "catan", "--remove")).stdout, /Removed catan/);
     assert.deepEqual(home.config().worker.projects, {});
     await assert.rejects(cortana("project", "catan", "--remove"), /There is no project called "catan"/);
