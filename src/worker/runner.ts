@@ -20,7 +20,7 @@ import { runSetup } from "./setup.ts";
 import { DESCRIBE, isMerged, openPullRequest, type PullRequest } from "./pull-request.ts";
 import { reasonToKeep, removeTree, restoreTree, sizesOf } from "./cleanup.ts";
 import { filesIn, saveFiles, type Fetch } from "./files.ts";
-import { createReviewTree, createWorktree, diffOf, moveReviewTree, partsFrom, summarize, type WorkSummary, type Worktree } from "./git.ts";
+import { createReviewTree, createWorktree, diffOf, git, moveReviewTree, ownFiles, partsFrom, summarize, type WorkSummary, type Worktree } from "./git.ts";
 
 const STOP_GRACE_MS = 5000;
 const MAX_TEXT = 100_000;
@@ -34,10 +34,12 @@ const HOW_TO_ASK = {
   text: "If you can't continue without an answer, don't use a question tool. Ask in your final message and stop.",
 };
 
-const brief = (branch: string, request: string, asks: keyof typeof HOW_TO_ASK) => `${request}
+const PICTURES = " If the work changes what the user sees in an app or on a page, and you can run it here, take a screenshot of it before you change anything and one of the same view afterwards. Save them in a temporary folder outside the worktree, with names that start with before- and after-, and link to them that way.";
+
+const brief = (branch: string, request: string, asks: keyof typeof HOW_TO_ASK, pictures: boolean) => `${request}
 
 ---
-You are working unattended in your own git worktree, on the branch ${branch}. Do the work, run the relevant checks, and commit it on this branch with a brief Conventional Commits message. Don't push, switch branches or open a pull request: Cortana does that, and keeps the pull request's description up to date. ${HOW_TO_ASK[asks]} Finish with a short summary of what changed and how you checked it. To send the user a picture or video, such as a screenshot, link to it with its full path in your final message, and it is attached there.`;
+You are working unattended in your own git worktree, on the branch ${branch}. Do the work, run the relevant checks, and commit it on this branch with a brief Conventional Commits message. Don't push, switch branches or open a pull request: Cortana does that, and keeps the pull request's description up to date. ${HOW_TO_ASK[asks]} Finish with a short summary of what changed and how you checked it. To send the user a picture or video, such as a screenshot, link to it with its full path in your final message, and it is attached there.${pictures ? PICTURES : ""}`;
 
 /** One line after the request, as in the others, so that `requestIn` finds the request again. */
 const planBrief = (request: string) => `${request}
@@ -95,6 +97,13 @@ const requestIn = (message: string) =>
 
 const COMMIT_REMINDER =
   "There are uncommitted changes. Commit the ones that belong to this task and remove anything temporary you created. Then repeat your short summary.";
+
+const PICTURE_REMINDER =
+  "You changed what the user sees, but your summary shows no picture of it. If you can run it here, take a screenshot of the result, save it in a temporary folder outside the worktree, and link to it with its full path. Add one from before your change if you have it. Don't change the project just for this, and don't commit the pictures. Then repeat your short summary with the links. If you can't take one, repeat the summary and say why in one sentence.";
+
+/** Files that decide how something looks. */
+const LOOKS = /\.(?:tsx|jsx|vue|svelte|astro|html|css|scss|sass|less|storyboard|xib)$|View(?:Controller)?\.swift$/i;
+const TESTS = /\.(?:test|spec)\.\w+$|(?:^|\/)(?:tests?|__tests__)\//i;
 
 /** How an agent says what it is going to do, before it does it. */
 const HEADS_UP = /(?:^|\n)\W*What I['’]ll do[ :*_]*\s*([^]+)/i;
@@ -624,6 +633,7 @@ export class Runner {
     const review = reviewOf(task);
     let { branch, base } = task;
     const again = !!task.path && !!task.session_id;
+    const toBuild = (request: string) => (branch ? brief(branch, request, asks, this.#wantsPictures(task)) : personalBrief(request, asks));
     // The branch being reviewed: another task's, or one that was named.
     const target = review && (review.task ? store.get(review.task)?.branch : review.branch);
     const reviewed = target ? { branch: target, own: !!review?.task } : undefined;
@@ -670,14 +680,14 @@ export class Runner {
     const switched = (request: string) => {
       if (task.phase === "replan") return planBrief(request);
       if (task.phase !== "unplan") return undefined;
-      return branch ? brief(branch, UNPLANNED + request, asks) : personalBrief(UNPLANNED + request, asks);
+      return toBuild(UNPLANNED + request);
     };
     if (task.handed_from) {
       const last = requestIn(task.cut_off ?? "");
       const request = last.includes(task.prompt) ? last : [task.prompt, last && `The user's latest message was:\n\n${last}`].filter(Boolean).join("\n\n");
       const all = takeOver(task, [request, pending].filter(Boolean).join("\n\n"));
       if (onlyPlans(task)) return planBrief(all);
-      return branch ? brief(branch, all, asks) : personalBrief(all, asks);
+      return toBuild(all);
     }
     // A review that was cut off goes on with the same copy, rather than looking again at what changed.
     if (task.cut_off && task.session_id) {
@@ -692,13 +702,25 @@ export class Runner {
     }
     if (task.phase === "build") {
       const all = [APPROVED, pending && `The user added:\n\n${pending}`].filter(Boolean).join("\n\n");
-      return branch ? brief(branch, all, asks) : personalBrief(all, asks);
+      return toBuild(all);
     }
     if (task.session_id) return switched(pending ?? "Continue.") ?? pending ?? "Continue.";
     const request = pending ? `${task.prompt}\n\n${pending}` : task.prompt;
     if (review) return reviewBrief(request, base!, reviewed?.branch);
     if (task.phase === "plan") return planBrief(request);
-    return branch ? brief(branch, request, asks) : personalBrief(request, asks);
+    return toBuild(request);
+  }
+
+  #wantsPictures({ project }: WorkerTask): boolean {
+    const { projects } = this.#options.config;
+    return Object.hasOwn(projects, project) && projects[project]!.screenshots !== false;
+  }
+
+  /** Whether this run changed how something looks, and the answer shows no picture of it. */
+  async #lacksPictures(task: WorkerTask, since: string, answer: string): Promise<boolean> {
+    if (!(await ownFiles(worktreeOf(task), since, task.stands_on)).some((file) => LOOKS.test(file) && !TESTS.test(file))) return false;
+    const { files, tooLarge } = await filesIn(answer, task.path!, false);
+    return !files.length && !tooLarge.length;
   }
 
   async #execute(taskId: string, run: Run): Promise<void> {
@@ -771,6 +793,8 @@ export class Runner {
         }
       }
       let reminded = false;
+      // Only what this run changes counts, so that a later question isn't met with a request for pictures.
+      let since = !planning && task.branch && this.#wantsPictures(task) ? await git(task.path!, "rev-parse", `refs/heads/${task.branch}`) : undefined;
       for (let next: string | undefined = first; next !== undefined && !run.ending; ) {
         text = "";
         // Without the note about the limit, or it would grow each time.
@@ -799,6 +823,10 @@ export class Runner {
         if (next === undefined && !failure && !reminded && !planning && task.branch && (await summarize(worktreeOf(task))).uncommitted > 0) {
           reminded = true;
           next = run.waiting.shift() ?? COMMIT_REMINDER;
+        }
+        if (next === undefined && !failure && !run.ending && since && (await this.#lacksPictures(task, since, text))) {
+          since = undefined;
+          next = run.waiting.shift() ?? PICTURE_REMINDER;
         }
       }
       if (planning && !failure && !run.ending) store.setPlan(taskId, text.trim());

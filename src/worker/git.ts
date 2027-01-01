@@ -143,6 +143,15 @@ async function tipOf(repo: string, { branch, own }: Reviewed): Promise<{ ref: st
   return { ref, stale };
 }
 
+/**
+ * The files that the branch's own commits added or changed since then. What came from the remote or
+ * from the branch `on`, which this one was started on, isn't its own, even without a merge commit.
+ */
+export async function ownFiles({ path, branch }: Worktree, since: string, on?: string | null): Promise<string[]> {
+  const names = await git(path, "log", "--first-parent", "--no-merges", "--diff-filter=d", "--name-only", "--format=", `${since}..refs/heads/${branch}`, "--not", "--remotes", ...(on ? [`refs/heads/${on}`] : [])).catch(() => "");
+  return [...new Set(names.split("\n").filter(Boolean))];
+}
+
 export async function summarize({ path, branch, base }: Worktree): Promise<WorkSummary> {
   const ref = `refs/heads/${branch}`;
   const lines = (text: string) => text.split("\n").filter(Boolean);

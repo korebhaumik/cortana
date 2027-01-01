@@ -1,6 +1,7 @@
 import { execFileSync, spawn } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
 import { Readable, Writable } from "node:stream";
 import * as acp from "@agentclientprotocol/sdk";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -174,6 +175,13 @@ acp
       git("add", "-A");
       git("commit", "-m", "chore: tidy up");
       await say("Committed.");
+    }
+    if (text.startsWith("You changed what the user sees")) {
+      appendFileSync(`${cwd}.pictures`, "asked\n");
+      const path = join(tmpdir(), `after-${basename(cwd)}.png`);
+      writeFileSync(path, "a picture");
+      await say(`Here it is: ![After](${path})`);
+      return { stopReason: "end_turn" };
     }
     if (text.includes("this is only the planning")) {
       const asked = text.split("\n")[0]!;

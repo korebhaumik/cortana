@@ -55,7 +55,7 @@ Discord ── hub ──────── WebSocket ──┬── worker (th
 3. The hub opens a thread, saves the task and sends `start` to that worker.
 4. The worker saves the task and queues it. When there is room, it fetches the project's base branch, creates a branch and a worktree from it, and runs the project's setup command there if it has one.
 5. The runner opens an ACP session there with the chosen model, reasoning and mode. Progress and questions go back as events.
-6. If the agent leaves uncommitted changes, it is reminded once. Finished work on GitHub projects is then pushed as a draft pull request.
+6. If the agent leaves uncommitted changes, it is reminded once. The same goes for a changed look without a picture in the answer, which the runner tells by the names of the files in this run's own commits. Finished work on GitHub projects is then pushed as a draft pull request.
 7. A `finished` event carries the summary, the changed files, the diff and the pull request.
 
 The worktree and the session ID are kept, so a later message continues the same conversation on the same branch. A review gets a detached worktree and a read-only session instead of a branch.
