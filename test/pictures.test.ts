@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync, rmSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
+import { ownFiles } from "../src/worker/git.ts";
 import { connected, disconnected, setUp, until } from "./helpers.ts";
 
 /** How often the agent of the only task was asked for a picture. */
@@ -49,4 +51,30 @@ describe("pictures of what changed", { concurrency: 4 }, () => {
     await until(() => env.chat.said().includes("✅"), "the answer");
     assert.equal(asked(env.dir), 0);
   });
+});
+
+it("counts only what a branch itself added or changed", async (t) => {
+  const path = realpathSync(mkdtempSync(join(tmpdir(), "cortana-test-")));
+  t.after(() => rmSync(path, { recursive: true, force: true }));
+  const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", ...args], { cwd: path, encoding: "utf8" }).trim();
+  const commit = (file: string) => {
+    writeFileSync(join(path, file), "new\n");
+    git("add", "-A");
+    git("commit", "-q", "-m", `feat: ${file}`);
+    return git("rev-parse", "HEAD");
+  };
+  git("init", "-q", "-b", "feat/below");
+  const since = commit("start.css");
+  git("branch", "feat/x");
+  commit("below.css");
+  git("checkout", "-q", "feat/x");
+  git("merge", "-q", "--ff-only", "feat/below"); // Leaves no merge commit.
+  const own = () => ownFiles({ path, branch: "feat/x", base: since }, since, "feat/below");
+  assert.deepEqual(await own(), []);
+  git("update-ref", "refs/remotes/origin/main", commit("main.css"));
+  assert.deepEqual(await own(), []);
+  commit("own.css");
+  git("rm", "-q", "start.css");
+  git("commit", "-q", "-m", "refactor: remove a file");
+  assert.deepEqual(await own(), ["own.css"]);
 });

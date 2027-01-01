@@ -681,7 +681,7 @@ export class Runner {
 
   /** Whether this run changed how something looks, and the answer shows no picture of it. */
   async #lacksPictures(task: WorkerTask, since: string, answer: string): Promise<boolean> {
-    if (!(await ownFiles(worktreeOf(task), since)).some((file) => LOOKS.test(file) && !TESTS.test(file))) return false;
+    if (!(await ownFiles(worktreeOf(task), since, task.stands_on)).some((file) => LOOKS.test(file) && !TESTS.test(file))) return false;
     const { files, tooLarge } = await filesIn(answer, task.path!, false);
     return !files.length && !tooLarge.length;
   }
