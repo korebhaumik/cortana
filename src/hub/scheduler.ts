@@ -47,7 +47,7 @@ export type Planned = Schedule & { running: boolean };
 /** Does things later: reminders, research and tasks. What is due stays saved until it is done. */
 export class Scheduler {
   readonly #options: SchedulerOptions;
-  readonly #running = new Map<string, { abort: AbortController; done: Promise<void> }>();
+  readonly #running = new Map<string, { abort: AbortController; done: Promise<void>; started?: boolean }>();
   /** When a task first couldn't start. */
   readonly #tried = new Map<string, number>();
   /** Research runs one at a time, since it uses your plan. */
@@ -92,12 +92,25 @@ export class Scheduler {
     return at === undefined ? `Started \`${schedule.id}\` in the background.${place}` : `Scheduled: ${line(schedule)}${place && `.${place}`}`;
   }
 
-  cancel(id: string): string {
+  cancel(id: string): string | Promise<string> {
     const schedule = this.#options.store.get(id.trim().toLowerCase());
-    if (!schedule || !this.#options.store.remove(schedule.id)) return "There's no schedule with that ID.";
-    this.#running.get(schedule.id)?.abort.abort();
+    if (!schedule) return "There's no schedule with that ID.";
+    const running = this.#running.get(schedule.id);
+    running?.abort.abort();
+    if (schedule.work.kind === "task" && running) return this.#cancelStarting(schedule, running);
+    this.#options.store.remove(schedule.id);
     if (!schedule.repeat) this.#options.ended?.(schedule.id, schedule.title);
     return `Cancelled: ${plain(schedule.title)}`;
+  }
+
+  /** A start that is under way can't be taken back, so this waits to see whether the task did start. */
+  async #cancelStarting({ id, title, repeat }: Schedule, running: { done: Promise<void>; started?: boolean }): Promise<string> {
+    await running.done;
+    const removed = this.#options.store.remove(id);
+    if (running.started) return `**${plain(title)}** had just started${repeat ? ", but won't be repeated" : ", so it was too late to cancel it"}. Stop it in its thread if you don't want it.`;
+    this.#tried.delete(id);
+    if (removed && !repeat) this.#options.ended?.(id, title);
+    return `Cancelled: ${plain(title)}`;
   }
 
   list(): string[] {
@@ -138,7 +151,7 @@ export class Scheduler {
     if (work.kind === "reminder") {
       await this.#options.alert(`⏰ ${work.text}${this.#lateness(schedule)}`, true);
       this.#finish(schedule);
-    } else if (work.kind === "task") await this.#task(schedule, work);
+    } else if (work.kind === "task") await this.#task(schedule, work, signal);
     else if (work.kind === "brief") await this.#brief(schedule, work, signal);
     else {
       const turn = this.#researching.then(() => this.#research(schedule, work, signal));
@@ -147,7 +160,7 @@ export class Scheduler {
     }
   }
 
-  async #task(schedule: Schedule, { start, channelId }: Extract<Work, { kind: "task" }>): Promise<void> {
+  async #task(schedule: Schedule, { start, channelId }: Extract<Work, { kind: "task" }>, signal: AbortSignal): Promise<void> {
     const { startTask, alert, retryMs = 10 * MINUTE } = this.#options;
     // You may be at work in that project by now, so it doesn't start hours later than you expect.
     if (this.#now() - schedule.due > 60 * MINUTE) {
@@ -156,7 +169,11 @@ export class Scheduler {
     }
     let broke = false; // Part of it may have happened, so it isn't tried again.
     const { started, text } = await startTask(start, schedule.title, schedule.repeat ? undefined : schedule.id, channelId).catch((error: unknown) => ((broke = true), { started: false, text: plain(reasonOf(error)) }));
-    if (started) return this.#finish(schedule, undefined, true);
+    if (started) {
+      this.#running.get(schedule.id)!.started = true;
+      return this.#finish(schedule, undefined, true);
+    }
+    if (signal.aborted && !broke) return; // You don't want it any more, so why it couldn't start is no news.
     const since = this.#tried.get(schedule.id) ?? this.#now();
     this.#tried.set(schedule.id, since);
     if (!broke && this.#now() - since < retryMs) return;
