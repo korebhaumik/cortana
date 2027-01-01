@@ -60,7 +60,7 @@ describe("planning first", { concurrency: 4 }, () => {
   it("runs the setup command only once it builds, even after a restart", async (t) => {
     const env = await setUp(t);
     const { chat, dir, repo } = env;
-    const config = { name: "air", maxTasks: 1, workOnBattery: false, taskMinutes: 1, opencodeModel: "free/model", projects: { demo: { path: repo, setup: 'echo ran >> "$PWD.setup"' } } };
+    const config = { name: "air", maxTasks: 1, workOnBattery: false, taskMinutes: 1, quietMinutes: 10, opencodeModel: "free/model", projects: { demo: { path: repo, setup: 'echo ran >> "$PWD.setup"' } } };
     const restart = async () => {
       await env.worker.close();
       await disconnected(chat);

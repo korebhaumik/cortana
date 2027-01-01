@@ -245,7 +245,7 @@ describe("/cleanup", { concurrency: 4 }, () => {
     await env.worker.close();
     await disconnected(chat);
     env.worker = env.startWorker({
-      config: { name: "air", maxTasks: 1, workOnBattery: false, taskMinutes: 1, opencodeModel: "free/model", projects: { demo: { path: repo, setup: 'echo ran >> "$PWD.setup"' } } },
+      config: { name: "air", maxTasks: 1, workOnBattery: false, taskMinutes: 1, quietMinutes: 10, opencodeModel: "free/model", projects: { demo: { path: repo, setup: 'echo ran >> "$PWD.setup"' } } },
     });
     await connected(chat);
     await chat.command("task", { project: "demo", prompt: "SAY hi" });

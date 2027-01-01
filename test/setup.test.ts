@@ -10,7 +10,7 @@ describe("a project's setup command", { concurrency: 4 }, () => {
     setUp(t).then(async (env) => {
       await env.worker.close();
       await disconnected(env.chat);
-      env.worker = env.startWorker({ config: { name: "air", maxTasks: 1, workOnBattery: false, taskMinutes: 1, opencodeModel: "free/model", projects: { demo: { path: env.repo, setup } } } });
+      env.worker = env.startWorker({ config: { name: "air", maxTasks: 1, workOnBattery: false, taskMinutes: 1, quietMinutes: 10, opencodeModel: "free/model", projects: { demo: { path: env.repo, setup } } } });
       await connected(env.chat);
       return env;
     });

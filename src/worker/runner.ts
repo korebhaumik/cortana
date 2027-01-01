@@ -119,6 +119,11 @@ interface Run {
   /** The work is done, and only the pull request is left. Messages now wait for the next run. */
   finishing?: boolean;
   question?: { id: string; settle(answer: Answer, how: string): void };
+  /** For how long the agent has shown no sign of life, and whether you were told. */
+  quietMs: number;
+  stuck?: boolean;
+  /** What it was last seen doing. */
+  step?: string;
 }
 
 export interface RunnerOptions {
@@ -167,7 +172,11 @@ export class Runner {
     }
     this.#startNext();
     // It looks at the clock often, because a Mac may sleep through one long timer.
-    this.#waking = setInterval(() => this.#wake(), options.limits?.everyMs ?? 10_000);
+    const everyMs = options.limits?.everyMs ?? 10_000;
+    this.#waking = setInterval(() => {
+      this.#wake();
+      this.#watch(everyMs);
+    }, everyMs);
     this.#wake();
   }
 
@@ -345,6 +354,33 @@ export class Runner {
     }
   }
 
+  /**
+   * Says once when an agent has gone quiet. It isn't stopped, because a long command looks the same.
+   * This counts the looks and not the time between them, so that a Mac that slept doesn't raise an alarm.
+   */
+  #watch(everyMs: number): void {
+    const { config, emit } = this.#options;
+    for (const [taskId, run] of this.#runs) {
+      if (!run.session || run.question || run.ending || run.stuck) continue;
+      run.quietMs += everyMs;
+      if (run.quietMs < config.quietMinutes * 60_000) continue;
+      run.stuck = true;
+      const last = run.step ? ` The last thing I saw: ${run.step}` : "";
+      emit(taskId, {
+        kind: "notice",
+        text: `🐌 No sign of life for ${config.quietMinutes} minute${config.quietMinutes === 1 ? "" : "s"}. It may be stuck, or busy with something long.${last}`,
+        stuck: true,
+      });
+    }
+  }
+
+  #alive(taskId: string, run: Run): void {
+    run.quietMs = 0;
+    if (!run.stuck) return;
+    run.stuck = false;
+    this.#options.emit(taskId, { kind: "notice", text: "It is working again", quiet: true, stuck: false });
+  }
+
   /** Looks for what finished tasks left behind. Changes nothing. */
   async survey(id: string): Promise<Survey> {
     const { store, personal, attachments } = this.#options;
@@ -512,6 +548,7 @@ export class Runner {
       const settle = (answer: Answer, how: string) => {
         clearTimeout(timer);
         delete run.question;
+        run.quietMs = 0; // It only had nothing to do.
         this.#keepAwake();
         emit(taskId, { kind: "answered", id, text: how });
         resolve(answer);
@@ -571,7 +608,7 @@ export class Runner {
     for (const task of store.inState("queued")) {
       if (this.#closing || this.#runs.size >= config.maxTasks) return;
       if (this.#fetching.has(task.id) || this.#cleaning.has(task.id) || this.#cleaning.has(task.project)) continue;
-      const run: Run = { waiting: [] };
+      const run: Run = { waiting: [], quietMs: 0 };
       this.#runs.set(task.id, run);
       store.setState(task.id, "running");
       this.#keepAwake();
@@ -735,6 +772,7 @@ export class Runner {
           ask: asks === "cards" && !readOnly ? ask : undefined,
           resumeId: task.session_id ?? undefined,
           onUpdate: (update) => {
+            this.#alive(taskId, run);
             const headsUp = told || update.sessionUpdate !== "tool_call" ? undefined : HEADS_UP.exec(text)?.[1]?.trim();
             if (headsUp) {
               told = true;
@@ -742,7 +780,9 @@ export class Runner {
             }
             text = nextText(text, update);
             const step = steps.read(update);
-            if (step) emit(taskId, { kind: "activity", text: step });
+            if (!step) return;
+            run.step = step;
+            emit(taskId, { kind: "activity", text: step });
           },
         });
         store.setSession(taskId, run.session.id);

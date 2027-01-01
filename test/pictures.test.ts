@@ -44,7 +44,7 @@ describe("pictures of what changed", { concurrency: 4 }, () => {
     await env.worker.close();
     await disconnected(env.chat);
     env.worker = env.startWorker({
-      config: { name: "air", maxTasks: 1, workOnBattery: false, taskMinutes: 1, opencodeModel: "free/model", projects: { demo: { path: env.repo, screenshots: false } } },
+      config: { name: "air", maxTasks: 1, workOnBattery: false, taskMinutes: 1, quietMinutes: 10, opencodeModel: "free/model", projects: { demo: { path: env.repo, screenshots: false } } },
     });
     await connected(env.chat);
     await env.chat.command("task", { project: "demo", prompt: "WRITE page.css" });
