@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
 import { z } from "zod";
+import { reasonOf } from "../hub/text.ts";
 import type { AgentUsage, PlanLimit } from "../protocol.ts";
 import { agentEnv } from "./commands.ts";
 
@@ -51,7 +52,7 @@ export async function readUsage(id: PlanAgent, log?: (line: string) => void): Pr
     return { id, ...plan, ...(plan.limits.length ? {} : { problem: "reports no plan limits for this account" }) };
   } catch (error) {
     if ((error as { code?: unknown }).code === "ENOENT") return { id, limits: [], problem: "not installed" };
-    log?.(`could not read the usage of ${id}: ${error instanceof Error ? error.message : "unknown error"}`);
+    log?.(`could not read the usage of ${id}: ${reasonOf(error)}`);
     return { id, limits: [], problem: "couldn't read its limits. The worker's log on that Mac says why" };
   }
 }

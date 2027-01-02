@@ -373,6 +373,7 @@ const READING = new Set<string>(["read_task", "read_research"] satisfies ToolNam
 
 const NOT_ALLOWED = "I can't run commands or touch files myself. I can start a task for an agent to do it, if you like.";
 
+/** Unlike the one in text.ts, it also shows errors that are plain objects, as agents send them. */
 const reasonOf = (error: unknown) => {
   const { message } = (error ?? {}) as { message?: unknown };
   return clip(typeof message === "string" && message ? message : JSON.stringify(error), 400);

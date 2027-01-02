@@ -2,7 +2,7 @@ import type { PullState } from "../protocol.ts";
 import { threadOf, type HubStore, type HubTask } from "../store/hub-store.ts";
 import { CLEAR, type ListCard, type ListPart } from "./chat.ts";
 import { ago, iconOf, planReady } from "./relay.ts";
-import { clip, plain } from "./text.ts";
+import { clip, plain, reasonOf } from "./text.ts";
 import { clock } from "./times.ts";
 
 const HOUR = 3_600_000;
@@ -175,7 +175,7 @@ export class Waiting {
     if (this.#checking || !this.#options.mayAct()) return;
     this.#checking = this.#options
       .act(() => this.#nudge())
-      .catch((error: unknown) => this.#options.log(`could not say what is waiting: ${error instanceof Error ? error.message : "unknown error"}`)) // Tried again next time.
+      .catch((error: unknown) => this.#options.log(`could not say what is waiting: ${reasonOf(error)}`)) // Tried again next time.
       .finally(() => (this.#checking = undefined));
   }
 

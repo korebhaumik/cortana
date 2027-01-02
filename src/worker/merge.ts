@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { clip, redactor } from "../hub/text.ts";
 import { MERGE_METHODS, type MergeMethod, type PullAnswer, type PullChange, type PullDetails } from "../protocol.ts";
+import { runGh } from "./gh.ts";
 
 const run = promisify(execFile);
 
@@ -84,9 +85,8 @@ async function unpublished({ local }: PullOptions, head: string): Promise<number
   }
 }
 
-async function github({ gh = "gh" }: PullOptions, ...args: string[]): Promise<string> {
-  const env = { ...process.env, GH_PROMPT_DISABLED: "1" };
-  return (await run(gh, args, { env, timeout: 30_000, maxBuffer: 16 * 1024 * 1024 })).stdout.trim();
+async function github({ gh }: PullOptions, ...args: string[]): Promise<string> {
+  return (await runGh(args, { program: gh, timeout: 30_000, maxBuffer: 16 * 1024 * 1024 })).trim();
 }
 
 function explain(error: unknown): string {

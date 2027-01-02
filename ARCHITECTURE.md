@@ -46,7 +46,7 @@ Discord ── hub ──────── WebSocket ──┬── worker (th
 | `src/hub/keeper.ts`, `lease.ts`, `standbys.ts`, `state.ts` | Which hub is active, and copies for the others |
 | `src/worker/worker.ts` | The connection to the hub |
 | `src/worker/runner.ts` | The task queue and each task's run |
-| `src/worker/git.ts`, `setup.ts`, `pull-request.ts`, `release.ts`, `merge.ts`, `follow.ts`, `files.ts`, `cleanup.ts` | Worktrees and diffs, setup commands, publishing, looking up releases, merging, following up on pull requests, attachments, removing old work |
+| `src/worker/git.ts`, `setup.ts`, `pull-request.ts`, `release.ts`, `gh.ts`, `merge.ts`, `follow.ts`, `files.ts`, `cleanup.ts` | Worktrees and diffs, setup commands, publishing, looking up releases, running gh, merging, following up on pull requests, attachments, removing old work |
 | `src/agents/` | Starting agents, sessions, models, questions, what an agent is doing in plain words, plan usage and limits, and checks of sign-ins and of the adapter's version |
 | `src/store/` | SQLite storage for the hub, the worker and Cortana's session |
 | `src/service.ts`, `doctor.ts` | Background programs at login, and setup checks |

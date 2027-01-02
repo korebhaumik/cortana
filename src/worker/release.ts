@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import type { ReleaseAnswer } from "../protocol.ts";
+import { runGh } from "./gh.ts";
 import { repoOf } from "./pull-request.ts";
 
 const run = promisify(execFile);
@@ -11,8 +12,8 @@ export async function latestRelease(cwd: string, gh = "gh"): Promise<ReleaseAnsw
   const repo = repoOf(origin.trim());
   if (!repo) return { problem: "the project has no GitHub remote" };
   try {
-    const { stdout } = await run(gh, ["release", "view", "--repo", repo, "--json", "tagName,publishedAt"], { cwd, timeout: 15_000, env: { ...process.env, GH_PROMPT_DISABLED: "1" } });
-    const { tagName, publishedAt } = JSON.parse(stdout) as { tagName: string; publishedAt: string };
+    const answer = await runGh(["release", "view", "--repo", repo, "--json", "tagName,publishedAt"], { program: gh, cwd, timeout: 15_000 });
+    const { tagName, publishedAt } = JSON.parse(answer) as { tagName: string; publishedAt: string };
     const at = Date.parse(publishedAt);
     // Cortana reads the tag, so it can only be something that looks like one.
     return { ...(at ? { at } : {}), ...(/^[\w.+@/-]{1,60}$/.test(tagName) ? { tag: tagName } : {}) };

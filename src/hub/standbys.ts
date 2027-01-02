@@ -1,6 +1,7 @@
 import { WebSocket } from "ws";
 import { fromStandby, PROTOCOL, toStandby, type ToStandby } from "../protocol.ts";
 import type { Copy, State } from "./state.ts";
+import { reasonOf } from "./text.ts";
 
 interface Standby {
   socket: WebSocket;
@@ -121,7 +122,7 @@ export function follow({ url, key, address, apply, onClose }: FollowOptions): ()
       apply({ database, memory });
       socket.send(JSON.stringify({ type: "applied", number }));
     } catch (error) {
-      problem = `couldn't use its copy: ${error instanceof Error ? error.message : "unknown error"}`;
+      problem = `couldn't use its copy: ${reasonOf(error)}`;
       socket.terminate();
     }
   });

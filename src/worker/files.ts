@@ -4,6 +4,7 @@ import { basename, join, resolve, sep } from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { ReadableStream } from "node:stream/web";
+import type { Fetch } from "../hub/images.ts";
 import { localLinks } from "../hub/text.ts";
 import type { FileLink } from "../protocol.ts";
 
@@ -13,7 +14,6 @@ const MAX_SENT_BYTES = 8 * 1024 * 1024;
 /** Discord takes 10 files in a message, and the diff and a long answer may be two of them. */
 const MAX_SENT = 8;
 const MEDIA = /\.(?:png|jpe?g|gif|webp|heic|svg|mp4|mov|webm)$/i;
-export type Fetch = (url: string, init: RequestInit) => Promise<Response>;
 
 /** Downloads what you attached into a folder outside the project, so that it can't be committed by accident. */
 export async function saveFiles(dir: string, files: FileLink[], get: Fetch = fetch): Promise<{ paths: string[]; failed: string[] }> {

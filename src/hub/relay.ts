@@ -4,7 +4,7 @@ import { isActive, type TaskEvent } from "../protocol.ts";
 import { randomBytes } from "node:crypto";
 import { threadOf, type Action, type HubTask } from "../store/hub-store.ts";
 import { LONG_ANSWER, type BinaryFile, type Button, type Chat, type Said, type StatusCard, type TextFile } from "./chat.ts";
-import { clip, closed, forDiscord, plain, split, withoutLocalLinks } from "./text.ts";
+import { clip, closed, count, forDiscord, plain, reasonOf, split, withoutLocalLinks } from "./text.ts";
 
 const ICONS = { queued: "⏳", running: "⚙️", waiting: "⏸️", done: "✅", failed: "❌", stopped: "⏹️", interrupted: "⚠️" };
 
@@ -211,7 +211,7 @@ export class Relay {
       } catch (error) {
         if (!files.length) throw error;
         // Most likely the bot may not attach files. The words matter more.
-        this.#log(`Discord did not accept the attachments: ${error instanceof Error ? error.message : "unknown error"}`);
+        this.#log(`Discord did not accept the attachments: ${reasonOf(error)}`);
         const again = split(`${last}\n\n⚠️ I couldn't attach ${files.map(({ name }) => name).join(" and ")}. Does the bot have the Attach Files permission?`, ROOM);
         const end = again.pop()!;
         for (const part of again) await this.#chat.send(threadOf(task), part);
@@ -290,7 +290,7 @@ export class Relay {
   /** One at a time, so messages arrive in order. */
   #queue(work: () => Promise<void>): void {
     this.#sending = this.#sending.then(work).catch((error: unknown) => {
-      this.#log(`Discord did not accept a message: ${error instanceof Error ? error.message : "unknown error"}`);
+      this.#log(`Discord did not accept a message: ${reasonOf(error)}`);
     });
   }
 }
@@ -320,8 +320,6 @@ function shortName(model: string): string {
 
 /** Discord keeps it up to date. */
 export const ago = (ms: number) => `<t:${Math.round(ms / 1000)}:R>`;
-
-const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
 
 const withId = (button: Omit<Action, "id">): Action => ({ ...button, id: randomBytes(8).toString("hex") });
 

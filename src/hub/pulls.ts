@@ -1,7 +1,7 @@
 import { isActive, MERGE_METHODS, type MergeMethod, type PullAnswer, type PullChange, type PullDetails } from "../protocol.ts";
 import { threadOf, type HubStore, type HubTask } from "../store/hub-store.ts";
 import { SURE, type ListCard, type Reply } from "./chat.ts";
-import { clip, plain } from "./text.ts";
+import { clip, count, plain } from "./text.ts";
 
 interface PullsOptions {
   store: HubStore;
@@ -133,4 +133,3 @@ export class Pulls {
 
 const card = (text: string): ListCard => ({ parts: [{ text }] });
 const over = ({ state, base }: PullDetails) => (state === "MERGED" ? `It is already merged into \`${base}\`.` : "It was closed on GitHub. Open it again there first.");
-const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;

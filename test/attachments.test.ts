@@ -3,8 +3,9 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, sy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
+import type { Fetch } from "../src/hub/images.ts";
 import { toWorker } from "../src/protocol.ts";
-import { filesIn, saveFiles, type Fetch } from "../src/worker/files.ts";
+import { filesIn, saveFiles } from "../src/worker/files.ts";
 import { setUp, until } from "./helpers.ts";
 
 const link = (name: string, path = name) => ({ name, url: `https://cdn.discordapp.com/attachments/${path}` });

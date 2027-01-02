@@ -25,6 +25,7 @@ import {
   type ToHub,
   type ToWorker,
 } from "../protocol.ts";
+import { reasonOf } from "./text.ts";
 
 export const hashKey = (key: string) => createHash("sha256").update(key).digest("hex");
 
@@ -223,7 +224,7 @@ export class WorkerLink {
         this.#options.log?.(`other hosts can connect to ${address}:${this.port}`);
         return true;
       } catch (error) {
-        this.#options.log?.(`could not listen on Tailscale: ${error instanceof Error ? error.message : "unknown error"}`);
+        this.#options.log?.(`could not listen on Tailscale: ${reasonOf(error)}`);
         return false;
       }
     };

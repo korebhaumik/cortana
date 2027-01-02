@@ -1,12 +1,9 @@
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
 import type { WorkerConfig } from "../config.ts";
 import { clip, redactor } from "../hub/text.ts";
 import type { Following, WorkerStore, WorkerTask } from "../store/worker-store.ts";
+import { runGh } from "./gh.ts";
 import { git } from "./git.ts";
 import type { PullRequest } from "./pull-request.ts";
-
-const run = promisify(execFile);
 
 /** How often in a row an agent goes back to a pull request without a word from you. */
 const MAX_TRIES = 3;
@@ -176,9 +173,8 @@ export class Follower {
 
   async #ask(owner: string, name: string, number: string): Promise<Answer> {
     const args = ["api", "graphql", "-f", `query=${QUERY}`, "-f", `owner=${owner}`, "-f", `name=${name}`, "-F", `number=${number}`];
-    const env = { ...process.env, GH_PROMPT_DISABLED: "1" };
-    const { stdout } = await run(this.#options.gh ?? "gh", args, { env, timeout: 30_000, maxBuffer: 16 * 1024 * 1024, signal: this.#ending.signal });
-    return (JSON.parse(stdout) as { data: Answer }).data;
+    const answer = await runGh(args, { program: this.#options.gh, timeout: 30_000, maxBuffer: 16 * 1024 * 1024, signal: this.#ending.signal });
+    return (JSON.parse(answer) as { data: Answer }).data;
   }
 }
 
