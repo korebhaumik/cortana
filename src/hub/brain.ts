@@ -202,12 +202,12 @@ export class Brain {
       ...(unseen.length ? [`[You can't see what is in: ${unseen.join(", ")}]`] : []),
     ].map((line) => `\n${line}`).join("");
     let recorded = false;
+    this.#calls = 0; // Before a session is opened, since that can fail too.
     const attempt = async (): Promise<string> => {
       const open = await this.#ready();
       if (!recorded) store.addMessage({ speaker: followUp ? "Cortana" : "User", text: redact(words) });
       recorded = true;
       this.#message = message;
-      this.#calls = 0;
       if (pictures.length || transcripts.length) open.sawMore = true;
       try {
         return await this.#prompt(open, `<now>\n${now()}\n</now>\n\n${words}${note}`, pictures);
