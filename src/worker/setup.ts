@@ -7,7 +7,7 @@ const SETUP_MS = 10 * 60_000;
 const SHOWN = 1200;
 
 /** Why a setup failed, and the end of what it printed. */
-export interface SetupProblem {
+interface SetupProblem {
   reason: string;
   output: string;
 }

@@ -44,7 +44,7 @@ export async function saveFiles(dir: string, files: FileLink[], get: Fetch = fet
   return { paths, failed };
 }
 
-export interface Sendable {
+interface Sendable {
   files: { name: string; data: string }[];
   /** The names of those that were there but too much to send. */
   tooLarge: string[];

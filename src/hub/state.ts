@@ -62,7 +62,7 @@ export function applyCopy(copy: Copy, database: string, memory: string, host: st
   renameSync(`${memory}.next`, memory);
 }
 
-export interface Roles {
+interface Roles {
   term: number;
   ledBy: string | undefined;
   standbys: string[];

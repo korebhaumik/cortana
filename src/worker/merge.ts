@@ -5,7 +5,7 @@ import { MERGE_METHODS, type MergeMethod, type PullAnswer, type PullChange, type
 
 const run = promisify(execFile);
 
-export interface PullOptions {
+interface PullOptions {
   url: string;
   /** The task's branch in the project on this Mac, to notice work that GitHub doesn't have. */
   local?: { repo: string; branch: string } | undefined;

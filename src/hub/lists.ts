@@ -66,7 +66,7 @@ export function bar(used: number): string {
   return "▰".repeat(full) + "▱".repeat(BLOCKS - full);
 }
 
-export interface HostStatus {
+interface HostStatus {
   name: string;
   online: boolean;
   paused: boolean;
@@ -128,7 +128,7 @@ export function schedulesCard(planned: Planned[], links: (Link & { afterTitle: s
   };
 }
 
-export interface HostFacts {
+interface HostFacts {
   name: string;
   online: boolean;
   paused: boolean;
@@ -185,7 +185,7 @@ function hostRows({ name, online, paused, savingPower, tasks, places, projects, 
   ];
 }
 
-export interface HostAgents {
+interface HostAgents {
   host: string;
   /** Undefined while it is still checking. */
   agents: AgentReport | undefined;

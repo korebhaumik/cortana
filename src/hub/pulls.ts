@@ -3,7 +3,7 @@ import { threadOf, type HubStore, type HubTask } from "../store/hub-store.ts";
 import { SURE, type ListCard, type Reply } from "./chat.ts";
 import { clip, plain } from "./text.ts";
 
-export interface PullsOptions {
+interface PullsOptions {
   store: HubStore;
   /** Asks the task's Mac, which asks GitHub. */
   ask(host: string, taskId: string, change?: PullChange): Promise<PullAnswer | undefined>;

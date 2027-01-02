@@ -16,7 +16,7 @@ export interface HostView {
   agents: AgentReport | undefined;
 }
 
-export interface Wish {
+interface Wish {
   project: string;
   agent: AgentId;
   /** A host you named. Part of the name is enough. */

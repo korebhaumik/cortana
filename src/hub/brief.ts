@@ -11,7 +11,7 @@ import { clock } from "./times.ts";
 /** More than this in one group is only counted. Discord takes 4,000 characters in a card. */
 const MAX_SHOWN = 6;
 
-export interface BriefParts {
+interface BriefParts {
   focus?: string;
   since: number;
   /** Tasks that ended since then. */

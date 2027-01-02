@@ -74,7 +74,7 @@ export interface Worktree {
 }
 
 /** Whether the remote couldn't be reached, so that the copy may be older than what is there. */
-export interface Freshness {
+interface Freshness {
   stale: boolean;
 }
 

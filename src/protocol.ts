@@ -8,7 +8,7 @@ export const REASONING = ["low", "medium", "high"] as const;
 export type Reasoning = (typeof REASONING)[number];
 
 /** Whether an agent may change files, or only plans until you give the go-ahead. */
-export const TASK_MODES = ["plan", "agent"] as const;
+const TASK_MODES = ["plan", "agent"] as const;
 export type TaskMode = (typeof TASK_MODES)[number];
 
 /** The ways GitHub can merge a pull request. */

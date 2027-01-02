@@ -10,7 +10,7 @@ interface Open {
 }
 
 /** A card with a menu. What it says and its buttons depend on what is picked. */
-export interface Choice {
+interface Choice {
   /** Missing if there is nothing to pick from. */
   menu?: Omit<Menu, "id" | "picked"> | undefined;
   view(picked: string[]): { card: ListCard; labels: string[] };

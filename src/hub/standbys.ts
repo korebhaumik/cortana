@@ -89,7 +89,7 @@ export class Standbys {
   }
 }
 
-export interface FollowOptions {
+interface FollowOptions {
   url: string;
   key: string;
   address: string;
