@@ -1,7 +1,7 @@
 import type { Heard } from "./brain.ts";
 import { YOU_LEFT, type Call, type Chat } from "./chat.ts";
 import { calls, comesBack, finishes, mutes, startsNotes, switchesTask } from "./spoken.ts";
-import { clip, plain } from "./text.ts";
+import { clip, plain, reasonOf } from "./text.ts";
 import { NoWords, type Recording, type Transcribe } from "./voice.ts";
 
 interface ListenerOptions {
@@ -184,7 +184,7 @@ export class Listener {
     try {
       text = await transcribe(speech);
     } catch (error) {
-      const reason = error instanceof Error ? error.message : "unknown error";
+      const reason = reasonOf(error);
       // Noise has no words, and the same fault with every sentence is worth saying only once.
       if (error instanceof NoWords || reason === this.#problem || this.#muted || !mayAct()) return;
       this.#problem = reason;

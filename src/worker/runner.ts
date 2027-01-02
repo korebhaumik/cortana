@@ -13,13 +13,14 @@ import { removeSession } from "../agents/remove.ts";
 import { Steps } from "../agents/steps.ts";
 import { PLAN_AGENTS, type PlanAgent } from "../agents/usage.ts";
 import type { WorkerConfig } from "../config.ts";
+import type { Fetch } from "../hub/images.ts";
 import { clip } from "../hub/text.ts";
 import { isActive, PERSONAL, type AgentUsage, type AnswerMessage, type Cleaned, type Discarded, type FileLink, type FinalState, type Leftover, type Picked, type Reasoning, type Survey, type TaskEvent, type TaskMode, type TaskStart } from "../protocol.ts";
 import type { Following, WorkerStore, WorkerTask } from "../store/worker-store.ts";
 import { runSetup } from "./setup.ts";
 import { DESCRIBE, isMerged, openPullRequest, type PullRequest } from "./pull-request.ts";
 import { reasonToKeep, removeTree, restoreTree, sizesOf, stampOf } from "./cleanup.ts";
-import { filesIn, saveFiles, type Fetch } from "./files.ts";
+import { filesIn, saveFiles } from "./files.ts";
 import { createReviewTree, createWorktree, diffOf, git, mergedUpTo, moveReviewTree, ownFiles, partsFrom, summarize, type WorkSummary, type Worktree } from "./git.ts";
 
 const STOP_GRACE_MS = 5000;

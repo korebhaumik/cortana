@@ -33,7 +33,7 @@ import { researcher } from "./research.ts";
 import { Scheduler } from "./scheduler.ts";
 import { Standbys } from "./standbys.ts";
 import { State } from "./state.ts";
-import { clip, closed, forDiscord, plain, redactor, split, withoutLocalLinks } from "./text.ts";
+import { clip, closed, count, forDiscord, plain, reasonOf, redactor, split, withoutLocalLinks } from "./text.ts";
 import { writeTime } from "./times.ts";
 import type { Launch, TaskRequest, ToolHandlers, ToolInput } from "./tools.ts";
 import { Waiting } from "./waiting.ts";
@@ -1202,7 +1202,7 @@ export class Hub {
         this.#store.setArchived(task.id, true);
         if (task.waits) this.#store.stopWaiting(task.id, task.waits);
       } catch (error) {
-        lines.push(`Discord didn't let me archive \`${task.id}\`: ${plain(error instanceof Error ? error.message : "unknown error")}`);
+        lines.push(`Discord didn't let me archive \`${task.id}\`: ${plain(reasonOf(error))}`);
       }
     }
     if (done.length) lines.unshift(`Archived ${code(done)}.`);
@@ -2069,14 +2069,10 @@ const CONFIRM_MS = 10 * 60_000;
 /** About an hour of speech. */
 const MAX_TRANSCRIPT = 50_000;
 
-const reasonOf = (error: unknown) => (error instanceof Error ? error.message : "unknown error");
-
 const BEING_DELETED = "That task's thread is being deleted, so it takes no more work.";
 
 /** The task whose thread this one speaks in. */
 const threadTask = (task: HubTask) => task.review_of ?? task.id;
-
-const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
 
 const MOVING = "I'm just moving to another Mac. Try again in a minute.";
 

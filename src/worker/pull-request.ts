@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { clip, redactor } from "../hub/text.ts";
 import type { PullState } from "../protocol.ts";
+import { ghEnv, runGh } from "./gh.ts";
 import type { Worktree } from "./git.ts";
 
 const run = promisify(execFile);
@@ -48,8 +49,7 @@ export async function openPullRequest(options: PullRequestOptions): Promise<Part
 /** Whether a pull request was merged, as far as GitHub can say. */
 export async function isMerged(cwd: string, url: string, gh = "gh"): Promise<boolean> {
   try {
-    const { stdout } = await run(gh, ["pr", "view", url, "--json", "state"], { cwd, timeout: 30_000, env: { ...process.env, GH_PROMPT_DISABLED: "1" } });
-    return JSON.parse(stdout).state === "MERGED";
+    return JSON.parse(await runGh(["pr", "view", url, "--json", "state"], { program: gh, cwd, timeout: 30_000 })).state === "MERGED";
   } catch {
     return false;
   }
@@ -61,7 +61,7 @@ export const repoOf = (origin: string): string | undefined =>
 
 async function open({ tree, base: configured, on, earlier, describe, cancelled, gh: program = "gh" }: PullRequestOptions): Promise<PullRequest> {
   const { path: cwd, branch, base: start } = tree;
-  const env = { ...process.env, GIT_TERMINAL_PROMPT: "0", GH_PROMPT_DISABLED: "1" };
+  const env = { ...ghEnv(), GIT_TERMINAL_PROMPT: "0" };
   const call = async (command: string, args: string[]) =>
     (await run(command, args, { cwd, env, timeout: 180_000, maxBuffer: 64 * 1024 * 1024 })).stdout.trim();
   const git = (...args: string[]) => call("git", args);
@@ -126,14 +126,12 @@ async function open({ tree, base: configured, on, earlier, describe, cancelled, 
 
 /** Whether pull requests are still open. Leaves out those that GitHub doesn't answer for. */
 export async function pullStates(urls: string[], gh = "gh"): Promise<PullState[]> {
-  const env = { ...process.env, GH_PROMPT_DISABLED: "1" };
   const states: PullState[] = [];
   const left = [...new Set(urls)];
   const look = async () => {
     for (let url = left.shift(); url; url = left.shift()) {
       try {
-        const { stdout } = await run(gh, ["pr", "view", url, "--json", "state,closedAt"], { env, timeout: 10_000 });
-        const { state, closedAt } = JSON.parse(stdout) as { state: string; closedAt: string | null };
+        const { state, closedAt } = JSON.parse(await runGh(["pr", "view", url, "--json", "state,closedAt"], { program: gh, timeout: 10_000 })) as { state: string; closedAt: string | null };
         states.push(state === "OPEN" ? { url } : { url, ended: Date.parse(closedAt ?? "") || Date.now(), merged: state === "MERGED" });
       } catch {
         // Offline, signed out or without access. The hub says that it couldn't be checked.

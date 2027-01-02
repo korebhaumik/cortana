@@ -5,7 +5,7 @@ import type { Link } from "../store/chain-store.ts";
 import { CANCEL, PAUSE, UNPAUSE, type ListCard, type ListPart } from "./chat.ts";
 import { iconOf } from "./relay.ts";
 import { SCHEDULE_ICONS, type Planned } from "./scheduler.ts";
-import { clip, plain } from "./text.ts";
+import { clip, count, plain } from "./text.ts";
 import { clock } from "./times.ts";
 
 /** From here on, it matters when a plan's limit resets. */
@@ -144,7 +144,6 @@ interface HostFacts {
 /** Discord takes 40 parts in a card, and each Mac takes 4. */
 const MAX_MACS = 8;
 const row = (label: string, text: string) => `**${label}** · ${text}`;
-const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
 
 /** Each Mac: what it does, what it has, and whether its agents are ready. */
 export function hostsCard(hosts: HostFacts[]): ListCard {

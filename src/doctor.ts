@@ -11,6 +11,7 @@ import { adapterVersions, updateCommand } from "./agents/updates.ts";
 import { runsCompiled } from "./compiled.ts";
 import { discordFrom, type Home } from "./config.ts";
 import { checkDiscord } from "./hub/discord-check.ts";
+import { reasonOf } from "./hub/text.ts";
 import { hubUrl, tailscaleAddress } from "./network.ts";
 import { runtimeProblem } from "./runtime.ts";
 import { ROLES, type Services } from "./service.ts";
@@ -29,7 +30,6 @@ export const ICON = { ok: "✅", note: "⚠️ ", bad: "❌" };
 const ok = (text: string): Finding => ({ level: "ok", text });
 const note = (text: string): Finding => ({ level: "note", text });
 const bad = (text: string): Finding => ({ level: "bad", text });
-const message = (error: unknown) => (error instanceof Error ? error.message : "unknown error");
 
 /** Looks over this Mac's setup. Changes nothing and uses none of your plans. */
 export async function examine(home: Home, services: Services): Promise<[string, Finding[]][]> {
@@ -39,7 +39,7 @@ export async function examine(home: Home, services: Services): Promise<[string, 
     secrets = home.secrets();
     place = discordFrom(config.hub.discord);
   } catch (error) {
-    return [["Settings", [bad(message(error))]]];
+    return [["Settings", [bad(reasonOf(error))]]];
   }
   const { discordToken, workerKey } = secrets;
   const { hub, port } = { hub: config.worker.hub, port: config.hub.port };
@@ -116,7 +116,7 @@ export async function checkAdapter(versions = adapterVersions): Promise<Finding>
     if (!outdated) return ok(`Claude's adapter ${installed} is the newest`);
     return note(`Claude's adapter ${latest} is out, and this Mac has ${installed}. In Cortana's folder, run: ${updateCommand}`);
   } catch (error) {
-    return note(`Can't check for a new version of Claude's adapter: ${message(error)}`);
+    return note(`Can't check for a new version of Claude's adapter: ${reasonOf(error)}`);
   }
 }
 

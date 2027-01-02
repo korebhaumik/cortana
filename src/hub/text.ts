@@ -1,5 +1,11 @@
 export const DISCORD_LIMIT = 2000;
 
+/** What went wrong, in the error's own words. */
+export const reasonOf = (error: unknown) => (error instanceof Error ? error.message : "unknown error");
+
+/** Such as "1 task" or "2 tasks". */
+export const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
+
 const SECRETS = [
   /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g,
   /\b(?:sk|pk|rk)[-_][A-Za-z0-9_-]{16,}/g,

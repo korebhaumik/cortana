@@ -3,7 +3,7 @@ import type { PostTo, Schedule, ScheduleStore, Work } from "../store/schedule-st
 import type { Research } from "./research.ts";
 import type { Launch, TaskRequest } from "./tools.ts";
 import type { ListCard, Reply } from "./chat.ts";
-import { clip, plain } from "./text.ts";
+import { clip, plain, reasonOf } from "./text.ts";
 import { clock, localTime, nextTime, parseTime, writeTime, type Repeat } from "./times.ts";
 
 const MINUTE = 60_000;
@@ -289,5 +289,3 @@ function line({ id, title, work, repeat, due }: Pick<Schedule, "id" | "title" | 
   const time = `<t:${Math.round(due / 1000)}:f>`;
   return `\`${id}\` ${SCHEDULE_ICONS[work.kind]} ${plain(title)} · ${running ? "running now" : repeat ? `${repeat}, next ${time}` : time}`;
 }
-
-const reasonOf = (error: unknown) => (error instanceof Error ? error.message : "unknown error");

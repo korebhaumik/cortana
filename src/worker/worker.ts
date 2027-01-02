@@ -4,9 +4,10 @@ import { checkAgent } from "../agents/readiness.ts";
 import { PLAN_AGENTS, readUsage } from "../agents/usage.ts";
 import type { Awake } from "../awake.ts";
 import type { WorkerConfig } from "../config.ts";
+import type { Fetch } from "../hub/images.ts";
+import { reasonOf } from "../hub/text.ts";
 import { isActive, PERSONAL, PROTOCOL, toWorker, type PullAnswer, type PullChange, type ReleaseAnswer, type Condition, type TaskEvent, type ToHub, type ToWorker } from "../protocol.ts";
 import { WorkerStore } from "../store/worker-store.ts";
-import type { Fetch } from "./files.ts";
 import { hubUrl as urlOf } from "../network.ts";
 import { Follower } from "./follow.ts";
 import { readPower } from "./power.ts";
@@ -148,7 +149,7 @@ export class Worker {
       log?.(`projects are now: ${Object.keys(projects).join(", ") || "none"}`);
       this.#send({ type: "projects", projects: this.#projects() });
     } catch (error) {
-      const reason = error instanceof Error ? error.message : "unknown error";
+      const reason = reasonOf(error);
       if (reason !== this.#unread) log?.(`could not read the projects again, so they stay as they were: ${reason}`);
       this.#unread = reason;
     }
@@ -196,7 +197,7 @@ export class Worker {
     try {
       this.#send(await work());
     } catch (error) {
-      this.#options.log?.(`could not answer the hub's request ${id}: ${error instanceof Error ? error.message : "unknown error"}`);
+      this.#options.log?.(`could not answer the hub's request ${id}: ${reasonOf(error)}`);
     }
   }
 

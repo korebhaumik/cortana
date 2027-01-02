@@ -4,7 +4,7 @@ import type { HubTask } from "../store/hub-store.ts";
 import type { Schedule } from "../store/schedule-store.ts";
 import { planReady } from "./relay.ts";
 import { SCHEDULE_ICONS } from "./scheduler.ts";
-import { plain } from "./text.ts";
+import { plain, reasonOf } from "./text.ts";
 import type { Launch } from "./tools.ts";
 
 const MAX_WAITING = 50;
@@ -139,7 +139,7 @@ export class Chain {
         continue;
       }
       const work: Promise<void> = act(() => this.#start(link, found))
-        .catch((error: unknown) => log(`could not start ${link.id}: ${error instanceof Error ? error.message : "unknown error"}`))
+        .catch((error: unknown) => log(`could not start ${link.id}: ${reasonOf(error)}`))
         .finally(() => {
           this.#starting.delete(link.id);
           this.#work.delete(work);
@@ -158,7 +158,7 @@ export class Chain {
         taken = true;
       },
     };
-    await wake(link, before, turn).catch((error: unknown) => log(`could not follow up on ${link.after}: ${error instanceof Error ? error.message : "unknown error"}`));
+    await wake(link, before, turn).catch((error: unknown) => log(`could not follow up on ${link.after}: ${reasonOf(error)}`));
   }
 
   async #start(link: Link, before: Before): Promise<void> {

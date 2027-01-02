@@ -3,6 +3,7 @@ import type { Hub } from "./hub.ts";
 import { Lease, type Board, type Claim } from "./lease.ts";
 import { follow } from "./standbys.ts";
 import { applyCopy, forbid, rolesIn } from "./state.ts";
+import { reasonOf } from "./text.ts";
 
 export interface Times {
   /** How often the active hub shows that it's alive. */
@@ -136,7 +137,7 @@ export class Keeper {
         await this.#stopping;
         await (this.#hub ? this.#lead(this.#hub) : this.#standBy());
       } catch (error) {
-        this.#say(`Discord didn't answer: ${error instanceof Error ? error.message : "unknown error"}`);
+        this.#say(`Discord didn't answer: ${reasonOf(error)}`);
       }
       if (this.#closed) return;
       await new Promise<void>((resolve) => {
@@ -234,7 +235,7 @@ export class Keeper {
     try {
       await this.#activate(won);
     } catch (error) {
-      this.#options.log?.(`could not start the hub: ${error instanceof Error ? error.message : "unknown error"}`);
+      this.#options.log?.(`could not start the hub: ${reasonOf(error)}`);
       this.#restUntil = Date.now() + Math.min(this.#times.pauseMs, 100_000);
       return this.#lease.release();
     }
