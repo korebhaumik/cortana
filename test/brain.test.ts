@@ -381,6 +381,18 @@ describe("Cortana", { concurrency: 4 }, () => {
     assert.match(await chat.command("brain"), /on sol/);
   });
 
+  it("offers another model if a new session can't start right after it used a tool", async (t) => {
+    const agents = { ...FAKE_AGENTS };
+    const { chat } = await withBrain(t, { agents });
+    assert.match(await ask(chat, "TOOL task_status {}"), /No tasks yet/);
+    agents.codex = { ...FAKE_AGENTS.codex, command: "/nonexistent" };
+    await chat.command("brain", { model: "sol" });
+    await chat.reply("main", "SAY hello");
+    await until(() => chat.cards.length === 1, () => `the question, not ${chat.posts.at(-1)}`);
+    assert.match(chat.cards[0]!.text, /sol session failed/);
+    assert.doesNotMatch(chat.posts.join("\n"), /broke off/);
+  });
+
   it("gives up on a turn that takes too long", async (t) => {
     const { chat, sessions } = await withBrain(t, { turnMs: 400 });
     await chat.reply("main", "SLEEP 97602");

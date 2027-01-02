@@ -176,6 +176,11 @@ export class Runner {
     for (const task of options.store.inState("running")) {
       this.#finish(task.id, "interrupted", "The worker restarted while this was running.");
     }
+    // What was still arriving when the worker stopped.
+    for (const { id, taskId, text, files, urgent, first } of options.store.arrivals()) {
+      if (first) this.#fetchFirst(taskId, files, id);
+      else void this.message(taskId, text, files, urgent, id);
+    }
     this.#startNext();
     // It looks at the clock often, because a Mac may sleep through one long timer.
     const everyMs = options.limits?.everyMs ?? 10_000;
@@ -194,12 +199,20 @@ export class Runner {
       return this.#finish(request.taskId, "failed", `This host has no project called "${request.project}".`);
     }
     if (!request.files?.length) return this.#queued(request.taskId);
-    this.#fetching.add(request.taskId);
-    void this.#attach(request.taskId, "", request.files).then((text) => {
-      this.#fetching.delete(request.taskId);
-      if (this.#closing || store.get(request.taskId)?.state !== "queued") return;
-      if (text) store.addPending(request.taskId, text);
-      this.#queued(request.taskId);
+    this.#fetchFirst(request.taskId, request.files, store.addArrival({ taskId: request.taskId, text: "", files: request.files, urgent: false, first: true }));
+  }
+
+  /** Gets the files that came with a task, which then can start. */
+  #fetchFirst(taskId: string, files: FileLink[], arrival: number): void {
+    const { store } = this.#options;
+    this.#fetching.add(taskId);
+    void this.#attach(taskId, "", files).then((text) => {
+      this.#fetching.delete(taskId);
+      if (this.#closing) return; // It is fetched again after the restart.
+      store.removeArrival(arrival);
+      if (store.get(taskId)?.state !== "queued") return;
+      if (text) store.addPending(taskId, text);
+      this.#queued(taskId);
     });
   }
 
@@ -212,13 +225,15 @@ export class Runner {
     if (!files.length) return text;
     await this.#cleanup;
     const { attachments, emit, fetch } = this.#options;
-    const { paths, failed } = await saveFiles(join(attachments, taskId), files, fetch);
+    // Without the folder there are no files, but the words still matter.
+    const { paths, failed } = await saveFiles(join(attachments, taskId), files, fetch).catch(() => ({ paths: [], failed: files.map(({ name }) => name) }));
     if (failed.length && !this.#closing) emit(taskId, { kind: "notice", text: `I couldn't fetch ${failed.join(", ")}, so the agent doesn't have it.` });
     const list = paths.length ? `The user attached these files. Open them:\n${paths.map((path) => `- ${path}`).join("\n")}` : "";
     return [text, list].filter(Boolean).join("\n\n");
   }
 
-  async message(taskId: string, words: string, files: FileLink[] = [], urgent = false): Promise<void> {
+  /** `saved` is set for a message that was still arriving when the worker stopped. */
+  async message(taskId: string, words: string, files: FileLink[] = [], urgent = false, saved?: number): Promise<void> {
     const { store, emit } = this.#options;
     const { follow } = store.get(taskId) ?? {};
     if (follow === undefined) return;
@@ -226,12 +241,14 @@ export class Runner {
     let text = words;
     const earlier = this.#arriving.get(taskId);
     // Only wait for files, or behind a message that does, so that messages stay in order.
-    if (files.length || earlier) {
+    if (files.length || earlier || saved !== undefined) {
+      const arrival = saved ?? store.addArrival({ taskId, text: words, files, urgent, first: false });
       const arriving = Promise.resolve(earlier).then(() => this.#attach(taskId, words, files));
       this.#arriving.set(taskId, arriving);
       text = await arriving;
       if (this.#arriving.get(taskId) === arriving) this.#arriving.delete(taskId);
-      if (this.#closing) return;
+      if (this.#closing) return; // It is fetched again after the restart.
+      store.removeArrival(arrival);
     }
     if (!text) return;
     const task = store.get(taskId)!;

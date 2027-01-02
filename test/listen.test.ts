@@ -221,6 +221,20 @@ describe("thinking out loud", { concurrency: 4 }, () => {
     answered();
   });
 
+  it("passes the notes on if it can't get into the next channel, and keeps them if it can", async () => {
+    const { chat, heard, listener: each } = listener();
+    await each.join("Lounge");
+    each.startNotes();
+    chat.call!.heard(speech("first idea"), false);
+    assert.match(await each.join("Office"), /Joined Office/);
+    assert.equal(each.takesNotes, true);
+    chat.call!.heard(speech("second idea"), false);
+    assert.match(await each.join("nowhere"), /no voice channel/);
+    await until(() => heard.length === 1, "the notes");
+    assert.equal(heard[0]!.text, "first idea\nsecond idea");
+    await until(() => !each.busy, "it to be free");
+  });
+
   it("can't start anything from notes, only look", async (t) => {
     const options: Partial<HubOptions> = { transcribe: read };
     const env = await setUp(t, {}, undefined, options);

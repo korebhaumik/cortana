@@ -127,13 +127,13 @@ export class Listener {
     if (!transcribe) return "I can't listen on this Mac.";
     if (this.#joining) return "I'm already joining a voice channel.";
     this.#joining = true;
+    const number = ++this.#number;
     try {
       this.#call?.leave();
       this.#call = undefined;
       this.#task = undefined;
       this.#muted = false;
       this.#problem = "";
-      const number = ++this.#number;
       let ended = false;
       const call = await chat.joinVoice(wanted, {
         heard: (speech, others) => void (this.#hearing = this.#hearing.then(() => this.#hear(transcribe, speech, others))),
@@ -142,13 +142,7 @@ export class Listener {
           if (number !== this.#number) return;
           const channel = this.#call?.channel;
           this.#call = undefined;
-          // Your last sentence is still being written down, and goes where the others went.
-          this.#hearing = this.#hearing.then(() => {
-            if (number !== this.#number) return;
-            this.#task = undefined;
-            this.#muted = false;
-            if (this.#options.mayAct()) this.finishNotes();
-          });
+          this.#wrapUp(number);
           if (why && channel && mayAct()) void notice(`👋 I left **${plain(channel)}**, because ${why}.`, why === YOU_LEFT);
         },
       });
@@ -161,7 +155,18 @@ export class Listener {
       return `Joined ${call.channel}, and listening to the user there. I can't speak, so answers appear in this channel.`;
     } finally {
       this.#joining = false;
+      if (!this.#call) this.#wrapUp(number); // Your notes from the channel it left would wait forever.
     }
+  }
+
+  /** Once it is in no channel. Your last sentence is still being written down, and goes where the others went. */
+  #wrapUp(number: number): void {
+    this.#hearing = this.#hearing.then(() => {
+      if (number !== this.#number) return;
+      this.#task = undefined;
+      this.#muted = false;
+      if (this.#options.mayAct()) this.finishNotes();
+    });
   }
 
   leave(): string {

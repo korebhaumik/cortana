@@ -6,7 +6,7 @@ import { hubUrl, tailscaleAddress } from "../src/network.ts";
 import { join } from "../src/worker/join.ts";
 import { chooseHost, type HostView } from "../src/hub/choose-host.ts";
 import { parsePower } from "../src/worker/power.ts";
-import { cable, setUp, until, type FakeChat } from "./helpers.ts";
+import { cable, disconnected, setUp, until, type FakeChat } from "./helpers.ts";
 
 const codeFrom = (text: string) => /[A-Z2-9]{4}-[A-Z2-9]{4}/.exec(text)![0];
 const button = (chat: FakeChat, label: string, card = 1) => chat.cards[card - 1]!.buttons.find((b) => b.label === label)!.id;
@@ -78,6 +78,28 @@ describe("adding and removing hosts", { concurrency: 4 }, () => {
     assert.match(chat.said(), /⚠️ mini was removed\. I told it to stop/);
     assert.doesNotMatch(await list(chat), /mini/);
     assert.match(await chat.command("hosts", { action: "remove", host: "air" }), /can't be removed/);
+  });
+
+  it("closes the question of a Mac that is removed while it is away", async (t) => {
+    const env = await setUp(t);
+    const { chat } = env;
+    const network = await cable(env.hub.port);
+    t.after(async () => void network.close());
+    await env.secondMac().add({ hubUrl: network.url });
+    await env.worker.close();
+    await chat.command("task", { project: "demo", prompt: `ASK {"color":{"type":"string","enum":["Red","Blue"]}}`, host: "mini" });
+    const buttons = () => chat.cards.at(-1)!.buttons.map(({ label }) => label);
+    await until(() => buttons().includes("Dismiss"), "the question");
+    await until(() => chat.status().includes("Needs your answer"), "the status");
+    network.cut();
+    await disconnected(chat);
+    await chat.command("hosts", { action: "remove", host: "mini" });
+    await until(() => !buttons().length, "the question to close");
+    const waiting = await chat.command("waiting");
+    assert.match(waiting, /Failed or interrupted/);
+    assert.doesNotMatch(waiting, /Questions/);
+    assert.match(await chat.command("waiting", { clear: "all" }), /Took .* off the list/);
+    assert.match(chat.status(), /mini was removed/);
   });
 
   it("limits how long and how often a code can be tried", () => {

@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { ModelName } from "../agents/profiles.ts";
-import { taskEvent, type Hello, type TaskEvent, type TaskMode, type TaskStart, type TaskState } from "../protocol.ts";
+import { taskEvent, type FileLink, type Hello, type TaskEvent, type TaskMode, type TaskStart, type TaskState } from "../protocol.ts";
 import { openDatabase } from "./database.ts";
 
 export interface WorkerTask {
@@ -73,6 +73,17 @@ interface TaskSession {
   session: string;
 }
 
+/** What you sent that waits for its files, or behind a message that does. */
+export interface Arrival {
+  id: number;
+  taskId: string;
+  text: string;
+  files: FileLink[];
+  urgent: boolean;
+  /** Its files came with the task itself, which can't start without them. */
+  first: boolean;
+}
+
 const SCHEMA = `
   CREATE TABLE IF NOT EXISTS tasks (
     id TEXT PRIMARY KEY, project TEXT NOT NULL, prompt TEXT NOT NULL, model TEXT NOT NULL, reasoning TEXT NOT NULL,
@@ -81,6 +92,9 @@ const SCHEMA = `
   );
   CREATE TABLE IF NOT EXISTS outbox (
     task_id TEXT NOT NULL, seq INTEGER NOT NULL, event TEXT NOT NULL, PRIMARY KEY (task_id, seq)
+  );
+  CREATE TABLE IF NOT EXISTS arrivals (
+    id INTEGER PRIMARY KEY, task_id TEXT NOT NULL, text TEXT NOT NULL, files TEXT NOT NULL, urgent INTEGER NOT NULL, first INTEGER NOT NULL
   );
   CREATE TABLE IF NOT EXISTS notes (name TEXT PRIMARY KEY, value TEXT NOT NULL);`;
 
@@ -135,6 +149,24 @@ export class WorkerStore {
     this.#db
       .prepare("UPDATE tasks SET pending = coalesce(pending || char(10, 10), '') || ? WHERE id = ?")
       .run(reply, id);
+  }
+
+  /** Saves it until its files are there, so that a restart doesn't lose it. */
+  addArrival({ taskId, text, files, urgent, first }: Omit<Arrival, "id">): number {
+    const sql = "INSERT INTO arrivals (task_id, text, files, urgent, first) VALUES (?, ?, ?, ?, ?)";
+    return Number(this.#db.prepare(sql).run(taskId, text, JSON.stringify(files), Number(urgent), Number(first)).lastInsertRowid);
+  }
+
+  removeArrival(id: number): void {
+    this.#db.prepare("DELETE FROM arrivals WHERE id = ?").run(id);
+  }
+
+  /** In the order you sent them. */
+  arrivals(): Arrival[] {
+    return this.#db
+      .prepare("SELECT * FROM arrivals ORDER BY id")
+      .all()
+      .map(({ id, task_id, text, files, urgent, first }) => ({ id: Number(id), taskId: String(task_id), text: String(text), files: JSON.parse(String(files)) as FileLink[], urgent: !!urgent, first: !!first }));
   }
 
   clearPending(id: string): void {

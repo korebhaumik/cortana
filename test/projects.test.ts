@@ -54,6 +54,11 @@ describe("projects", { concurrency: 4 }, () => {
     home.saveConfig({ ...config, worker: { ...config.worker, projects: { catan: { path: join(dir, "catan"), ...more } } } });
     await cortana("project", "catan", join(dir, "catan"), "--setup", "make");
     assert.deepEqual(home.config().worker.projects, { catan: { path: join(dir, "catan"), ...more, setup: "make" } });
+    await cortana("project", "catan", join(dir, "catan"), "--base", "dev");
+    await cortana("project", "catan", join(dir, "catan"), "--setup", "make all");
+    assert.deepEqual(home.config().worker.projects, { catan: { path: join(dir, "catan"), ...more, base: "dev", setup: "make all" } });
+    await cortana("project", "catan", join(dir, "catan"), "--base", "");
+    assert.deepEqual(home.config().worker.projects, { catan: { path: join(dir, "catan"), ...more, setup: "make all" } });
     assert.match((await cortana("project", "catan", "--remove")).stdout, /Removed catan/);
     assert.deepEqual(home.config().worker.projects, {});
     await assert.rejects(cortana("project", "catan", "--remove"), /There is no project called "catan"/);
