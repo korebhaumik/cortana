@@ -3,9 +3,11 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, sy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
+import type { HubOptions } from "../src/hub/hub.ts";
 import { toWorker } from "../src/protocol.ts";
+import { WorkerStore } from "../src/store/worker-store.ts";
 import { filesIn, saveFiles, type Fetch } from "../src/worker/files.ts";
-import { setUp, until } from "./helpers.ts";
+import { connected, FAKE_AGENTS, setUp, until } from "./helpers.ts";
 
 const link = (name: string, path = name) => ({ name, url: `https://cdn.discordapp.com/attachments/${path}` });
 /** Answers with the last part of the address, and refuses anything called missing. */
@@ -14,6 +16,16 @@ const withFiles = (t: Parameters<typeof setUp>[0]) => setUp(t, {}, undefined, {}
 
 /** The start of a JPEG, which isn't valid text. */
 const PICTURE = Buffer.from([0xff, 0xd8, 0xff, 0xe0]);
+
+/** What the worker in this folder still waits for. */
+function saved(dir: string) {
+  const store = new WorkerStore(join(dir, "worker.db"));
+  try {
+    return store.arrivals().map(({ text, files, first }) => [text, files.map(({ name }) => name), first]);
+  } finally {
+    store.close();
+  }
+}
 
 describe("attachments", { concurrency: 4 }, () => {
   it("gives the agent files from the thread, outside the project", async (t) => {
@@ -40,6 +52,67 @@ describe("attachments", { concurrency: 4 }, () => {
     await chat.reply("thread-1", "second");
     await until(() => chat.said().includes("Heard:"), "the message");
     assert.match(chat.said(), /Heard: first/);
+  });
+
+  it("still gets the files after the worker restarts, for a new task and for a message", async (t) => {
+    let hangs = true;
+    const wanted: string[] = [];
+    const stuck: Fetch = async (url, init) => (wanted.push(url), hangs ? new Promise(() => {}) : discord(url, init));
+    const options: Partial<HubOptions> = {};
+    const env = await setUp(t, {}, undefined, options, { fetch: stuck });
+    const { port } = env.hub;
+    await env.hub.close();
+    options.brain = { dir: join(env.dir, "brain"), socket: join(env.dir, "c.sock"), agents: FAKE_AGENTS, fetch: discord };
+    env.hub = await env.startHub(port);
+    const { chat } = env;
+    await connected(chat);
+    await chat.command("task", { project: "demo", prompt: "SAY ready" });
+    await until(() => chat.said().includes("ready"), "the first task");
+    await chat.reply("thread-1", "OPEN", { files: [link("a.txt")] });
+    const task = { project: "demo", title: "Open it", prompt: "OPEN", kind: "light", model: "haiku", reasoning: "medium" };
+    await chat.reply("main", `TOOL start_task ${JSON.stringify(task)}`, { files: [link("b.txt")] });
+    await until(() => wanted.length === 2, "both downloads");
+
+    await env.worker.close();
+    assert.deepEqual(saved(env.dir), [["OPEN", ["a.txt"], false], ["", ["b.txt"], true]]);
+    hangs = false;
+    env.worker = env.startWorker();
+    await until(() => chat.said(1).includes("Opened: <a.txt>"), () => `the message's file in ${chat.said(1)}`);
+    await until(() => chat.said(2).includes("Opened: <b.txt>"), () => `the task's file in ${chat.said(2)}`);
+
+    // Once delivered, they don't come again.
+    await env.worker.close();
+    assert.deepEqual(saved(env.dir), []);
+    assert.equal(wanted.length, 4);
+  });
+
+  it("keeps a message that waits behind a file through a restart, in order", async (t) => {
+    let hangs = true;
+    const stuck: Fetch = async (url, init) => (hangs ? new Promise(() => {}) : discord(url, init));
+    const env = await setUp(t, {}, undefined, {}, { fetch: stuck });
+    const { chat } = env;
+    await chat.command("task", { project: "demo", prompt: "SAY ready" });
+    await until(() => chat.said().includes("ready"), "the task");
+    await chat.reply("thread-1", "OPEN", { files: [link("a.txt")] });
+    await chat.reply("thread-1", "SAY and this");
+    await until(() => saved(env.dir).length === 2, "both messages");
+    await env.worker.close();
+    assert.deepEqual(saved(env.dir), [["OPEN", ["a.txt"], false], ["SAY and this", [], false]]);
+    hangs = false;
+    env.worker = env.startWorker();
+    await until(() => chat.said().includes("and this"), () => `the second message in ${chat.said()}`);
+    assert.deepEqual(saved(env.dir), []);
+  });
+
+  it("still passes on your words if the files can't be saved", async (t) => {
+    const env = await withFiles(t);
+    const { chat } = env;
+    await chat.command("task", { project: "demo", prompt: "SAY ready" });
+    await until(() => chat.said().includes("ready"), "the task");
+    writeFileSync(join(env.dir, "attachments"), "a file where the folder belongs");
+    await chat.reply("thread-1", "SAY still here", { files: [link("a.txt")] });
+    await until(() => chat.said().includes("still here"), "the words");
+    assert.match(chat.said(), /couldn't fetch a.txt/);
   });
 
   it("sends back the diff, and long answers as a file", async (t) => {
