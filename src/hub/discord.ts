@@ -106,6 +106,7 @@ export const COMMANDS = [
     .addStringOption((o) => o.setName("milestone").setDescription("Completed goal milestone").setMaxLength(240))
     .addStringOption((o) => o.setName("next").setDescription("Suggested next step").setMaxLength(240))
     .addStringOption((o) => o.setName("task").setDescription("Task ID or none to unlink"))
+    .addStringOption((o) => o.setName("until").setDescription("Commitment waits for: release, a task ID, a pull request URL, or none").setMaxLength(200))
     .addStringOption((o) => o.setName("due").setDescription("Local YYYY-MM-DDTHH:mm or none to remove")),
   new SlashCommandBuilder().setName("brief").setDescription("Show what happened in the last 24 hours, what needs you and what is next"),
   new SlashCommandBuilder().setName("memory").setDescription("Show what Cortana remembers"),

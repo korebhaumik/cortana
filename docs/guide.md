@@ -160,10 +160,18 @@ Try saying “My goal is to ship the dashboard by Friday. The next step is to ch
 
 The notebook also keeps decisions and outcomes, such as why you chose a particular database. Try “What did we decide about retries in Tackle?” Cortana sees the ten most recently changed open entries and can search older ones. The notebook holds 150 entries separately from the facts in `/memory`.
 
+**Waiting for something on GitHub.** Say “I'll look at the reconnection logic after Tackle's next release” or “once that pull request is merged, I'll update the docs”. Cortana leaves the commitment alone until then, and asks within about 25 minutes of the merge or release whether you still want to do it, or in the morning if that was at night. It never starts the work by itself. A pull request that is closed without being merged counts too, and Cortana says so.
+
+- A release is one published on the project's GitHub **Releases** page after you said it. Drafts and prereleases don't count, and neither does a tag alone or a deploy.
+- A connected Mac with the project has to be signed in to `gh`.
+- If nothing has happened after 30 days, Cortana asks whether it is still worth waiting for. A deadline still counts as usual.
+- Cortana doesn't save ideas such as “we should refactor this at some point”.
+
 You can also use Discord directly.
 
 - `/track action:add kind:goal text:Ship the dashboard next:Check the migration project:demo`
 - `/track action:update id:abcd1234 task:abc123 due:2027-01-15T17:00` links one task and adds a local deadline. Use `milestone` to record completed steps. A goal keeps the five most recent milestones. Use `none` to clear a link or deadline.
+- `/track action:add kind:commitment text:Revisit reconnection project:tackle until:release` waits for a release. For a pull request, give its address or the ID of its task instead. Use `none` to stop waiting.
 - `/track action:list kind:commitment` shows promises. Filter by project or search with text. Use page for more results.
 - `/track action:pause id:abcd1234` removes the entry from suggestions until you resume it. Use `done` to keep it as history or `forget` to remove it from the notebook. Messages that mentioned it stay.
 

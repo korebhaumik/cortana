@@ -35,6 +35,10 @@ else if (what === "pr merge") {
 }
 else if (what === "pr view" && args[4].includes("headRefOid")) console.log(JSON.stringify({ title: "feat(demo): add a file", state: did("merged") ? "MERGED" : state.pr, isDraft: !did("ready"), baseRefName: "main", headRefOid: head(), mergeable: "MERGEABLE", statusCheckRollup: [], reviewDecision: "", ...state.pull }));
 else if (what === "pr view") console.log(JSON.stringify({ state: did("merged") ? "MERGED" : state.pr, closedAt: state.pr === "OPEN" ? null : (state.closedAt ?? new Date().toISOString()), body: state.body ?? (fs.existsSync(at("body")) ? fs.readFileSync(at("body"), "utf8").replace(/\\n/g, "\\r\\n") : "") }));
+else if (what === "release view") {
+  if (!state.release) { console.error(state.down ? "error connecting to api.github.com" : "release not found"); process.exit(1); }
+  console.log(JSON.stringify(state.release));
+}
 else if (what === "pr list") console.log("[]");
 else if (what === "pr create" || what === "pr edit") {
   fs.writeFileSync(at("body"), args[args.indexOf("--body") + 1]);

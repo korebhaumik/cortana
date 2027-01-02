@@ -3,7 +3,7 @@ import { isActive } from "../protocol.ts";
 import { threadOf, type HubStore } from "../store/hub-store.ts";
 import type { ListCard } from "./chat.ts";
 import type { Habit, Habits } from "./habits.ts";
-import type { Notebook } from "./notebook.ts";
+import { happenedOf, type Notebook } from "./notebook.ts";
 import { planReady } from "./relay.ts";
 import { clip, plain } from "./text.ts";
 import { clock, writeTime } from "./times.ts";
@@ -136,19 +136,24 @@ export class Attention {
       const overdue = due !== undefined && due <= now;
       const review = changed + (kind === "goal" ? 7 : 2) * 24 * HOUR;
       const finished = !!task && !isActive(task.state);
+      const { wait, happened } = entry;
+      // One that waits for something has nothing to ask until then, but shouldn't be lost if that never happens.
+      const late = !!wait && now >= wait.since + 30 * 24 * HOUR;
+      if (wait && !wait.problem && !urgent && !late) continue;
       const status = !task ? entry.task ? "Linked task unavailable" : "" : task.question ? "Answer the linked question" :
         planReady(task) ? "Approve or revise the linked plan" : task.state === "done" ? "Verify the result" :
         finished ? `Linked task ${task.state}. Revisit the plan` : `Task ${task.state}`;
       const when = due === undefined ? "" : `${overdue ? "overdue since" : "due"} ${clock(due, now)}`;
-      const next = entry.next ?? (kind === "goal" ? "Choose the next milestone" : "Still open or already handled?");
+      const waits = wait && `${notebook.waitOf(entry)}${wait.problem ? `, but that can't be checked: ${wait.problem}` : ""}`;
+      const next = entry.next ?? (happened ? "Still want to do this?" : waits ? "Still worth waiting for?" : kind === "goal" ? "Choose the next milestone" : "Still open or already handled?");
       result.push({
         topic: kind, entry: entry.id, thread: task ? threadOf(task) : undefined,
         // Progress of a linked task updates the card. Only its end makes a new decision.
-        key: keyOf(entry.id, changed, !task ? status : finished ? [task.state, task.ended] : "active"),
-        stage: overdue ? "overdue" : urgent ? "soon" : finished ? "finished" : `review-${Math.floor((now - review) / (7 * 24 * HOUR))}`,
-        score: overdue ? 95 : urgent ? 85 : finished ? 70 : now >= review ? 50 : 25,
-        text: [`**${plain(entry.text)}**`, when, status, plain(next), `\`${entry.id}\``].filter(Boolean).join(" · "),
-        alert: urgent || finished || (now >= review && !task),
+        key: keyOf(entry.id, changed, ...(happened ? [happened.at] : []), !task ? status : finished ? [task.state, task.ended] : "active"),
+        stage: overdue ? "overdue" : urgent ? "soon" : happened ? "happened" : finished ? "finished" : wait?.problem ? "stuck" : `review-${Math.floor((now - review) / (7 * 24 * HOUR))}`,
+        score: overdue ? 95 : urgent ? 85 : happened ? 80 : finished ? 70 : now >= review ? 50 : 25,
+        text: [`**${plain(entry.text)}**`, when, happened && plain(happenedOf(entry)!), waits && plain(waits), status, plain(next), `\`${entry.id}\``].filter(Boolean).join(" · "),
+        alert: urgent || finished || !!happened || !!wait || (now >= review && !task),
       });
     }
     for (const habit of habits.found(now)) {

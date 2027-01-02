@@ -55,6 +55,10 @@ export async function isMerged(cwd: string, url: string, gh = "gh"): Promise<boo
   }
 }
 
+/** The repository that a remote's address stands for, such as me/demo. Undefined if it isn't on GitHub. */
+export const repoOf = (origin: string): string | undefined =>
+  /^(?:https:\/\/(?:[^@/]+@)?github\.com\/|(?:ssh:\/\/)?git@github\.com[:/])([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/.exec(origin)?.[1];
+
 async function open({ tree, base: configured, on, earlier, describe, cancelled, gh: program = "gh" }: PullRequestOptions): Promise<PullRequest> {
   const { path: cwd, branch, base: start } = tree;
   const env = { ...process.env, GIT_TERMINAL_PROMPT: "0", GH_PROMPT_DISABLED: "1" };
@@ -68,7 +72,7 @@ async function open({ tree, base: configured, on, earlier, describe, cancelled, 
   const contains = (tip: string, commit: string) => git("merge-base", "--is-ancestor", commit, tip).then(() => true, () => false);
 
   const origin = await git("config", "--get", "remote.origin.url").catch(() => "");
-  const repo = /^(?:https:\/\/(?:[^@/]+@)?github\.com\/|(?:ssh:\/\/)?git@github\.com[:/])([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/.exec(origin)?.[1];
+  const repo = repoOf(origin);
   if (!repo) throw new Reason("the project has no GitHub remote");
 
   const about = JSON.parse(await gh("repo", "view", repo, "--json", "defaultBranchRef,viewerPermission"));
@@ -130,7 +134,7 @@ export async function pullStates(urls: string[], gh = "gh"): Promise<PullState[]
       try {
         const { stdout } = await run(gh, ["pr", "view", url, "--json", "state,closedAt"], { env, timeout: 10_000 });
         const { state, closedAt } = JSON.parse(stdout) as { state: string; closedAt: string | null };
-        states.push(state === "OPEN" ? { url } : { url, ended: Date.parse(closedAt ?? "") || Date.now() });
+        states.push(state === "OPEN" ? { url } : { url, ended: Date.parse(closedAt ?? "") || Date.now(), merged: state === "MERGED" });
       } catch {
         // Offline, signed out or without access. The hub says that it couldn't be checked.
       }
