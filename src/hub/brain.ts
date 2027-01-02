@@ -141,6 +141,11 @@ export class Brain {
     return this.#message?.channelId;
   }
 
+  /** It is doing something it noted for itself, so you didn't just ask for it. */
+  get followsUp(): boolean {
+    return !!this.#message?.followUp;
+  }
+
   #keep(file: FileLink): string {
     const id = randomBytes(2).toString("hex");
     this.#files.set(id, file);

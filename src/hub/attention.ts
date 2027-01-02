@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { isActive } from "../protocol.ts";
 import { threadOf, type HubStore } from "../store/hub-store.ts";
 import type { ListCard } from "./chat.ts";
+import type { Habit, Habits } from "./habits.ts";
 import type { Notebook } from "./notebook.ts";
 import { planReady } from "./relay.ts";
 import { clip, plain } from "./text.ts";
@@ -10,7 +11,7 @@ import { clock, writeTime } from "./times.ts";
 const HOUR = 3_600_000;
 /** Hidden for good, as far as this stage of a decision goes. */
 const RATED = Number.MAX_SAFE_INTEGER;
-type Topic = "pull" | "goal" | "commitment" | "question" | "plan" | "failure" | "chain" | "pattern";
+type Topic = "pull" | "goal" | "commitment" | "question" | "plan" | "failure" | "chain" | "pattern" | "habit";
 interface Decision {
   key: string;
   topic: Topic;
@@ -18,6 +19,7 @@ interface Decision {
   text: string;
   thread?: string;
   entry?: string;
+  habit?: Habit;
   task?: string;
   alert: boolean;
   stage?: string;
@@ -43,6 +45,7 @@ interface AttentionState {
 interface Options {
   store: HubStore;
   notebook: Notebook;
+  habits: Habits;
   dependencies(): string[];
   redact(text: string): string;
   mayAct(): boolean;
@@ -83,14 +86,17 @@ export class Attention {
   preferences(action?: string): string {
     const state = this.#load();
     if (action === "pause" || action === "resume") state.paused = action === "pause";
-    if (action === "reset") state.weights = {};
+    if (action === "reset") {
+      state.weights = {};
+      this.#options.habits.reset();
+    }
     if (action) this.#save(state);
     const weights = Object.entries(state.weights).map(([topic, n]) => `${topic} ${n > 0 ? "+" : ""}${n}`);
     return `Suggestions ${state.paused ? "paused" : "on"} · 08:00–22:00 · up to three a day.\nLearned priorities: ${weights.join(", ") || "none yet"}. Use /inbox to give feedback.`;
   }
 
   #decisions(state: AttentionState, now: number): Decision[] {
-    const { store, notebook, dependencies, redact } = this.#options;
+    const { store, notebook, habits, dependencies, redact } = this.#options;
     const result: Decision[] = [];
     const waiting = store.waitingOnYou();
     const after = Map.groupBy(dependencies(), (id) => id);
@@ -145,6 +151,13 @@ export class Attention {
         alert: urgent || finished || (now >= review && !task),
       });
     }
+    for (const habit of habits.found(now)) {
+      const { fact, why, replaces } = habit;
+      result.push({
+        topic: "habit", habit, key: keyOf("habit", fact), score: 10, alert: true,
+        text: `${why}\nSave this as a habit? **${plain(fact)}**${replaces ? `\n-# It replaces: ${plain(replaces)}` : ""}`,
+      });
+    }
     for (const item of result) item.score += (state.weights[item.topic] ?? 0) * 5;
     return result.sort((a, b) => b.score - a.score);
   }
@@ -154,7 +167,8 @@ export class Attention {
   }
 
   focus(now = Date.now()): string | undefined {
-    const [first, second] = this.#visible(this.#load(), now);
+    // Whether to save a habit is never what to tackle first.
+    const [first, second] = this.#visible(this.#load(), now).filter(({ topic }) => topic !== "habit");
     if (!first) return;
     return [`**First** · ${clip(first.text, 260)}`, ...(second ? [`**Then** · ${clip(second.text, 180)}`] : []), "-# /inbox for decisions"].join("\n");
   }
@@ -172,7 +186,8 @@ export class Attention {
         ...this.#actions(item),
         ...(item.thread ? [{ label: "Open thread", threadId: item.thread }] : []),
         ...(item.entry ? [button("Mark done", "done")] : []),
-        button("Later (24h)", "later"), button("Useful", "useful"), button("Dismiss", "dismiss"),
+        ...(item.habit ? [button("Yes, save it", "save"), button("Later (24h)", "later"), button("No", "refuse")] :
+          [button("Later (24h)", "later"), button("Useful", "useful"), button("Dismiss", "dismiss")]),
         ...(more ? [button("Next", "next")] : []),
       ],
     };
@@ -197,6 +212,7 @@ export class Attention {
     const [action, key] = data.split(":");
     const index = items.findIndex((item) => item.key === key);
     const item = items[index];
+    if (action === "save" || action === "refuse") return this.#answerHabit(item?.habit, action === "save");
     if (item && action && action !== "next") {
       const feedback = state.feedback[item.key] ??= {};
       noteFailure(state, item);
@@ -220,6 +236,18 @@ export class Attention {
     if (!items.length) return { parts: [{ text: "Your inbox is clear. /waiting still shows tasks that need you." }] };
     const position = action === "next" ? (index + 1) % items.length : 0;
     return this.#card(items[position]!, items.length > 1, `Decision ${position + 1} of ${items.length}`);
+  }
+
+  #answerHabit(habit: Habit | undefined, save: boolean): ListCard {
+    const { habits } = this.#options;
+    const say = (text: string): ListCard => ({ parts: [{ text }] });
+    if (!habit) return say("That question is closed. /memory shows what I remember.");
+    if (!save) {
+      habits.settle(habit.fact);
+      return say("I won't save that, or ask about it again.");
+    }
+    const result = habits.accept(habit);
+    return say("saved" in result ? `Saved: ${plain(result.saved)}\n-# /forget removes it.` : result.problem);
   }
 
   async check(now = Date.now()): Promise<void> {

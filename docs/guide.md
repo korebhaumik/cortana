@@ -135,7 +135,7 @@ Sonnet and OpenCode run only when you name them.
 | `/inbox` | Review one decision at a time, open its thread, snooze it or give feedback |
 | `/goals` | See the first page of standing goals and their progress |
 | `/track` | Add, list, update, pause, resume, complete or forget a notebook entry |
-| `/proactive` | Show or reset learned priorities, pause or resume suggestions |
+| `/proactive` | Show learned priorities, reset them and noticed habits, pause or resume suggestions |
 | `/memory` | Shows what Cortana remembers |
 | `/forget fact` | Removes a fact, by its number or some of its words |
 | `/status` | Shows each Mac and how busy it is, the tasks in progress and those that ended last |
@@ -169,7 +169,11 @@ You can also use Discord directly.
 
 **What comes to you.** Every 15 minutes between 08:00 and 22:00 on the active hub's clock, Cortana checks for failed tasks blocking other work, several failures in a project within a day, approaching or overdue deadlines and linked tasks that ended. It checks back on unlinked commitments after two days and goals after a week, then weekly. It sends up to three suggestions per day to Insights. These checks use no model and can't start work. `/proactive action:pause` stops these suggestions. Existing task alerts, reminders and scheduled briefs keep working.
 
-**Your inbox.** Questions, plans, failures, commitments and goals compete for priority according to urgency, blocked work and your feedback. **Next** cycles through them. **Later** hides one for 24 hours. **Useful** and **Dismiss** hide that suggestion and raise or lower the priority of similar ones. It still comes back when its deadline is within 24 hours, and once that has passed. `/proactive action:reset` clears the learned ranking. Feedback never answers an agent or clears `/waiting`. **Mark done** completes only the notebook entry. An updated entry can appear again, and so can one whose linked task has ended.
+**Your habits.** Cortana notices when you usually do four things: look at a pull request with **Merge** or **Mark ready**, approve a plan, start a task and ask for a brief. If at least 70% of it falls in the same part of the day, on five days in more than one week, or on the same weekday in four weeks, it asks “Save this as a habit?” in Insights and `/inbox`. Nothing becomes a fact until you press **Yes, save it** or agree in chat. You then find it in `/memory`, and can remove it with `/forget`. After **No** or `/forget`, it doesn't ask about that habit again. If a habit changes, it offers to replace the old one.
+
+Cortana only keeps what kind of thing you did, the date and the part of the day, for six weeks. It doesn't see what you do on GitHub itself, and scheduled work doesn't count. `/proactive action:pause` stops the questions, but not the noticing. `/proactive action:reset` erases what it noticed and your answers, and leaves saved facts alone.
+
+**Your inbox.** Questions, plans, failures, commitments and goals compete for priority according to urgency, blocked work and your feedback. **Next** cycles through them. **Later** hides one for 24 hours. **Useful** and **Dismiss** hide that suggestion and raise or lower the priority of similar ones. It still comes back when its deadline is within 24 hours, and once that has passed. `/proactive action:reset` clears the learned ranking and the noticed habits. Feedback never answers an agent or clears `/waiting`. **Mark done** completes only the notebook entry. An updated entry can appear again, and so can one whose linked task has ended.
 
 **Your brief.** The first two recommendations appear in `/brief` and scheduled briefs when space permits. Ask “Send me a brief every day at 8” to enable daily delivery. Goal and commitment details can appear wherever a brief is posted, including a general channel if you request one there. Keep the alerts channel private.
 

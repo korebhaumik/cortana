@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { Attention } from "../src/hub/attention.ts";
 import type { ListCard } from "../src/hub/chat.ts";
+import { Habits } from "../src/hub/habits.ts";
+import { Memory } from "../src/hub/memory.ts";
 import { Notebook } from "../src/hub/notebook.ts";
 import { redactor } from "../src/hub/text.ts";
 import { HubStore } from "../src/store/hub-store.ts";
@@ -16,7 +18,8 @@ function fixture(t: Parameters<typeof setUp>[0]) {
   const redact = redactor(["private-value"]);
   const notebook = new Notebook(store, redact);
   const alerts: ListCard[] = [];
-  const options = { store, notebook, mayAct: () => true, redact, dependencies: () => ["aaaaaa"], alert: async (card: ListCard) => void alerts.push(card) };
+  const habits = new Habits(store, new Memory("/nonexistent/memory.md", redact));
+  const options = { store, notebook, habits, mayAct: () => true, redact, dependencies: () => ["aaaaaa"], alert: async (card: ListCard) => void alerts.push(card) };
   return { store, notebook, alerts, options, attention: new Attention(options) };
 }
 
