@@ -132,9 +132,9 @@ export interface Chat {
   sendCard(text: string, buttons: { id: string; label: string }[], placeId?: string, notify?: boolean): Promise<string>;
   /** Replaces the message's text and its buttons. Its files stay. */
   closeCard(messageId: string, text: string, placeId?: string, buttons?: Button[]): Promise<void>;
-  /** Posts a list in the main channel that can change later, and returns its ID. */
-  postList(card: ListCard): Promise<string>;
-  editList(messageId: string, card: ListCard): Promise<void>;
+  /** Posts a list in a channel that can change later, and returns its ID. */
+  postList(card: ListCard, channelId?: string): Promise<string>;
+  editList(messageId: string, card: ListCard, channelId?: string): Promise<void>;
   /** Deletes a message in the main channel. Nothing happens if it is already gone. */
   deletePost(messageId: string): Promise<void>;
   /** Closes a thread. Writing in it opens it again. False if the thread is gone. */
@@ -181,6 +181,7 @@ export interface Message {
   files: FileLink[];
   /** It mentions Cortana by name. */
   called?: boolean;
+  replyTo?: string;
   /** Recorded in Discord, so its only file is what you said. */
   voice?: boolean;
 }

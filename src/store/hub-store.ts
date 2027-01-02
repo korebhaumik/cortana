@@ -3,7 +3,7 @@ import type { AnswerMessage, TaskState } from "../protocol.ts";
 import { openDatabase } from "./database.ts";
 
 /** `auto join` is the voice channel that Cortana follows you into, as JSON, or empty. */
-type Setting = "term" | "main" | "led by" | "auto join";
+type Setting = "term" | "main" | "led by" | "auto join" | "notebook" | "attention" | "channel posts" | "suggestions";
 
 export interface HubTask {
   id: string;

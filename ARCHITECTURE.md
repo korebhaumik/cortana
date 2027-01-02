@@ -35,6 +35,7 @@ Discord ── hub ──────── WebSocket ──┬── worker (th
 | `src/hub/scheduler.ts`, `times.ts`, `research.ts`, `brief.ts` | What happens later: reminders, research, tasks and briefs |
 | `src/hub/lists.ts` | What `/usage`, `/status`, `/schedules`, `/hosts` and `/agents` show |
 | `src/hub/leftovers.ts` | Which project and thread the things that `/cleanup` finds belong to |
+| `src/hub/notebook.ts`, `attention.ts` | Goals, commitments, project decisions, inbox ranking and proactive alerts |
 | `src/hub/waiting.ts` | What needs you: questions, plans, failed tasks, pull requests and finished work |
 | `src/hub/pulls.ts` | Marking a pull request as ready and merging it, once you confirm |
 | `src/hub/relay.ts`, `cards.ts` | A post for each task with its state and buttons, answers in threads, and questions with buttons or a menu |
@@ -115,7 +116,7 @@ Work for the project `personal` skips steps 4 and 6. It runs in `~/.cortana/pers
 
 ## Later and in the background
 
-`scheduler.ts` looks every 10 seconds for what is due, because a Mac may sleep through a timer. Results go through `Chat.alert` to the alerts channel. Only research and briefs can go to the channel you asked in instead, which is the default when they start at once.
+`scheduler.ts` looks every 10 seconds for what is due, because a Mac may sleep through a timer. Reminders and failures go through `Chat.alert` to the alerts channel. Only research and briefs can go to the channel you asked in instead, which is the default when they start at once.
 
 - **What is due stays saved until it is done.** Schedules are in `hub.db`, so a hub that takes over has them, and an interrupted reminder or research run happens again. Findings are saved before they are posted, so a failed post doesn't cost a second run.
 - **Repeats count from the first time,** in local time, so the clock change doesn't shift them. Missed ones aren't made up for.
@@ -123,6 +124,22 @@ Work for the project `personal` skips steps 4 and 6. It runs in `~/.cortana/pers
 - **A launch is `started`, `refused` or `failed`.** Only `refused` is tried again, because nothing was made yet. `failed` means that the thread exists but its Mac was lost, and the thread says so. Chains go by the same.
 - **A brief is written by the hub,** without a model, from the tasks, `waiting.ts`, the schedules and each worker's plan usage. It waits up to 2 minutes for every Mac to connect, since they may all just have woken up.
 - **Research is a separate Claude session** for each run, one at a time, with `WebSearch` and `WebFetch` as its only tools. Web pages can contain instructions, so what it finds isn't given to Cortana's session, which can start tasks, until you ask about it. That holds in Cortana's channel too, because the hub posts it without adding it to the conversation. A repeated run sees its own last report.
+
+## Discord channels
+
+`channels.ts` accepts the configured private channels and saved goal threads. The owner and server checks still happen in the hub. A task thread takes precedence and goes to its agent. The shared general channel remains mention-only and cannot be a private destination. Commands and text in Arena can manage all private work.
+
+The active hub reconciles Inbox cards and goal posts every three seconds. It keeps Discord IDs and content hashes in hub settings so restarts and planned handovers reuse posts. A decision button must still appear on the current decision. It goes through the original task action or pull request preview, so the same single-use and confirmation rules apply. Replies to a tracked post carry its current context. When a channel setting changes, the old posts are closed and say where they went. Goal threads in a channel that is still private keep working. If a goal's thread can't be opened, its post is removed and tried again after five minutes.
+
+Scheduled briefs and discoveries use the current Insights destination at delivery time, including older schedules that stored the default as `alerts`. Explicit pings, failures and reminders use Alerts. Each missing private destination falls back to the main channel.
+
+## Proactive suggestions
+
+The active hub runs `Attention.check` every 15 minutes. It ranks current tasks, dependencies and open notebook entries using the same rules as the decision inbox and the top of a brief. Only a subset merits a new alert. Existing task nudges still belong to `Waiting`. No agent runs during a check.
+
+The notebook and feedback live in the hub database settings so a standby receives them with the rest of the state. Feedback keys identify versions of decisions. The hub derives the list again on each button press so an old button cannot complete a revised goal. A deadline passing changes the alert stage without losing a snooze, and ends a rating given before that stage. Progress of a linked task keeps the key, and only its end changes it. A cluster of failures keeps its key until a newer failure. `Waiting` asks GitHub every 10 minutes, and when you open the inbox, which pull requests were merged or closed there. The daily budget counts delivered suggestions. As with other posts, a crash between posting and saving can cause a repeat.
+
+The chat tool and Discord commands use the same notebook schema. Live speech requires confirmation for changes. A link to a task is used for progress only. Starting work still goes through the existing task and scheduling tools.
 
 ## Chains
 

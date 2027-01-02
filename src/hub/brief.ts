@@ -12,6 +12,7 @@ import { clock } from "./times.ts";
 const MAX_SHOWN = 6;
 
 export interface BriefParts {
+  focus?: string;
   since: number;
   /** Tasks that ended since then. */
   ended: HubTask[];
@@ -25,24 +26,27 @@ export interface BriefParts {
 }
 
 /** Everything the hub knows that is worth a look in the morning. It is put together without a model. */
-export function writeBrief({ since, ended, active, waiting, planned, usage, now = Date.now() }: BriefParts): ListCard {
+export function writeBrief({ focus, since, ended, active, waiting, planned, usage, now = Date.now() }: BriefParts): ListCard {
   const done = ended.filter(({ state }) => state === "done").length;
   const broken = ended.length - done;
   const happened = [...(done ? [`${done} finished`] : []), ...(broken ? [`${broken} failed or interrupted`] : [])].join(" · ");
   // Those with a question are already among what needs you.
   const running = active.filter(({ question }) => !question).map((task) => `${iconOf(task)} <#${threadOf(task)}> · ${plain(clip(task.project, 40))}`);
   const next = planned.map(({ title, due, work }) => `${clock(due, now).replace(/^today /, "")} · ${SCHEDULE_ICONS[work.kind]} ${plain(clip(title, 60))}`);
-  return {
-    tone: waiting.any ? "yellow" : "green",
-    parts: [
-      { text: `☀️ **Your brief**\n-# Since ${clock(since, now)} · ${happened || "nothing ended"}` },
-      "line",
-      ...waiting.parts,
-      ...group("In progress", running),
-      ...group("Next 24 hours", next),
-      ...group("Plan usage", plans(usage, now)),
-    ],
-  };
+  const parts: ListPart[] = [
+    { text: `☀️ **Your brief**\n-# Since ${clock(since, now)} · ${happened || "nothing ended"}` },
+    "line",
+    ...waiting.parts.slice(focus && !waiting.any ? 1 : 0),
+    ...group("In progress", running),
+    ...group("Next 24 hours", next),
+    ...group("Plan usage", plans(usage, now)),
+  ];
+  if (focus) {
+    // Leave room for the scheduler to say when a delayed brief was due.
+    const room = 3900 - parts.reduce((size, part) => size + (part === "line" ? 0 : part.text.length + 1), 0);
+    if (room >= 80) parts.splice(2, 0, { text: clip(focus, room) });
+  }
+  return { tone: waiting.any || focus ? "yellow" : "green", parts };
 }
 
 function group(title: string, lines: string[]): ListPart[] {

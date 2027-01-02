@@ -24,6 +24,8 @@ import { MODEL_NAMES } from "../agents/profiles.ts";
 import type { DiscordPlace } from "../config.ts";
 import { REASONING } from "../protocol.ts";
 import { BRAIN_MODELS } from "./brain.ts";
+import { privateChannels } from "../config.ts";
+import { actions, kinds } from "./notebook.ts";
 import { changesList, DISMISS, LONG_ANSWER, NotAllowed, type Button, type ButtonPress, type Call, type CallEvents, type Chat, type Room, type Command, type Extras, type ListCard, type Menu, type MenuPick, type Message, type Reply, type Said, type StatusCard } from "./chat.ts";
 import { findVoice, joinCall, watchArrivals } from "./discord-voice.ts";
 import { DISCORD_LIMIT, clip, split } from "./text.ts";
@@ -90,6 +92,21 @@ export const COMMANDS = [
     .setName("waiting")
     .setDescription("Show what needs you, and which finished sessions are still open")
     .addStringOption((o) => o.setName("clear").setDescription("Task IDs to take off the list, or: all")),
+  new SlashCommandBuilder().setName("inbox").setDescription("Review prioritized decisions and give feedback"),
+  new SlashCommandBuilder().setName("goals").setDescription("List standing goals and their next steps"),
+  new SlashCommandBuilder().setName("proactive").setDescription("See learned priorities and control background suggestions")
+    .addStringOption((o) => o.setName("action").setDescription("Reset clears learned priorities").addChoices(...["pause", "resume", "reset"].map((name) => ({ name, value: name })))),
+  new SlashCommandBuilder().setName("track").setDescription("Manage goals, commitments and project memory")
+    .addStringOption((o) => o.setName("action").setDescription("What to do").setRequired(true).addChoices(...actions.map((name) => ({ name, value: name }))))
+    .addIntegerOption((o) => o.setName("page").setDescription("List page").setMinValue(1).setMaxValue(30))
+    .addStringOption((o) => o.setName("kind").setDescription("Required to add an entry").addChoices(...kinds.map((name) => ({ name, value: name }))))
+    .addStringOption((o) => o.setName("text").setDescription("Entry or search terms").setMaxLength(240))
+    .addStringOption((o) => o.setName("id").setDescription("Notebook ID for changes"))
+    .addStringOption((o) => o.setName("project").setDescription("Project name").setMaxLength(60))
+    .addStringOption((o) => o.setName("milestone").setDescription("Completed goal milestone").setMaxLength(240))
+    .addStringOption((o) => o.setName("next").setDescription("Suggested next step").setMaxLength(240))
+    .addStringOption((o) => o.setName("task").setDescription("Task ID or none to unlink"))
+    .addStringOption((o) => o.setName("due").setDescription("Local YYYY-MM-DDTHH:mm or none to remove")),
   new SlashCommandBuilder().setName("brief").setDescription("Show what happened in the last 24 hours, what needs you and what is next"),
   new SlashCommandBuilder().setName("memory").setDescription("Show what Cortana remembers"),
   new SlashCommandBuilder()
@@ -171,6 +188,16 @@ export function readCall(text: string, botId: string, roleId?: string): { text: 
   return { text: marks.reduce((all, mark) => all.replaceAll(mark, "@Cortana"), text), called: marks.some((mark) => text.includes(mark)) };
 }
 
+/** Opens a thread on a new post. Without one the post is of no use, and each new try would leave another behind. */
+export async function threadOn(message: { startThread(options: { name: string; autoArchiveDuration: ThreadAutoArchiveDuration }): Promise<{ id: string }>; delete(): Promise<unknown> }, title: string): Promise<{ id: string }> {
+  try {
+    return await message.startThread({ name: title || "Task", autoArchiveDuration: ThreadAutoArchiveDuration.OneWeek });
+  } catch (error) {
+    await message.delete().catch(() => {}); // Why there is no thread matters more.
+    throw error;
+  }
+}
+
 /** A menu takes a row of its own, above the buttons. */
 function menuRow({ id, placeholder, options, picked }: Menu): ActionRowBuilder<StringSelectMenuBuilder> {
   const shown = options.slice(0, 25).map(({ value, label, detail }) => ({ value, label: clip(label, 100), description: clip(detail, 100), default: picked.includes(value) }));
@@ -236,6 +263,7 @@ export class DiscordChat implements Chat {
         guildId: message.guildId,
         channelId: message.channelId,
         files: message.attachments.first(10).map(({ name, url }) => ({ name, url })),
+        replyTo: message.reference?.messageId,
         voice: message.flags.has(MessageFlags.IsVoiceMessage),
       }).catch((error: unknown) => this.#log(`could not handle a message: ${nameOf(error)}`));
     });
@@ -275,11 +303,7 @@ export class DiscordChat implements Chat {
 
   async openThread(title: string, card: StatusCard, channelId?: string): Promise<{ threadId: string; messageId: string }> {
     const message = await (await this.#channel(channelId)).send({ components: [layOut(card, this.#place.guildId)], flags: MessageFlags.IsComponentsV2 });
-    const thread = await message.startThread({
-      name: title || "Task",
-      autoArchiveDuration: ThreadAutoArchiveDuration.OneWeek,
-    });
-    return { threadId: thread.id, messageId: message.id };
+    return { threadId: (await threadOn(message, title)).id, messageId: message.id };
   }
 
   async editStatus(messageId: string, card: StatusCard, channelId?: string): Promise<void> {
@@ -349,7 +373,7 @@ export class DiscordChat implements Chat {
   }
 
   async post(message: Reply, channelId?: string): Promise<void> {
-    await (await this.#channel(channelId)).send(typeof message === "string" ? message : this.#list(message));
+    await (await this.#threadOrChannel(channelId)).send(typeof message === "string" ? message : this.#list(message));
   }
 
   async alert(reply: Reply, notify = false): Promise<void> {
@@ -379,12 +403,12 @@ export class DiscordChat implements Chat {
     await place.messages.edit(messageId, { content: clip(text, DISCORD_LIMIT), components: rowsOf(buttons, this.#place.guildId) });
   }
 
-  async postList(card: ListCard): Promise<string> {
-    return (await (await this.#channel()).send(this.#list(card))).id;
+  async postList(card: ListCard, channelId?: string): Promise<string> {
+    return (await (await this.#channel(channelId)).send(this.#list(card))).id;
   }
 
-  async editList(messageId: string, card: ListCard): Promise<void> {
-    await (await this.#channel()).messages.edit(messageId, this.#list(card));
+  async editList(messageId: string, card: ListCard, channelId?: string): Promise<void> {
+    await (await this.#channel(channelId)).messages.edit(messageId, this.#list(card));
   }
 
   /** Changes the message with the button or menu. It says nothing else if that works, or you would have one more answer to dismiss. */
@@ -428,7 +452,7 @@ export class DiscordChat implements Chat {
   }
 
   async #threadOrChannel(id?: string): Promise<AnyThreadChannel | TextChannel> {
-    return !id || id === this.#place.channelId || id === this.#place.generalChannelId ? this.#channel(id) : this.#thread(id);
+    return !id || privateChannels(this.#place).includes(id) || id === this.#place.generalChannelId ? this.#channel(id) : this.#thread(id);
   }
 
   async #channel(id = this.#place.channelId): Promise<TextChannel> {

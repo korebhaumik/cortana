@@ -23,7 +23,7 @@ import { Worker } from "./worker/worker.ts";
 import { git } from "./worker/git.ts";
 
 const USAGE = `cortana init                                     create the settings folder
-cortana discord [--server ID] [--channel ID] [--owner ID] [--alerts ID] [--general ID]
+cortana discord [--server ID] [--channel ID] [--owner ID] [--alerts ID] [--inbox ID] [--insights ID] [--goals ID] [--general ID]
                                                  connect your bot; asks for its token.
                                                  IDs in .env are used if you leave them out
 cortana project NAME FOLDER [--base BRANCH] [--setup COMMAND]
@@ -47,6 +47,9 @@ const { positionals, values } = parseArgs({
     channel: { type: "string" },
     owner: { type: "string" },
     alerts: { type: "string" },
+    inbox: { type: "string" },
+    insights: { type: "string" },
+    goals: { type: "string" },
     general: { type: "string" },
     base: { type: "string" },
     setup: { type: "string" },
@@ -68,14 +71,18 @@ async function main([command, ...args]: string[]): Promise<void> {
       await initialise();
       return console.log(`Settings are in ${home.dir}`);
     case "discord": {
-      const { server, channel, owner, alerts, general } = values;
+      const { server, channel, owner, alerts, inbox, insights, goals, general } = values;
       const config = home.config();
       const known = discordFrom(config.hub.discord);
       const next = configSchema.parse({
         ...config,
         hub: {
           ...config.hub,
-          discord: { guildId: server ?? known?.guildId, channelId: channel ?? known?.channelId, ownerId: owner ?? known?.ownerId, alertsChannelId: alerts ?? known?.alertsChannelId, generalChannelId: general ?? known?.generalChannelId },
+          discord: {
+            guildId: server ?? known?.guildId, channelId: channel ?? known?.channelId, ownerId: owner ?? known?.ownerId,
+            alertsChannelId: alerts ?? known?.alertsChannelId, generalChannelId: general ?? known?.generalChannelId,
+            inboxChannelId: inbox ?? known?.inboxChannelId, insightsChannelId: insights ?? known?.insightsChannelId, goalsChannelId: goals ?? known?.goalsChannelId,
+          },
         },
       });
       const discordToken = await askHidden("Paste the bot token, then press Return (it stays hidden): ");

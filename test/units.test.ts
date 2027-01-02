@@ -142,6 +142,9 @@ it("takes Discord IDs from .env before saved ones", (t) => {
   assert.deepEqual(discordFrom(saved, file), { ...saved, alertsChannelId: d });
   writeFileSync(file, `GENERAL_CHANNEL_ID=${d}\n`);
   assert.deepEqual(discordFrom(saved, file), { ...saved, generalChannelId: d });
+  writeFileSync(file, `INBOX_CHANNEL_ID=${d}\nINSIGHTS_CHANNEL_ID=${a}\nGOALS_CHANNEL_ID=${c}\n`);
+  assert.deepEqual(discordFrom(saved, file), { ...saved, inboxChannelId: d, insightsChannelId: a, goalsChannelId: c });
+  assert.throws(() => discordFrom({ ...saved, generalChannelId: d }, file), /must be separate/);
   writeFileSync(file, "USER_ID=me\n");
   assert.throws(() => discordFrom(saved, file), /must be a Discord ID/);
 });

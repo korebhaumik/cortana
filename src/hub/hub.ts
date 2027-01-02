@@ -8,6 +8,10 @@ import { HubStore, threadOf, type HubTask, type TaskKind } from "../store/hub-st
 import { BrainStore } from "../store/brain-store.ts";
 import { ChainStore, type Link, type NextWork } from "../store/chain-store.ts";
 import { ScheduleStore } from "../store/schedule-store.ts";
+import type { DiscordPlace } from "../config.ts";
+import { Channels } from "./channels.ts";
+import { Attention } from "./attention.ts";
+import { Notebook } from "./notebook.ts";
 import { Brain, BRAIN_MODELS, type BrainOptions, type Heard } from "./brain.ts";
 import { writeBrief } from "./brief.ts";
 import { Cards } from "./cards.ts";
@@ -37,7 +41,8 @@ import { hashKey, WorkerLink } from "./worker-link.ts";
 export interface HubOptions {
   chat: Chat;
   /** In the general channel, Cortana answers only when you mention it. */
-  owner: { guildId: string; channelId: string; ownerId: string; generalChannelId?: string | undefined };
+  owner: DiscordPlace;
+  channelSyncMs?: number;
   port: number;
   /** The worker on this same Mac, which needs no code. */
   local: { name: string; key: string };
@@ -85,6 +90,13 @@ export class Hub {
   readonly #relay: Relay;
   readonly #cards: Cards;
   readonly #memory: Memory;
+  readonly #notebook: Notebook;
+  readonly #attention: Attention;
+  readonly #channels: Channels;
+  #syncTimer?: NodeJS.Timeout;
+  #syncing?: Promise<void>;
+  #heartbeat?: NodeJS.Timeout;
+  #checking?: Promise<void>;
   readonly #schedules: ScheduleStore;
   readonly #scheduler: Scheduler;
   readonly #waitingOnYou: Waiting;
@@ -135,6 +147,8 @@ export class Hub {
       store: this.#schedules,
       post: (message, channelId) => (typeof message === "string" ? this.#post(redactor(options.secrets)(message), channelId) : options.chat.post(message, channelId)),
       alert: (message, notify) => (typeof message === "string" ? this.#alert(message, notify) : options.chat.alert(message)),
+      insights: (message) => this.#insight(message),
+      insightsChannelId: options.owner.insightsChannelId,
       startTask: async (start, title, id, channelId) => this.#startNow(start, [], { scheduled: title, id, channelId }),
       brief: (since) => this.#brief(since),
       allConnected: () => this.#store.hosts().every(({ name }) => this.#link.hello(name)),
@@ -164,6 +178,18 @@ export class Hub {
       ...options.nudges,
     });
     this.#links = new ChainStore(options.database);
+    this.#notebook = new Notebook(this.#store, redactor(options.secrets));
+    this.#attention = new Attention({
+      store: this.#store, notebook: this.#notebook,
+      redact: redactor(options.secrets),
+      dependencies: () => this.#links.all().map(({ after }) => after),
+      mayAct: () => this.#mayAct(),
+      alert: (card, key) => this.#channels.suggest(card, key),
+    });
+    this.#channels = new Channels({
+      chat: options.chat, owner: options.owner, store: this.#store, notebook: this.#notebook,
+      attention: this.#attention, mayAct: () => this.#mayAct(), log: options.log,
+    });
     this.#chain = new Chain({
       store: this.#links,
       task: (id) => this.#store.get(id),
@@ -251,6 +277,20 @@ export class Hub {
     hub.#scheduler.start();
     hub.#waitingOnYou.start();
     hub.#chain.start();
+    const sync = () => {
+      if (hub.#syncing || !hub.#mayAct()) return;
+      hub.#syncing = hub.#act(() => hub.#channels.sync())
+        .catch(() => options.log?.("could not synchronize Discord posts"))
+        .finally(() => (hub.#syncing = undefined));
+    };
+    hub.#syncTimer = setInterval(sync, options.channelSyncMs ?? 3000);
+    sync();
+    hub.#heartbeat = setInterval(() => {
+      if (hub.#checking || !hub.#mayAct()) return;
+      hub.#checking = hub.#act(() => hub.#attention.check())
+        .catch(() => options.log?.("could not post a suggestion, will try again"))
+        .finally(() => (hub.#checking = undefined));
+    }, 15 * 60_000);
     if (options.adapter) {
       void hub.#checkAdapter();
       hub.#looking = setInterval(() => void hub.#checkAdapter(), options.checkAdapterMs ?? 24 * 3_600_000);
@@ -286,6 +326,9 @@ export class Hub {
     this.#closing = true;
     this.#listener.leave();
     this.#notices.close();
+    clearInterval(this.#heartbeat);
+    clearInterval(this.#syncTimer);
+    await Promise.all([this.#checking, this.#syncing]);
     clearInterval(this.#looking);
     clearInterval(this.#typing);
     this.#cards.close();
@@ -329,7 +372,7 @@ export class Hub {
   }
 
   announce(text: string): void {
-    this.#post(text).catch(() => this.#options.log?.("could not say where the hub runs"));
+    (text.startsWith("⚠️") && this.#options.owner.alertsChannelId ? this.#alert(text) : this.#post(text)).catch(() => this.#options.log?.("could not announce a hub change"));
   }
 
   async #act<T>(work: () => Promise<T>): Promise<T> {
@@ -408,7 +451,7 @@ export class Hub {
   async #command(command: Command): Promise<Reply> {
     if (!this.#isOwner(command)) return "This Cortana belongs to someone else.";
     if (!this.#mayAct()) return MOVING;
-    if (command.channelId !== this.#options.owner.channelId && !this.#store.byThread(command.channelId)) {
+    if (!this.#channels.accepts(command.channelId) && !this.#store.byThread(command.channelId)) {
       return "Use this in Cortana's channel or in a task thread.";
     }
     switch (command.name) {
@@ -470,6 +513,15 @@ export class Hub {
         return command.options.cancel ? this.#cancel(command.options.cancel) : this.#planned();
       case "waiting":
         return command.options.clear ? this.#waitingOnYou.clear(command.options.clear.split(/[\s,&]+/)) : this.#waitingOnYou.card();
+      case "track":
+        return this.#notebook.command(command.options);
+      case "goals":
+        return this.#notebook.command({ action: "list", kind: "goal" });
+      case "inbox":
+        await this.#waitingOnYou.refresh();
+        return this.#attention.inbox();
+      case "proactive":
+        return this.#attention.preferences(command.options.action);
       case "brief":
         return this.#brief(Date.now() - DAY);
       case "memory":
@@ -617,6 +669,23 @@ export class Hub {
     if (press.id === DISMISS) {
       await this.#notices.dismiss(press.messageId);
       return "";
+    }
+    if (press.id.startsWith("decision:")) {
+      const [, key, id] = press.id.split(":");
+      const item = this.#attention.decisions().find((entry) => entry.key === key);
+      const task = item?.task && this.#store.get(item.task);
+      if (!task || !id || !item?.card.buttons?.some((button) => "id" in button && button.id === press.id)) return "That decision has changed. Check /inbox.";
+      // Reuse the original live action, including its single-use lock and GitHub confirmation.
+      if (id === "ready" || id === "merge") return this.#pulls.look(id, task.id, task.status_id);
+      const original = this.#store.openMessages(task.id).find(({ message_id }) => this.#store.action(id, message_id));
+      return original ? this.#press({ ...press, messageId: original.message_id, id }) : "Already answered.";
+    }
+    if (press.id.startsWith("inbox:")) {
+      const before = this.#attention.preferences();
+      const result = this.#attention.inbox(press.id.slice(6));
+      const after = this.#attention.preferences();
+      if (before !== after) await this.#insight(after).catch(() => this.#options.log?.("could not post learned priorities"));
+      return result;
     }
     if (press.id.startsWith(CLEAR)) return this.#waitingOnYou.press(press.id.slice(CLEAR.length));
     if (press.id.startsWith(CANCEL)) return this.#planned(await this.#cancel(press.id.slice(CANCEL.length)));
@@ -925,6 +994,7 @@ export class Hub {
       this.#usageByHost(),
     ]);
     return writeBrief({
+      focus: this.#attention.focus(),
       since,
       ended: this.#store.endedSince(since),
       active: this.#store.active(),
@@ -1291,6 +1361,13 @@ export class Hub {
     for (const part of split(forDiscord(text))) await this.#options.chat.post(part, channelId);
   }
 
+  async #insight(message: Reply): Promise<void> {
+    if (!this.#mayAct()) return;
+    const channel = this.#options.owner.insightsChannelId;
+    if (typeof message === "string") return this.#post(redactor(this.#options.secrets)(message), channel);
+    await this.#options.chat.post(message, channel);
+  }
+
   /** For what you didn't just ask about. It has a channel of its own, so you can mute either one. */
   async #alert(text: string, notify = false): Promise<void> {
     const parts = split(forDiscord(redactor(this.#options.secrets)(text)), 1900); // Leaves room for the ping.
@@ -1304,7 +1381,14 @@ export class Hub {
 
   /** You weren't there when a scheduled task started, so you are told how it ended. */
   #report(task: HubTask, state: FinalState, text: string): void {
-    if (!task.scheduled) return;
+    if (!task.scheduled) {
+      if (state === "failed" || state === "interrupted") {
+        // The inbox has no failed reviews. Their button is in the thread.
+        const what = task.review_of ? `The review of \`${task.review_of}\` ${state} in <#${threadOf(task)}>. You can start it again there.` : `Task \`${task.id}\` ${state} in <#${threadOf(task)}>. See /inbox for the next step.`;
+        this.#alert(`⚠️ ${what}`).catch(() => this.#options.log?.("could not report a failure"));
+      }
+      return;
+    }
     this.#store.setReported(task.id);
     const summary = closed(clip(forDiscord(redactor(this.#options.secrets)(withoutLocalLinks(text))), 600));
     const icon = state === "done" ? "✅" : "⚠️";
@@ -1321,7 +1405,8 @@ export class Hub {
     return {
       start_task: async ({ files: ids, at, repeat, after, ...start }: ToolInput<"start_task">) => {
         const { review_of } = start;
-        const { channelId } = this.#brain!;
+        const origin = this.#brain!.channelId;
+        const channelId = origin === this.#options.owner.generalChannelId ? origin : undefined;
         const picked = this.#brain!.pick(ids);
         if ("problem" in picked) return picked.problem;
         const { files } = picked;
@@ -1384,6 +1469,7 @@ export class Hub {
       auto_join: ({ on, channel }) => this.#setAutoJoin(on, channel),
       mute_voice: ({ on }) => this.#listener.mute(on),
       leave_voice: () => this.#listener.leave(),
+      track: (input) => this.#mayAct() ? this.#notebook.apply(input) : MOVING,
       remember: ({ fact }) => {
         const result = this.#memory.add(fact);
         return "saved" in result ? `Saved: ${result.saved}` : result.problem;
@@ -1511,6 +1597,8 @@ export class Hub {
         const all = input.tasks.includes("all");
         return this.#confirm(all ? "Archive the threads of every finished task?" : `Archive ${input.tasks.map((id) => about(id) ?? plain(id)).join(", ")}?`, () => tools.archive_tasks(input));
       },
+      track: (input) => input.action === "list" ? tools.track(input) :
+        this.#confirm(`Notebook · ${input.action} ${plain(input.id ?? input.kind ?? "")} ${plain(input.text ?? "")}?`, () => tools.track(input)),
       forget: (input) => this.#confirm(`Forget this?\n${plain(input.fact)}`, () => tools.forget(input)),
     };
   }
@@ -1565,6 +1653,8 @@ export class Hub {
       }),
       ...(this.#listener.channel ? [`Voice: you are ${this.#listener.muted ? "muted, so you hear nothing," : "listening to the user"} in ${plain(this.#listener.channel)}${this.#listener.takesNotes ? ", and only taking notes while they think out loud" : ""}${this.#listener.talksTo ? `, but what they say there goes straight to task ${this.#listener.talksTo}` : ""}`] : []),
       ...(this.#autoJoin ? [`Voice channel you join by yourself when the user enters it: ${plain(this.#autoJoin.name)}`] : []),
+      ...this.#notebook.context(),
+      ...this.#channels.context(),
       "Tasks in progress:",
       ...(active.length ? active.map(describe) : ["none"]),
       ...(plans.length ? ["Plans that wait for the user's go-ahead:", ...plans.map(describe)] : []),
@@ -1605,10 +1695,10 @@ export class Hub {
     }
   }
 
-  /** A reply in a task's thread goes straight to its agent. Anything in the main channel goes to Cortana, and in the general one only what mentions it. */
+  /** Owner channels share a conversation. Each task thread has its own agent. */
   async #message(message: Message): Promise<void> {
     if (!this.#isOwner(message) || !this.#mayAct()) return;
-    const { channelId } = message;
+    const channelId = this.#channels.accepts(message.channelId) ? this.#options.owner.channelId : message.channelId;
     // Listening takes a while, and what you write after a voice message must not overtake it.
     const earlier = this.#arriving.get(channelId);
     const arriving = this.#act(async () => {
@@ -1629,11 +1719,11 @@ export class Hub {
     if (!task) {
       const main = message.channelId === this.#options.owner.channelId;
       const general = message.channelId === this.#options.owner.generalChannelId && message.called;
-      if (!this.#brain || !(main || general)) return;
+      if (!this.#brain || !(this.#channels.accepts(message.channelId) || general)) return;
       const channelId = main ? undefined : message.channelId;
       if (message.files.some(isRecording)) this.#type(channelId);
       const heard = await this.#listen(message, (text) => this.#post(text, channelId));
-      if (heard && this.#mayAct() && (heard.text.trim() || heard.files.length)) this.#brain.hear({ ...heard, channelId });
+      if (heard && this.#mayAct() && (heard.text.trim() || heard.files.length)) this.#brain.hear({ ...heard, channelId, reference: this.#channels.reference(message.channelId, message.replyTo) });
       return;
     }
     if (this.#deleting.has(threadTask(task))) return this.#post(`I was already deleting the thread of \`${threadTask(task)}\`, so I didn't pass on what you just wrote there.`, task.channel_id ?? undefined);
