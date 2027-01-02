@@ -2,6 +2,7 @@ import { z } from "zod";
 import { MODEL_NAMES } from "../agents/profiles.ts";
 import { PERSONAL, REASONING } from "../protocol.ts";
 import { MAX_FACT_LENGTH } from "./memory.ts";
+import { tracking } from "./notebook.ts";
 import { REPEATS } from "./times.ts";
 
 const taskId = z.string().describe("The task's 6-character ID");
@@ -49,12 +50,12 @@ export const TOOLS = {
       post_to: z
         .enum(["here", "alerts", "ping"])
         .optional()
-        .describe("here is this channel, the default without `at`. alerts is the alerts channel, the default with `at`. ping also notifies the user there, only if they ask to be pinged, alerted or notified"),
+        .describe("here is this channel, the default without `at`. alerts is the default for scheduled discoveries in Insights or the main channel. ping also notifies the user there, only if they ask to be pinged, alerted or notified"),
       only_if_new: z.boolean().optional().describe("True if the user only wants to hear when something has changed or happened"),
     }),
   },
   brief: {
-    description: "Posts a brief: which tasks ended, what needs the user, what is running and planned, and plan usage. Without a time it comes now, in this channel. With one it goes to the alerts channel.",
+    description: "Posts a brief: which tasks ended, what needs the user, what is running and planned, and plan usage. Without a time it comes now, in this channel. With one it goes to Insights or the main channel, including weekly summaries.",
     input: z.object({ at: at.optional().describe("Leave out for one now. Otherwise the user's local time, like 2026-12-31T08:00. For a repeated one, the first time"), repeat }),
   },
   follow_up: {
@@ -123,6 +124,10 @@ export const TOOLS = {
     input: z.object({ on: z.boolean().describe("true to stop listening for now, false to listen again") }),
   },
   leave_voice: { description: "Leaves the voice channel and stops listening.", input: z.object({}) },
+  track: {
+    description: "Keep a searchable notebook of standing goals, commitments, project decisions and outcomes. Add needs kind and text. Use an ID for changes. List filters by project, kind or words. This never starts work or sets a reminder.",
+    input: tracking,
+  },
   remember: {
     description: "Saves one lasting fact.",
     input: z.object({ fact: z.string().describe(`One short sentence, under ${MAX_FACT_LENGTH} characters`) }),

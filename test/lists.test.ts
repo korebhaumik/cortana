@@ -144,6 +144,7 @@ describe("lists", () => {
     const now = Date.now();
     const limits = [{ name: "5 hours", used: 40 }, { name: "Week", used: 90, resets: now + 60_000 }];
     const brief = writeBrief({
+      focus: "x".repeat(500),
       since: now - 86_400_000,
       ended: [],
       active: tasks.active().map((task) => ({ ...task, question: null })),

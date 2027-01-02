@@ -24,7 +24,7 @@ You need [Bun](https://bun.com) 1.5 and at least one of the four agents installe
    USER_ID=...
    ```
 
-   Add `ALERTS_CHANNEL_ID=...` if reminders and background results should go to a channel of their own, and `GENERAL_CHANNEL_ID=...` if Cortana should also answer in a shared channel when you mention it.
+   Use **#arena** for `CHANNEL_ID`. Optionally set `INBOX_CHANNEL_ID`, `INSIGHTS_CHANNEL_ID`, `GOALS_CHANNEL_ID` and `ALERTS_CHANNEL_ID` to separate private channels. Anything left out goes to Arena. See [channel routing](docs/guide.md#private-channels). A shared channel, if you use one, has its own `GENERAL_CHANNEL_ID` and requires a mention.
 
 4. **Connect it,** and add a git repository that has at least one commit:
 

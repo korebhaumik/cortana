@@ -73,12 +73,32 @@ Without this, Cortana is offline whenever the hub's Mac is off or asleep. With i
 
 ## Use
 
+### Private channels
+
+**Arena is the main channel.** You can do everything here. Ask a question, schedule a briefing, manage memory, change a goal or answer a task by naming it. Use `/inbox` here to review a plan, choose an agent's answer, or open the confirmation for a pull request. You can tell Cortana what to do about a suggestion in Arena. Use `/track` for goals and commitments and `/proactive` for learned priorities.
+
+| Channel | Setting | What goes here | Suggested notifications |
+|---|---|---|---|
+| #arena | `CHANNEL_ID` | Chat, coding threads, on-demand briefs and research requested here | Mentions only |
+| #inbox | `INBOX_CHANNEL_ID` | Pending commitments, questions, plans and pull requests | All messages |
+| #insights | `INSIGHTS_CHANNEL_ID` | Scheduled briefs, weekly summaries, scheduled discoveries, suggestions and learned priorities | Mentions only |
+| #goals | `GOALS_CHANNEL_ID` | One thread per goal with a post that shows progress, milestones and the next step | Mentions only |
+| #alerts | `ALERTS_CHANNEL_ID` | Reminders, failures, urgent notices, sign-in and system warnings | All messages |
+
+Keep these channels private to you and the bot. Only the configured owner can issue instructions. If you already have Arena and Alerts, add the other three channel IDs on each hub Mac. Each optional destination defaults independently to Arena. Use the settings above in `.env` or run `bun run cortana discord --inbox ID --insights ID --goals ID` with your IDs. The command asks for the bot token. Run `bun run cortana doctor` to check permissions. Restart the hub when no work will be interrupted. Posts in the earlier channel then say where they moved.
+
+All five channels and registered goal threads share a conversation. You can reply where convenient, without a mention. A reply in a coding task thread still goes to its agent. Goal posts and Inbox cards refresh within a few seconds of changes elsewhere. A pull request that you merge or close on GitHub leaves Inbox within about 10 minutes, or at once when you use `/inbox`. Completing a goal keeps its thread. Forgetting one removes the notebook entry and retires its post, leaving the thread history.
+
+“Give me a briefing” answers where you asked. “Send one every morning at 8” delivers future briefs to Insights. “Send me a weekly summary every Friday at 4 PM” uses a weekly brief covering the last week, then the time since the previous summary.
+
+### Optional shared channel
+
 **In another channel too.** Add `GENERAL_CHANNEL_ID=...` to `.env`, or use `cortana discord --general ID`, on each Mac that may run the hub, then restart the hub.
 
 - **Mention it to call it.** In that channel, Cortana reads only your messages with `@cortana` in them. Everything else, a reply to one of its messages included, is ignored. So are voice messages, since they can't mention anyone.
 - **Answers stay there,** and so do the threads of tasks you ask for, and research. In a task's thread you write as usual, without the mention.
 - **It is one conversation.** What you say in either channel counts in both. Anyone who can see the channel can read the answers, but only you can call Cortana.
-- **Commands** work only in Cortana's own channel and in task threads. What it says by itself, such as alerts, never goes to the general channel.
+- **Commands** work in the private channels and task and goal threads. What it says by itself, such as alerts, never goes to the general channel.
 
 **Just write in Cortana's channel.** For example:
 
@@ -99,7 +119,7 @@ Cortana picks the model and the Mac, opens a thread, and gives its reason in one
 
 Sonnet and OpenCode run only when you name them.
 
-**Cortana's own session** runs in Claude Code on the hub's Mac, on Opus at medium reasoning, and uses your Claude plan. It can only start, message, stop and list tasks, read their threads, plan things for later, come back to something once a task is done, archive threads, start web research, look up your plan usage and what needs you, listen in a voice channel, and save facts. It starts a clean session after 40 messages or 6 idle hours, or when you remove or edit a saved fact, and carries the latest messages over, with a short summary if those don't say it all. If it stops working, it tells you why and offers another model, and the commands below still work.
+**Cortana's own session** runs in Claude Code on the hub's Mac, on Opus at medium reasoning, and uses your Claude plan. It can only start, message, stop and list tasks, read their threads, plan things for later, come back to something once a task is done, archive threads, start web research, look up your plan usage and what needs you, listen in a voice channel, save facts and manage the notebook. It starts a clean session after 40 messages or 6 idle hours, or when you remove or edit a saved fact, and carries the latest messages over, with a short summary if those don't say it all. If it stops working, it tells you why and offers another model, and the commands below still work.
 
 **It reads a task's thread when it needs to,** such as when you ask how something went. It then sees the latest messages there, yours included, up to about 16,000 characters. Otherwise it only knows each task's state.
 
@@ -111,7 +131,11 @@ Sonnet and OpenCode run only when you name them.
 | `/brain [model] [reasoning]` | Shows or changes the model Cortana itself runs on. `reset` goes back to Opus, medium. |
 | `/schedules [cancel]` | Shows what is planned for later or waits for other work, with a button to cancel each. `cancel` takes an ID instead. If a task is starting at that very moment, the answer says so, and you can stop it in its thread. |
 | `/waiting [clear]` | Shows what needs you and which finished sessions are still open, with a button to open or clear each task. `clear` takes several off by their IDs, or `all`. |
-| `/brief` | Shows the last 24 hours, what needs you, what is still open and what is next |
+| `/brief` | Shows the last 24 hours, what to tackle first, what is still open and what is next |
+| `/inbox` | Review one decision at a time, open its thread, snooze it or give feedback |
+| `/goals` | See the first page of standing goals and their progress |
+| `/track` | Add, list, update, pause, resume, complete or forget a notebook entry |
+| `/proactive` | Show or reset learned priorities, pause or resume suggestions |
 | `/memory` | Shows what Cortana remembers |
 | `/forget fact` | Removes a fact, by its number or some of its words |
 | `/status` | Shows each Mac and how busy it is, the tasks in progress and those that ended last |
@@ -130,14 +154,35 @@ Sonnet and OpenCode run only when you name them.
 | `/mode [reasoning] [plan]` | In a task's thread, changes how hard its agent thinks, and turns plan mode on or off |
 | `/stop [task]` | Stops a task, or removes it from the queue. Inside its thread, no ID is needed. |
 
+### Goals, commitments and decisions
+
+Try saying “My goal is to ship the dashboard by Friday. The next step is to check the migration.” Or “I'll check the release notes after the build.” Cortana can record clear commitments in conversation. Check what it saved with `/track`. For a ping at an exact time, ask for a reminder. For more work to start after a task, ask for a follow-up.
+
+The notebook also keeps decisions and outcomes, such as why you chose a particular database. Try “What did we decide about retries in Tackle?” Cortana sees the ten most recently changed open entries and can search older ones. The notebook holds 150 entries separately from the facts in `/memory`.
+
+You can also use Discord directly.
+
+- `/track action:add kind:goal text:Ship the dashboard next:Check the migration project:demo`
+- `/track action:update id:abcd1234 task:abc123 due:2027-01-15T17:00` links one task and adds a local deadline. Use `milestone` to record completed steps. A goal keeps the five most recent milestones. Use `none` to clear a link or deadline.
+- `/track action:list kind:commitment` shows promises. Filter by project or search with text. Use page for more results.
+- `/track action:pause id:abcd1234` removes the entry from suggestions until you resume it. Use `done` to keep it as history or `forget` to remove it from the notebook. Messages that mentioned it stay.
+
+**What comes to you.** Every 15 minutes between 08:00 and 22:00 on the active hub's clock, Cortana checks for failed tasks blocking other work, several failures in a project within a day, approaching or overdue deadlines and linked tasks that ended. It checks back on unlinked commitments after two days and goals after a week, then weekly. It sends up to three suggestions per day to Insights. These checks use no model and can't start work. `/proactive action:pause` stops these suggestions. Existing task alerts, reminders and scheduled briefs keep working.
+
+**Your inbox.** Questions, plans, failures, commitments and goals compete for priority according to urgency, blocked work and your feedback. **Next** cycles through them. **Later** hides one for 24 hours. **Useful** and **Dismiss** hide that suggestion and raise or lower the priority of similar ones. It still comes back when its deadline is within 24 hours, and once that has passed. `/proactive action:reset` clears the learned ranking. Feedback never answers an agent or clears `/waiting`. **Mark done** completes only the notebook entry. An updated entry can appear again, and so can one whose linked task has ended.
+
+**Your brief.** The first two recommendations appear in `/brief` and scheduled briefs when space permits. Ask “Send me a brief every day at 8” to enable daily delivery. Goal and commitment details can appear wherever a brief is posted, including a general channel if you request one there. Keep the alerts channel private.
+
+### Managing tasks
+
 **Deleting threads.** `/delete` removes the thread, its post in Cortana's channel and what Cortana knows about the task. It also deletes the sessions in the agents' own history, including those of reviews and of models that handed the task over, and their worktrees. Nothing brings these back, and you can't go on with the task. Branches and pull requests stay, and so does a worktree with uncommitted changes, or with commits that are on no branch. Cortana says which ones it kept. If the Mac is offline, it cleans up when it connects again. Antigravity has no way to delete a session, so its sessions stay, and Cortana tells you their IDs. Files you attached stay until you use `/cleanup`. Threads that Discord archived by itself only count once you use `/archive`. If you invited the bot before this existed, turn on **Manage Threads** for its role under Server Settings → Roles.
 
 **Plan usage.** `/usage` asks each connected Mac, because each can be signed in to other accounts. The numbers come from the agents' own programs and cover everything you use those plans for, not just Cortana. Looking them up uses none of your plan, and takes a few seconds. OpenCode has no common plan, so it isn't shown.
 
-**Later, and while you're away.** Ask in plain words. What comes later goes to the alerts channel:
+**Later, and while you're away.** Ask in plain words. Cortana uses the destinations above.
 
-- "remind me tomorrow at 9 to call the bank" pings you there. Research pings too if you ask for that. For the rest, set the channel's notifications as you like.
-- "research espresso machines under 500 euros and let me know" looks things up on the web in the background and answers in Cortana's channel. Add "ping me" to get it in the alerts channel with a ping. Research for a later time goes to alerts, unless you ask for it in Cortana's channel.
+- "remind me tomorrow at 9 to call the bank" pings you in Alerts. Research pings too if you ask for that. For the rest, set the channel's notifications as you like.
+- "research espresso machines under 500 euros and let me know" looks things up on the web in the background and answers in Cortana's channel. Add "ping me" to get it in the alerts channel with a ping. Research for a later time goes to Insights, unless you ask for it in Cortana's channel.
 - "check every morning if a new Bun version is out, only tell me if there is one" stays quiet until there's news. If it keeps failing, you hear so once a day.
 - "every weekday night, update the scratch dependencies" starts a normal task, with its own thread and draft pull request, and says in the alerts channel how it ended.
 
@@ -147,7 +192,7 @@ Things can repeat hourly, daily, on weekdays, weekly or monthly, in the local ti
 
 - **To set up the channel,** add `ALERTS_CHANNEL_ID=...` to `.env`, or use `cortana discord --alerts ID`, on each Mac that may run the hub. The bot must be able to see it and write there. Then restart the hub. Without it, or if it can't be reached, alerts go to Cortana's channel. Warnings about sign-ins and new versions go there too.
 - **If the hub was off or asleep,** a missed reminder, check or brief happens once when it's back, and says when it was due. A task that is over an hour late doesn't start, and you're told.
-- **Write to Cortana in its own channel.** It doesn't read the alerts channel, and it doesn't see what research found by itself, even in its own channel. Ask about it, such as "which of those machines was the cheapest?", and it reads the findings. The latest 20 are kept. To dig deeper, ask it to follow up on that research, which passes the findings on to the next step.
+- **Ask about discoveries in any private channel.** The conversational model sees the titles of research reports. It only reads the findings when you ask. Ask about it, such as "which of those machines was the cheapest?", and it reads the findings. The latest 20 are kept. To dig deeper, ask it to follow up on that research, which passes the findings on to the next step.
 
 **What needs you.** Ask "is anything waiting on me?" or use `/waiting`. **Waiting on you** counts only what can't go on without you: agents' questions, plans that need your go-ahead, and tasks that failed or were interrupted. **Open sessions** below it are draft pull requests and other finished work that you haven't archived or cleared. Each links to its thread.
 
@@ -156,7 +201,7 @@ Things can repeat hourly, daily, on weekdays, weekly or monthly, in the local ti
 - **Pull requests** are checked by the Mac that opened them, so it must be connected. If GitHub can't be asked, the list says so.
 - Work that finished before this was added isn't listed.
 
-**Voice messages.** Send one in Cortana's channel or in a task's thread, and it counts as if you had typed it. The reply starts with what was heard, so you can correct it. Speech is turned into text on the Mac that runs the hub, by macOS itself, so the recording isn't sent to any other service.
+**Voice messages.** Send one in a private channel or a task or goal thread, and it counts as if you had typed it. The reply starts with what was heard, so you can correct it. Speech is turned into text on the Mac that runs the hub, by macOS itself, so the recording isn't sent to any other service.
 
 - It needs macOS 26 and Apple's command line tools (`xcode-select --install`) on that Mac. The first message takes a few seconds longer.
 - It listens for the language that Mac is set to. If macOS doesn't have the speech model for it yet, it downloads that once.

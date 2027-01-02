@@ -33,7 +33,7 @@ export function permissionsIn(guildId: string, botId: string, bot: string[], rol
 }
 
 /** Looks at the bot's setup without signing it in, so it doesn't disturb a running hub. */
-export async function checkDiscord(token: string, { guildId, channelId, alertsChannelId, generalChannelId }: DiscordPlace, rest = new REST({ timeout: 15_000, retries: 1 })): Promise<Finding[]> {
+export async function checkDiscord(token: string, { guildId, channelId, alertsChannelId, inboxChannelId, insightsChannelId, goalsChannelId, generalChannelId }: DiscordPlace, rest = new REST({ timeout: 15_000, retries: 1 })): Promise<Finding[]> {
   rest.setToken(token);
   const status = (error: unknown) => (error as { status?: number }).status;
   let app: { flags?: number };
@@ -74,6 +74,9 @@ export async function checkDiscord(token: string, { guildId, channelId, alertsCh
   };
   findings.push(await check(channelId, "CHANNEL_ID", "Cortana's channel", NEEDED));
   if (alertsChannelId) findings.push(await check(alertsChannelId, "ALERTS_CHANNEL_ID", "the alerts channel", TO_POST));
+  if (inboxChannelId) findings.push(await check(inboxChannelId, "INBOX_CHANNEL_ID", "the inbox channel", [...TO_POST, "ReadMessageHistory"]));
+  if (insightsChannelId) findings.push(await check(insightsChannelId, "INSIGHTS_CHANNEL_ID", "the insights channel", TO_POST));
+  if (goalsChannelId) findings.push(await check(goalsChannelId, "GOALS_CHANNEL_ID", "the goals channel", ["ViewChannel", "SendMessages", "CreatePublicThreads", "SendMessagesInThreads", "ReadMessageHistory"]));
   if (generalChannelId) findings.push(await check(generalChannelId, "GENERAL_CHANNEL_ID", "the general channel", NEEDED));
   return findings;
 }

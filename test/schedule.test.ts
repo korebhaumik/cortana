@@ -343,6 +343,14 @@ const now = () => writeTime(new Date());
 const later = () => writeTime(new Date(Date.now() + 3 * 24 * 60 * MINUTE));
 
 describe("schedules in the hub", { concurrency: 4 }, () => {
+  it("lets Cortana track a commitment and search for it later without starting work", async (t) => {
+    const { chat, ask } = await withBrain(t);
+    await ask("track", { action: "add", kind: "commitment", text: "Check the rollout", project: "demo" });
+    assert.match(await chat.command("inbox"), /Check the rollout/);
+    assert.match(await ask("track", { action: "list", text: "rollout" }), /Check the rollout/);
+    assert.equal(chat.threads.size, 0);
+  });
+
   it("reminds you in the alerts channel, lists what is planned and cancels it", async (t) => {
     const { chat, ask } = await withBrain(t);
     await ask("remind", { text: "Stretch. The key is sk-abcdefghijklmnopqrstuvwx", at: now() });
@@ -423,8 +431,8 @@ describe("schedules in the hub", { concurrency: 4 }, () => {
     const shown = await chat.command("brief");
     assert.match(shown, / · 1 finished\n✅ Nothing is waiting on you\.\n\*\*In progress\*\*\n⚙️ <#thread-2> · demo\n/);
     await ask("brief", { at: now() });
-    await until(() => chat.alerts.length === 1, "the brief in the alerts channel");
-    assert.match(chat.alerts[0]!, /^☀️/);
+    await until(() => chat.posts.filter((text) => text.startsWith("☀️")).length === 2, "the scheduled brief in Arena");
+    assert.equal(chat.alerts.length, 0);
   });
 
   it("researches with web tools only", async (t) => {
@@ -440,8 +448,8 @@ describe("schedules in the hub", { concurrency: 4 }, () => {
     assert.ok(!conversation.messages().some(({ text }) => text.includes("🔎")));
     conversation.close();
     await ask("research", { title: "More", prompt: "BROWSE bun", model: "opus", at: now() });
-    await until(() => chat.alerts.length === 1, "the second findings");
-    assert.match(chat.alerts[0]!, /Searched with \["WebSearch","WebFetch"\]/);
+    await until(() => !!found("More"), "the second findings in Arena");
+    assert.match(found("More"), /Searched with \["WebSearch","WebFetch"\]/);
     await ask("research", { title: "Broken", prompt: "CRASH", model: "opus" });
     await until(() => !!found("Broken"), "the failure");
     assert.match(found("Broken"), /⚠️ \*\*Broken\*\* didn't work/);

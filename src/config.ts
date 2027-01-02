@@ -10,8 +10,19 @@ import { homeDir } from "./runtime.ts";
 
 const discordId = z.string().regex(/^\d{17,20}$/, "must be a Discord ID (17 to 20 digits)");
 
-const discordPlace = z.object({ guildId: discordId, channelId: discordId, ownerId: discordId, alertsChannelId: discordId.optional(), generalChannelId: discordId.optional() });
-export type DiscordPlace = z.infer<typeof discordPlace>;
+const places = z.object({
+  guildId: discordId, channelId: discordId, ownerId: discordId,
+  alertsChannelId: discordId.optional(), inboxChannelId: discordId.optional(),
+  insightsChannelId: discordId.optional(), goalsChannelId: discordId.optional(),
+  generalChannelId: discordId.optional(),
+});
+const discordPlace = places.refine((place) => !place.generalChannelId || !privateChannels(place).includes(place.generalChannelId),
+  "The shared general channel must be separate from Cortana's private channels.");
+
+export function privateChannels(place: DiscordPlace): string[] {
+  return [place.channelId, place.alertsChannelId, place.inboxChannelId, place.insightsChannelId, place.goalsChannelId].filter((id): id is string => !!id);
+}
+export type DiscordPlace = z.infer<typeof places>;
 
 const ENV_FILE = fileURLToPath(new URL("../.env", import.meta.url));
 
@@ -22,12 +33,18 @@ const ENV_FILE = fileURLToPath(new URL("../.env", import.meta.url));
 export function discordFrom(saved: Partial<DiscordPlace> | undefined, envFile = ENV_FILE): DiscordPlace | undefined {
   const env = existsSync(envFile) ? parseEnv(readFileSync(envFile, "utf8")) : {};
   const alertsChannelId = env.ALERTS_CHANNEL_ID || saved?.alertsChannelId;
+  const inboxChannelId = env.INBOX_CHANNEL_ID || saved?.inboxChannelId;
+  const insightsChannelId = env.INSIGHTS_CHANNEL_ID || saved?.insightsChannelId;
+  const goalsChannelId = env.GOALS_CHANNEL_ID || saved?.goalsChannelId;
   const generalChannelId = env.GENERAL_CHANNEL_ID || saved?.generalChannelId;
   const place = {
     guildId: env.SERVER_ID || saved?.guildId,
     channelId: env.CHANNEL_ID || saved?.channelId,
     ownerId: env.USER_ID || saved?.ownerId,
     ...(alertsChannelId ? { alertsChannelId } : {}),
+    ...(inboxChannelId ? { inboxChannelId } : {}),
+    ...(insightsChannelId ? { insightsChannelId } : {}),
+    ...(goalsChannelId ? { goalsChannelId } : {}),
     ...(generalChannelId ? { generalChannelId } : {}),
   };
   if (!place.guildId && !place.channelId && !place.ownerId) return undefined;

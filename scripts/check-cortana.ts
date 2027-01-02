@@ -170,6 +170,7 @@ async function cortana(facts = "", problem?: string) {
       mute_voice: ({ on }) => (calls.push(`mute_voice ${on}`), on ? "Ignoring what the user says in the voice channel, until they say your name." : "Listening again."),
       auto_join: ({ on, channel }) => (calls.push(["auto_join", on, ...(channel ? [channel.toLowerCase()] : [])].join(" ")), on ? "From now on I join Lounge whenever the user enters it. If they are there already, use join_voice as well." : "I no longer join Lounge by myself."),
       leave_voice: noted("leave_voice", "Left Lounge."),
+      track: ({ action }) => (calls.push("track " + action), "Notebook updated."),
       remember: ({ fact }) => (calls.push("remember"), memory.add(fact), `Saved: ${fact}`),
       forget: ({ fact }) => (calls.push("forget"), memory.forget(fact), `Forgot: ${fact}`),
     },

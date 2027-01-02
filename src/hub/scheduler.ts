@@ -17,6 +17,8 @@ export interface SchedulerOptions {
   /** Posts in the channel you asked in, or else the main one. Cortana's session doesn't see it. */
   post(message: Reply, channelId?: string): Promise<void>;
   /** Posts in the alerts channel. It can notify you. */
+  insights?(message: Reply): Promise<void>;
+  insightsChannelId?: string;
   alert(message: Reply, notify?: boolean): Promise<void>;
   /** Starts a coding task now. */
   startTask(start: TaskRequest, title: string, id?: string, channelId?: string): Promise<Launch>;
@@ -89,7 +91,10 @@ export class Scheduler {
     const schedule = { id, title: clip(this.#options.redact(title).replace(/\s+/g, " ").trim(), 100), work, first: writeTime(first), repeat: repeat ?? null, due };
     store.add(schedule);
     this.check();
-    const place = work.kind === "research" || work.kind === "brief" ? ` ${PLACES[work.postTo ?? "alerts"]}` : "";
+    const destination = work.kind === "research" || work.kind === "brief" ? work.postTo ?? "alerts" : undefined;
+    const place = destination === "alerts" && this.#options.insights
+      ? ` The result goes to ${this.#options.insightsChannelId ? `<#${this.#options.insightsChannelId}>` : "Cortana's main channel"}.`
+      : destination ? ` ${PLACES[destination]}` : "";
     return at === undefined ? `Started \`${schedule.id}\` in the background.${place}` : `Scheduled: ${line(schedule)}${place && `.${place}`}`;
   }
 
@@ -192,7 +197,7 @@ export class Scheduler {
     if (!allConnected() && this.#now() - since < Math.min(retryMs, 2 * MINUTE)) return;
     let { result } = schedule;
     if (result === null) {
-      result = JSON.stringify(await brief(schedule.last ? Number(schedule.last) : this.#now() - DAY));
+      result = JSON.stringify(await brief(schedule.last ? Number(schedule.last) : this.#now() - (schedule.repeat === "weekly" ? 7 : 1) * DAY));
       if (this.#gone(schedule, signal)) return;
       store.setResult(schedule.id, result);
     }
@@ -203,6 +208,8 @@ export class Scheduler {
   }
 
   #tell(postTo: PostTo, message: Reply, channelId?: string): Promise<void> {
+    // Older schedules stored the default background destination as "alerts".
+    if (postTo === "alerts" && this.#options.insights) return this.#options.insights(message);
     return postTo === "here" ? this.#options.post(message, channelId) : this.#options.alert(message, postTo === "ping");
   }
 
@@ -226,7 +233,11 @@ export class Scheduler {
         store.setResult(schedule.id, result); // If Discord can't be reached, only the post is tried again.
       } catch (error) {
         if (gone()) return;
-        if (mayComplain(schedule.id)) await tell(`⚠️ **${plain(schedule.title)}** didn't work: ${plain(reasonOf(error))}`);
+        if (mayComplain(schedule.id)) {
+          const message = `⚠️ **${plain(schedule.title)}** didn't work: ${plain(reasonOf(error))}`;
+          if (work.postTo === "alerts" || !work.postTo) await this.#options.alert(message);
+          else await tell(message);
+        }
         return this.#finish(schedule);
       }
     }

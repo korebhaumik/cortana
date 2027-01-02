@@ -93,10 +93,21 @@ export class FakeChat implements Chat {
     this.cards[Number(messageId.slice(5)) - 1] = { text, buttons: [], links, thread };
   }
   /** A list that can change also counts as a card. */
-  async postList(card: ListCard) {
+  channelCards = new Map<string, { channel: string; card: ListCard }>();
+  async postList(card: ListCard, channel?: string) {
+    if (channel) {
+      const id = `list-${this.channelCards.size + 1}`;
+      this.channelCards.set(id, { channel, card });
+      return id;
+    }
     return `card-${this.cards.push(this.#listed(card))}`;
   }
-  async editList(messageId: string, card: ListCard) {
+  async editList(messageId: string, card: ListCard, channel?: string) {
+    if (channel) {
+      assert.equal(this.channelCards.get(messageId)?.channel, channel);
+      this.channelCards.set(messageId, { channel, card });
+      return;
+    }
     this.cards[Number(messageId.slice(5)) - 1] = this.#listed(card);
   }
   #listed(card: ListCard) {

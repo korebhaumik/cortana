@@ -63,6 +63,11 @@ export class Waiting {
     await this.#checking;
   }
 
+  /** Takes what you merged or closed on GitHub off the list. */
+  async refresh(): Promise<void> {
+    await this.#settle(this.#options.store.waitingOnYou());
+  }
+
   /** In plain text, for Cortana to read. */
   async list(): Promise<string> {
     const { tasks, unsure } = await this.#settle(this.#options.store.waitingOnYou());
@@ -177,15 +182,16 @@ export class Waiting {
   /** Says once that something has waited for long. An agent can do nothing without its answer, so that pings you. */
   async #nudge(): Promise<void> {
     const { store, alert, mayAct, questionMs = 2 * HOUR, restMs = 48 * HOUR } = this.#options;
-    const old = store.waitingOnYou().filter((task) => !task.nudged && Date.now() - task.waits! >= (task.question ? questionMs : restMs));
-    const questions = old.filter((task) => task.question);
+    const isOld = (task: HubTask) => !task.nudged && Date.now() - task.waits! >= (task.question ? questionMs : restMs);
+    const questions = store.waitingOnYou().filter((task) => task.question && isOld(task));
     if (questions.length) {
       await alert(`⏳ Still waiting for your answer:\n${this.#show(questions, false)}`, true);
       for (const { id } of questions) store.setNudged(id);
     }
+    // All of them, since the inbox shows pull requests from the start.
+    const { tasks, unsure } = await this.#settle(store.waitingOnYou());
     if (this.#options.hasBrief?.()) return;
-    const { tasks, unsure } = await this.#settle(old.filter((task) => !task.question));
-    const rest = tasks.filter(({ id }) => !unsure.has(id)); // It may be merged. Its Mac can say so later.
+    const rest = tasks.filter((task) => !task.question && isOld(task) && !unsure.has(task.id)); // It may be merged. Its Mac can say so later.
     if (!rest.length || !mayAct()) return;
     const { blocked, open } = split(rest);
     const lines = [
