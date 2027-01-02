@@ -131,7 +131,7 @@ interface Run {
   step?: string;
 }
 
-export interface RunnerOptions {
+interface RunnerOptions {
   config: WorkerConfig;
   store: WorkerStore;
   agents: Record<AgentId, AgentCommand>;

@@ -21,10 +21,9 @@ import {
   type TextChannel,
 } from "discord.js";
 import { MODEL_NAMES } from "../agents/profiles.ts";
-import type { DiscordPlace } from "../config.ts";
+import { privateChannels, type DiscordPlace } from "../config.ts";
 import { REASONING } from "../protocol.ts";
 import { BRAIN_MODELS } from "./brain.ts";
-import { privateChannels } from "../config.ts";
 import { actions, kinds } from "./notebook.ts";
 import { changesList, DISMISS, LONG_ANSWER, NotAllowed, type Button, type ButtonPress, type Call, type CallEvents, type Chat, type Room, type Command, type Extras, type ListCard, type Menu, type MenuPick, type Message, type Reply, type Said, type StatusCard } from "./chat.ts";
 import { findVoice, joinCall, watchArrivals } from "./discord-voice.ts";
@@ -36,7 +35,7 @@ const choices = (values: string[]) => values.map((value) => ({ name: value, valu
 
 const hostOption = (o: SlashCommandStringOption) => o.setName("host").setDescription("Host name").setRequired(true);
 
-export const COMMANDS = [
+const COMMANDS = [
   new SlashCommandBuilder()
     .setName("task")
     .setDescription("Give an agent a task")

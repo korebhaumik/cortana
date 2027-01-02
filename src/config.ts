@@ -90,11 +90,11 @@ export const configSchema = z.object({
     ),
   }),
 });
-export type Config = z.infer<typeof configSchema>;
+type Config = z.infer<typeof configSchema>;
 export type WorkerConfig = Omit<Config["worker"], "projects"> & { projects: z.input<typeof configSchema>["worker"]["projects"] };
 
 const secretsSchema = z.object({ workerKey: z.string().min(32), discordToken: z.string().optional() });
-export type Secrets = z.infer<typeof secretsSchema>;
+type Secrets = z.infer<typeof secretsSchema>;
 
 /** Everything Cortana keeps for one host. Set CORTANA_HOME to use another folder. */
 export class Home {

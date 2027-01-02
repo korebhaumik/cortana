@@ -9,7 +9,7 @@ const MAX_PACKET = 1275;
 /** An Ogg page has room for 255 pieces, and the longest packet takes 6. */
 const PER_PAGE = 40;
 
-export interface SentenceOptions {
+interface SentenceOptions {
   /** Gets the packets of each sentence. */
   done(packets: Buffer[]): void;
   /** How long a pause ends a sentence. */

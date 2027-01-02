@@ -1,7 +1,7 @@
 import { WebSocket } from "ws";
 import { joinReply, PROTOCOL, type AgentReport } from "../protocol.ts";
 
-export interface JoinOptions {
+interface JoinOptions {
   hubUrl: string;
   code: string;
   key: string;

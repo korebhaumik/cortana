@@ -68,7 +68,7 @@ export interface Following {
   base?: string;
 }
 
-export interface TaskSession {
+interface TaskSession {
   model: ModelName;
   session: string;
 }

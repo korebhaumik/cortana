@@ -6,7 +6,7 @@ import { branchName } from "../branch-name.ts";
 import { isActive, PERSONAL, PROTOCOL, REASONING, type AnswerMessage, type Condition, type FileLink, type FinalState, type Hello, type JoinReply, type JoinRequest, type Picked, type Reasoning, type TaskEvent, type TaskMode, type TaskStart } from "../protocol.ts";
 import { HubStore, threadOf, type HubTask, type TaskKind } from "../store/hub-store.ts";
 import { BrainStore } from "../store/brain-store.ts";
-import { ChainStore, type Link, type NextWork } from "../store/chain-store.ts";
+import { ChainStore, type Link } from "../store/chain-store.ts";
 import { ScheduleStore } from "../store/schedule-store.ts";
 import type { DiscordPlace } from "../config.ts";
 import { Channels } from "./channels.ts";
@@ -1576,7 +1576,6 @@ export class Hub {
     ].join("\n");
   }
 
-  /** What Cortana is shown with every message, so it never relies on an old picture. */
   /** What you may well say and macOS doesn't know. */
   #names(): string[] {
     const hosts = this.#hostViews();
@@ -1672,6 +1671,7 @@ export class Hub {
     return "Not done yet. A question with a Yes button is now in this channel, and only pressing it does this.";
   }
 
+  /** What Cortana is shown with every message, so it never relies on an old picture. */
   #now(): string {
     const hosts = this.#hostViews();
     const projects = new Map<string, string[]>();

@@ -16,7 +16,7 @@ const PROGRAMS = {
   // Starts Claude Code for each of its sessions.
   "claude-adapter": "node_modules/@agentclientprotocol/claude-agent-acp/dist/index.js",
 } as const;
-export type Program = keyof typeof PROGRAMS;
+type Program = keyof typeof PROGRAMS;
 
 /** What a program was made from. It must all be the same when the program is used. */
 interface Stamp {
@@ -27,7 +27,7 @@ interface Stamp {
 
 const TRANSCRIBER = "src/hub/transcribe.swift";
 
-export interface BuildOptions {
+interface BuildOptions {
   /** Where the compiled programs are kept. */
   dir: string;
   /** The folder with Cortana's code. */

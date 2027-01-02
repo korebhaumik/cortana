@@ -6,7 +6,7 @@ import type { Worktree } from "./git.ts";
 
 const run = promisify(execFile);
 
-export interface PullRequestOptions {
+interface PullRequestOptions {
   tree: Worktree;
   /** The project's own base branch, if it isn't the repository's default. */
   base?: string | undefined;

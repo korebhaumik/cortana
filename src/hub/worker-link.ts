@@ -28,7 +28,7 @@ import {
 
 export const hashKey = (key: string) => createHash("sha256").update(key).digest("hex");
 
-export interface WorkerLinkOptions {
+interface WorkerLinkOptions {
   port: number;
   /** The Tailscale address, looked up again until there is one. This Mac's own worker uses loopback. */
   address?(): string | undefined;

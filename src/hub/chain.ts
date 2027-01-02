@@ -21,7 +21,7 @@ export interface Turn {
   taken(): void;
 }
 
-export interface ChainOptions {
+interface ChainOptions {
   store: ChainStore;
   task(id: string): HubTask | undefined;
   schedule(id: string): Schedule | undefined;

@@ -14,7 +14,7 @@ const MAX_PLAIN = 10;
 /** A brief has more to show than this list. */
 const MAX_BRIEF = 5;
 
-export interface WaitingOptions {
+interface WaitingOptions {
   store: HubStore;
   /** What became of pull requests that a host opened. Undefined if it doesn't say. */
   pulls(host: string, urls: string[]): Promise<PullState[] | undefined>;

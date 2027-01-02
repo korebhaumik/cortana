@@ -33,7 +33,7 @@ export const TIMES: Times = {
   pauseMs: 10 * 60_000,
 };
 
-export interface KeeperOptions {
+interface KeeperOptions {
   board: Board;
   host: string;
   key: string;

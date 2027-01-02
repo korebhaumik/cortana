@@ -3,7 +3,7 @@ import { DISMISS, type Chat } from "./chat.ts";
 /** How long a passing notice stays. */
 const PASSING_MS = 60_000;
 
-export interface NoticesOptions {
+interface NoticesOptions {
   chat: Pick<Chat, "sendCard" | "deletePost">;
   mayAct(): boolean;
   log(line: string): void;

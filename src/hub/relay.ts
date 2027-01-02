@@ -21,7 +21,7 @@ const ROOM = 1900;
 const LINK = "link";
 
 /** Called once a message with buttons is there, so that they can be saved. */
-export type Posted = (messageId: string, text: string, actions: Action[]) => void;
+type Posted = (messageId: string, text: string, actions: Action[]) => void;
 
 /** What you can do about a result, below it. */
 export interface Ending {

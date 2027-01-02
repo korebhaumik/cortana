@@ -15,7 +15,7 @@ const MAX_LOG = 5 * 1024 * 1024;
 export type Role = "hub" | "worker";
 export const ROLES: Role[] = ["hub", "worker"];
 
-export interface ServiceState {
+interface ServiceState {
   installed: boolean;
   loaded: boolean;
   pid?: number;

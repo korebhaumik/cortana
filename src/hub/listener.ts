@@ -4,7 +4,7 @@ import { calls, comesBack, finishes, mutes, startsNotes, switchesTask } from "./
 import { clip, plain } from "./text.ts";
 import { NoWords, type Recording, type Transcribe } from "./voice.ts";
 
-export interface ListenerOptions {
+interface ListenerOptions {
   chat: Pick<Chat, "joinVoice">;
   /** Without it, Cortana can't join. */
   transcribe?: Transcribe | undefined;

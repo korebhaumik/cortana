@@ -5,7 +5,7 @@ import { startAgentProcess, type AgentProcess } from "./process.ts";
 import { answerForm, type Answer, type Question } from "./questions.ts";
 import { configure, type Applied, type Settings } from "./settings.ts";
 
-export interface OpenSession {
+interface OpenSession {
   agent: AgentCommand;
   cwd: string;
   settings: Settings;
@@ -205,7 +205,7 @@ const toolOf = (call: acp.ToolCall | undefined) => (call?._meta?.claudeCode as {
  * Whether a request is for a tool of the given server. It goes by the fields the agents fill in
  * themselves, never by text such as a title, which a shell command could imitate.
  */
-export function isOwnTool(request: acp.RequestPermissionRequest, call: acp.ToolCall | undefined, server: string): boolean {
+function isOwnTool(request: acp.RequestPermissionRequest, call: acp.ToolCall | undefined, server: string): boolean {
   const claude = request.toolCall._meta?.claudeCode as { toolName?: string; mcpServer?: { name?: string } } | undefined;
   if (claude) return claude.mcpServer?.name === server && !!claude.toolName?.startsWith(`mcp__${server}__`);
   const input = call?.rawInput as { server?: string } | undefined;

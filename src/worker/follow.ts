@@ -71,7 +71,7 @@ interface Check {
 const FAILED = new Set(["FAILURE", "ERROR", "TIMED_OUT", "STARTUP_FAILURE"]);
 
 /** What an agent should look at. The keys tell it from what the agent already got. */
-export interface Trouble {
+interface Trouble {
   keys: string[];
   /** In a few words, for you. */
   about: string;
@@ -79,7 +79,7 @@ export interface Trouble {
   message: string;
 }
 
-export interface FollowerOptions {
+interface FollowerOptions {
   config: WorkerConfig;
   store: WorkerStore;
   /** Sends the agent back to its work. False if the task can't take that now. */
