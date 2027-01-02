@@ -21,6 +21,7 @@ import { chooseHost, findHost, type HostView } from "./choose-host.ts";
 import { Enrolment } from "./enrolment.ts";
 import { cleanupCard, KEEP, Leftovers, REMOVE_PICKED } from "./leftovers.ts";
 import { Listener } from "./listener.ts";
+import { Habits } from "./habits.ts";
 import { MAX_FACTS, Memory } from "./memory.ts";
 import { spoken } from "./names.ts";
 import { Notices } from "./notices.ts";
@@ -91,6 +92,7 @@ export class Hub {
   readonly #cards: Cards;
   readonly #memory: Memory;
   readonly #notebook: Notebook;
+  readonly #habits: Habits;
   readonly #attention: Attention;
   readonly #channels: Channels;
   #syncTimer?: NodeJS.Timeout;
@@ -179,8 +181,9 @@ export class Hub {
     });
     this.#links = new ChainStore(options.database);
     this.#notebook = new Notebook(this.#store, redactor(options.secrets));
+    this.#habits = new Habits(this.#store, this.#memory);
     this.#attention = new Attention({
-      store: this.#store, notebook: this.#notebook,
+      store: this.#store, notebook: this.#notebook, habits: this.#habits,
       redact: redactor(options.secrets),
       dependencies: () => this.#links.all().map(({ after }) => after),
       mayAct: () => this.#mayAct(),
@@ -523,12 +526,16 @@ export class Hub {
       case "proactive":
         return this.#attention.preferences(command.options.action);
       case "brief":
+        this.#habits.note("brief");
         return this.#brief(Date.now() - DAY);
       case "memory":
         return this.#remembered();
       case "forget": {
         const result = this.#memory.forget(command.options.fact ?? "");
-        if ("forgot" in result) this.#brain?.refresh();
+        if ("forgot" in result) {
+          this.#habits.settle(result.forgot);
+          this.#brain?.refresh();
+        }
         return "forgot" in result ? `Forgot: ${plain(result.forgot)}` : result.problem;
       }
       default:
@@ -540,11 +547,16 @@ export class Hub {
   async #taskCommand({ plan, after, ...options }: Command["options"]): Promise<string> {
     const { project = "", prompt = "", model = "opus", reasoning = "medium", host } = options;
     const kind = model === "opus" ? "heavy" : "light";
-    if (!after) return (await this.#start(options, { kind, plan: plan === "true" })).text;
+    if (!after) return this.#startedByYou(await this.#start(options, { kind, plan: plan === "true" }));
     const name = MODEL_NAMES.find((known) => known === model);
     if (!name || !prompt.trim()) return (await this.#start(options, { kind })).text;
     const start = { project, prompt, title: prompt, kind, model: name, reasoning: reasoning as TaskRequest["reasoning"], host, plan: plan === "true" } as const;
     return this.#chain.add(prompt, after, { kind: "task", start });
+  }
+
+  #startedByYou({ outcome, text }: Launch): string {
+    if (outcome === "started") this.#habits.note("task");
+    return text;
   }
 
   /** Starts work whose turn has come, and tells its agent what came before. */
@@ -664,6 +676,12 @@ export class Hub {
     );
   }
 
+  async #lookAtPull(does: "ready" | "merge", taskId: string, messageId: string): Promise<Reply> {
+    const reply = await this.#pulls.look(does, taskId, messageId);
+    if (typeof reply !== "string" && this.#mayAct()) this.#habits.note("review"); // Text says why it can't be done.
+    return reply;
+  }
+
   /** A button that was saved, or else one of the short-lived questions. */
   async #press(press: ButtonPress): Promise<Reply> {
     if (press.id === DISMISS) {
@@ -676,7 +694,7 @@ export class Hub {
       const task = item?.task && this.#store.get(item.task);
       if (!task || !id || !item?.card.buttons?.some((button) => "id" in button && button.id === press.id)) return "That decision has changed. Check /inbox.";
       // Reuse the original live action, including its single-use lock and GitHub confirmation.
-      if (id === "ready" || id === "merge") return this.#pulls.look(id, task.id, task.status_id);
+      if (id === "ready" || id === "merge") return this.#lookAtPull(id, task.id, task.status_id);
       const original = this.#store.openMessages(task.id).find(({ message_id }) => this.#store.action(id, message_id));
       return original ? this.#press({ ...press, messageId: original.message_id, id }) : "Already answered.";
     }
@@ -684,6 +702,7 @@ export class Hub {
       const before = this.#attention.preferences();
       const result = this.#attention.inbox(press.id.slice(6));
       const after = this.#attention.preferences();
+      if (press.id.startsWith("inbox:save:")) this.#brain?.refresh();
       if (before !== after) await this.#insight(after).catch(() => this.#options.log?.("could not post learned priorities"));
       return result;
     }
@@ -691,7 +710,7 @@ export class Hub {
     if (press.id.startsWith(CANCEL)) return this.#planned(await this.#cancel(press.id.slice(CANCEL.length)));
     if (press.id.startsWith(SURE)) return this.#pulls.change(press.id.slice(SURE.length));
     const [, wants, about] = /^(ready|merge):(\w+)$/.exec(press.id) ?? [];
-    if (wants) return this.#pulls.look(wants as "ready" | "merge", about!, press.messageId);
+    if (wants) return this.#lookAtPull(wants as "ready" | "merge", about!, press.messageId);
     for (const start of [PAUSE, UNPAUSE]) {
       if (!press.id.startsWith(start)) continue;
       this.#store.setPaused(press.id.slice(start.length), start === PAUSE);
@@ -725,7 +744,10 @@ export class Hub {
         return "Sent.";
       }
       case "build":
-        if (this.#build(task)) return "Building it.";
+        if (this.#build(task)) {
+          this.#habits.note("plan");
+          return "Building it.";
+        }
         this.#offerBuild(task);
         return `${plain(task.host)} isn't connected. Try again when it's back.`;
       case "merge": {
@@ -1416,7 +1438,11 @@ export class Hub {
           const next = async (link: Link, before: Before) => this.#startNext(link, before, files);
           return this.#chain.add(start.title, after, { kind: "task", start, channelId }, next);
         }
-        if (!at && !repeat) return (await this.#startNow(start, files, { channelId })).text;
+        const { followsUp } = this.#brain!;
+        if (!at && !repeat) {
+          const launch = await this.#startNow(start, files, { channelId });
+          return followsUp ? launch.text : this.#startedByYou(launch);
+        }
         if (review_of) return "A review of a task can't be scheduled. Give the task's branch in `branch` instead.";
         if (files.length) return FILES_EXPIRE;
         // Better to hear about a wrong name now than in the middle of the night.
@@ -1441,7 +1467,11 @@ export class Hub {
         if (after) return this.#chain.add(title, after, { kind: "research", prompt, model, postTo, channelId });
         return this.#scheduler.add(title, { kind: "research", prompt, model, onlyIfNew, postTo, channelId }, at, repeat);
       },
-      brief: ({ at, repeat }) => this.#scheduler.add("Brief", { kind: "brief", postTo: at ? "alerts" : "here", channelId: this.#brain!.channelId }, at, repeat),
+      brief: ({ at, repeat }) => {
+        const { channelId, followsUp } = this.#brain!;
+        if (!at && !repeat && !followsUp) this.#habits.note("brief");
+        return this.#scheduler.add("Brief", { kind: "brief", postTo: at ? "alerts" : "here", channelId }, at, repeat);
+      },
       follow_up: ({ after, title, text }) =>
         this.#chain.ready(after) ? "That is already done, so do it now, in this same answer." : this.#chain.add(title, after, { kind: "follow_up", text, channelId: this.#brain!.channelId }),
       cancel_schedule: ({ id }) => this.#cancel(id),
@@ -1450,6 +1480,7 @@ export class Hub {
           if (this.#deleting.has(task.id)) return BEING_DELETED;
           if (!planReady(task)) return "That task has no plan that waits for a go-ahead.";
           if (!this.#build(task, text)) return `${task.host} isn't connected, so it can't start yet.`;
+          if (!this.#brain!.followsUp) this.#habits.note("plan");
           this.#relay.say(task, `💬 Cortana passed on your go-ahead${text ? `: ${text}` : "."}`, true);
           return `Building it now, in <#${threadOf(task)}>.`;
         }),
@@ -1476,6 +1507,7 @@ export class Hub {
       },
       forget: ({ fact }) => {
         const result = this.#memory.forget(fact);
+        if ("forgot" in result) this.#habits.settle(result.forgot);
         return "forgot" in result ? `Forgot: ${result.forgot}` : result.problem;
       },
     };
@@ -1798,7 +1830,8 @@ export class Hub {
   #passOn(task: HubTask, text: string, files: FileLink[], urgent = false): void {
     if (!files.length && this.#changeIfAsked(task, text)) return;
     if (planReady(task) && !files.length && GO_AHEAD.test(text)) {
-      if (!this.#build(task)) this.#relay.say(task, `${task.host} isn't connected, so it can't start yet. Say it again later.`);
+      if (this.#build(task)) this.#habits.note("plan");
+      else this.#relay.say(task, `${task.host} isn't connected, so it can't start yet. Say it again later.`);
       return;
     }
     if (!this.#link.send(task.host, { type: "message", taskId: task.id, text, files, urgent })) {

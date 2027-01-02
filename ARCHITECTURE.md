@@ -36,6 +36,7 @@ Discord ── hub ──────── WebSocket ──┬── worker (th
 | `src/hub/lists.ts` | What `/usage`, `/status`, `/schedules`, `/hosts` and `/agents` show |
 | `src/hub/leftovers.ts` | Which project and thread the things that `/cleanup` finds belong to |
 | `src/hub/notebook.ts`, `attention.ts` | Goals, commitments, project decisions, inbox ranking and proactive alerts |
+| `src/hub/habits.ts` | Notices when you usually do things, and saves a habit once you agree |
 | `src/hub/waiting.ts` | What needs you: questions, plans, failed tasks, pull requests and finished work |
 | `src/hub/pulls.ts` | Marking a pull request as ready and merging it, once you confirm |
 | `src/hub/relay.ts`, `cards.ts` | A post for each task with its state and buttons, answers in threads, and questions with buttons or a menu |
@@ -138,6 +139,8 @@ Scheduled briefs and discoveries use the current Insights destination at deliver
 The active hub runs `Attention.check` every 15 minutes. It ranks current tasks, dependencies and open notebook entries using the same rules as the decision inbox and the top of a brief. Only a subset merits a new alert. Existing task nudges still belong to `Waiting`. No agent runs during a check.
 
 The notebook and feedback live in the hub database settings so a standby receives them with the rest of the state. Feedback keys identify versions of decisions. The hub derives the list again on each button press so an old button cannot complete a revised goal. A deadline passing changes the alert stage without losing a snooze, and ends a rating given before that stage. Progress of a linked task keeps the key, and only its end changes it. A cluster of failures keeps its key until a newer failure. `Waiting` asks GitHub every 10 minutes, and when you open the inbox, which pull requests were merged or closed there. The daily budget counts delivered suggestions. As with other posts, a crash between posting and saving can cause a repeat.
+
+`Habits` notes what you do yourself, at most once per activity and part of a day, in the `habits` setting. It keeps local dates, so a hub in another time zone doesn't shift them. The patterns are worked out again on each check, and `Attention` asks about them like any other suggestion. A yes writes an ordinary fact to `memory.md`. Facts about habits have fixed wording, which is how one is recognised when it is saved, replaced or forgotten.
 
 The chat tool and Discord commands use the same notebook schema. Live speech requires confirmation for changes. A link to a task is used for progress only. Starting work still goes through the existing task and scheduling tools.
 

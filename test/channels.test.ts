@@ -5,6 +5,8 @@ import type { HubOptions } from "../src/hub/hub.ts";
 import { Attention } from "../src/hub/attention.ts";
 import { Channels } from "../src/hub/channels.ts";
 import { threadOn } from "../src/hub/discord.ts";
+import { Habits } from "../src/hub/habits.ts";
+import { Memory } from "../src/hub/memory.ts";
 import { Notebook } from "../src/hub/notebook.ts";
 import { HubStore } from "../src/store/hub-store.ts";
 import { writeTime } from "../src/hub/times.ts";
@@ -117,7 +119,7 @@ function views(t: Parameters<typeof setUp>[0]) {
   t.after(async () => store.close());
   const chat = new FakeChat();
   const notebook = new Notebook(store, (text) => text);
-  const attention = new Attention({ store, notebook, redact: (text) => text, dependencies: () => [], mayAct: () => true, alert: async () => {} });
+  const attention = new Attention({ store, notebook, habits: new Habits(store, new Memory("/nonexistent/memory.md", (text) => text)), redact: (text) => text, dependencies: () => [], mayAct: () => true, alert: async () => {} });
   const open = (place: HubOptions["owner"]) => new Channels({ chat, owner: place, store, notebook, attention, mayAct: () => true });
   return { chat, notebook, open };
 }

@@ -95,7 +95,7 @@ export const COMMANDS = [
   new SlashCommandBuilder().setName("inbox").setDescription("Review prioritized decisions and give feedback"),
   new SlashCommandBuilder().setName("goals").setDescription("List standing goals and their next steps"),
   new SlashCommandBuilder().setName("proactive").setDescription("See learned priorities and control background suggestions")
-    .addStringOption((o) => o.setName("action").setDescription("Reset clears learned priorities").addChoices(...["pause", "resume", "reset"].map((name) => ({ name, value: name })))),
+    .addStringOption((o) => o.setName("action").setDescription("Reset clears learned priorities and noticed habits").addChoices(...["pause", "resume", "reset"].map((name) => ({ name, value: name })))),
   new SlashCommandBuilder().setName("track").setDescription("Manage goals, commitments and project memory")
     .addStringOption((o) => o.setName("action").setDescription("What to do").setRequired(true).addChoices(...actions.map((name) => ({ name, value: name }))))
     .addIntegerOption((o) => o.setName("page").setDescription("List page").setMinValue(1).setMaxValue(30))
