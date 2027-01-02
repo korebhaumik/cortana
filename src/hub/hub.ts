@@ -669,7 +669,7 @@ export class Hub {
 
   /** Reviews a task's branch, on the Mac that has it. */
   #review(id: string, options: { prompt?: string; model?: string; reasoning?: string } = {}): Launch | Promise<Launch> {
-    const author = this.#store.get(id.trim());
+    const author = this.#named(id);
     if (!author) return refused("There's no task with that ID.");
     if (author.kind === "review") return refused("That task is a review itself.");
     if (this.#deleting.has(author.id)) return refused(BEING_DELETED);
@@ -1186,7 +1186,7 @@ export class Hub {
     const tasks = new Map<string, HubTask>();
     for (const task of all ? this.#store.withOpenThread() : []) if (!this.#busyWith(task)) tasks.set(task.id, task);
     for (const id of all ? [] : ids) {
-      const named = this.#store.get(id.toLowerCase());
+      const named = this.#named(id);
       // A review speaks in the thread of the task it reviews.
       const task = named?.review_of ? this.#store.get(named.review_of) : named;
       const problem = !task ? `There's no task \`${plain(id)}\`.` : this.#busyWith(task);
@@ -1295,11 +1295,16 @@ export class Hub {
     if (left) await this.#post(clip([`🗑️ ${plain(host)} is back, and cleaned up after ${count(waiting, "deleted task")}.`, ...left].join("\n"), 1900));
   }
 
+  /** The task with an ID that was typed, where a phone may have added capitals. */
+  #named(id: string): HubTask | undefined {
+    return this.#store.get(id.trim().toLowerCase());
+  }
+
   #stop({ options, channelId }: Command): string {
     const running = this.#store.active();
     const id = options.task?.trim();
     const here = this.#store.byThread(channelId);
-    const task = id ? this.#store.get(id) : ((here && this.#atWork(here)) ?? here ?? (running.length === 1 ? running[0] : undefined));
+    const task = id ? this.#named(id) : ((here && this.#atWork(here)) ?? here ?? (running.length === 1 ? running[0] : undefined));
     return task ? this.#stopTask(task) : id ? "There's no task with that ID. See `/status`." : "Say which task, or use this in its thread. See `/status`.";
   }
 
@@ -1438,7 +1443,7 @@ export class Hub {
 
   #tools(): ToolHandlers {
     const withTask = <T>(id: string, use: (task: HubTask) => T) => {
-      const task = this.#store.get(id.trim());
+      const task = this.#named(id);
       return task ? use(task) : "There's no task with that ID. Use task_status to see them.";
     };
     return {
@@ -1620,7 +1625,7 @@ export class Hub {
     // Read like the cancelling itself does, or an ID in capitals would seem unknown and skip the question.
     const planned = (id: string) => [...this.#scheduler.list(), ...this.#chain.list()].find((line) => line.includes(`\`${id.trim().toLowerCase()}\``));
     const about = (id: string) => {
-      const task = this.#store.get(id.trim());
+      const task = this.#named(id);
       return task && `\`${task.id}\` (${plain(clip(redactor(this.#options.secrets)(task.prompt), 100))}) in <#${threadOf(task)}>`;
     };
     return {
@@ -1629,7 +1634,7 @@ export class Hub {
         return what ? this.#confirm(`Stop ${what}?`, () => tools.stop_task(input)) : tools.stop_task(input);
       },
       build_plan: (input) => {
-        const task = this.#store.get(input.task.trim());
+        const task = this.#named(input.task);
         if (!task || !planReady(task)) return tools.build_plan(input);
         return this.#confirm(`Build the plan of ${about(task.id)}?${input.text ? `\nWith this: ${plain(input.text)}` : ""}`, () => tools.build_plan(input));
       },

@@ -58,6 +58,15 @@ describe("tasks", { concurrency: 4 }, () => {
     assert.match(await chat.command("stop", {}, { channelId: "thread-1" }), /isn't running/);
   });
 
+  it("finds a task by its ID in capitals", async (t) => {
+    const { chat } = await setUp(t);
+    await chat.command("task", { project: "demo", prompt: "SLEEP 97613" });
+    await until(() => chat.working(), "the task");
+    const id = /-# `(\w{6})`/.exec(chat.status())![1]!;
+    assert.match(await chat.command("stop", { task: ` ${id.toUpperCase()} ` }), new RegExp(`Stopping \`${id}\``));
+    await until(() => chat.said().includes("⏹️"), "the stop");
+  });
+
   it("stops a command the agent left in its own process group", async (t) => {
     const { chat } = await setUp(t);
     await chat.command("task", { project: "demo", prompt: "HIDE 97535" });
