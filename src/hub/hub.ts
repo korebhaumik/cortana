@@ -2007,6 +2007,9 @@ export class Hub {
 
   #end(task: HubTask, state: FinalState, text: string): void {
     this.#store.setState(task.id, state);
+    this.#store.setStopping(task.id, false);
+    this.#store.setQuestion(task.id, null);
+    this.#retireOffers(task, "No longer needed");
     const event: Extract<TaskEvent, { kind: "finished" }> = { kind: "finished", state, text, commits: 0, files: [], attached: [], uncommitted: 0, limited: false, planned: false };
     this.#store.setNote(task.id, this.#relay.endNote(event));
     const now = this.#store.get(task.id)!;
