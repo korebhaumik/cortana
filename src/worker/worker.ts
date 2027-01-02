@@ -4,7 +4,7 @@ import { checkAgent } from "../agents/readiness.ts";
 import { PLAN_AGENTS, readUsage } from "../agents/usage.ts";
 import type { Awake } from "../awake.ts";
 import type { WorkerConfig } from "../config.ts";
-import { isActive, PERSONAL, PROTOCOL, toWorker, type PullAnswer, type PullChange, type Condition, type TaskEvent, type ToHub, type ToWorker } from "../protocol.ts";
+import { isActive, PERSONAL, PROTOCOL, toWorker, type PullAnswer, type PullChange, type ReleaseAnswer, type Condition, type TaskEvent, type ToHub, type ToWorker } from "../protocol.ts";
 import { WorkerStore } from "../store/worker-store.ts";
 import type { Fetch } from "./files.ts";
 import { hubUrl as urlOf } from "../network.ts";
@@ -12,6 +12,7 @@ import { Follower } from "./follow.ts";
 import { readPower } from "./power.ts";
 import { changePull, lookAtPull } from "./merge.ts";
 import { pullStates, type PullRequest } from "./pull-request.ts";
+import { latestRelease } from "./release.ts";
 import { Runner } from "./runner.ts";
 
 const CHECK_AGENTS_MS = 10 * 60_000;
@@ -169,6 +170,12 @@ export class Worker {
     this.#send({ type: "usage", id, agents });
   }
 
+  async #release(name: string): Promise<ReleaseAnswer> {
+    const { projects } = this.#config;
+    const project = Object.hasOwn(projects, name) ? projects[name] : undefined;
+    return project ? latestRelease(project.path, this.#options.gh) : { unsure: true }; // It was just removed here.
+  }
+
   /** Only for a task of this Mac, and only while its agent doesn't work on it. */
   async #pull(taskId: string, change?: PullChange): Promise<PullAnswer> {
     const task = this.#store.get(taskId);
@@ -314,6 +321,9 @@ export class Worker {
         break;
       case "pulls":
         void this.#reply(message.id, async () => ({ type: "pulls", id: message.id, states: await pullStates(message.urls, this.#options.gh) }));
+        break;
+      case "release":
+        void this.#reply(message.id, async () => ({ type: "release", id: message.id, ...(await this.#release(message.project)) }));
         break;
       case "pull":
         void this.#reply(message.id, async () => ({ type: "pull", id: message.id, ...(await this.#pull(message.taskId, message.change)) }));

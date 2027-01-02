@@ -36,6 +36,7 @@ Discord ── hub ──────── WebSocket ──┬── worker (th
 | `src/hub/lists.ts` | What `/usage`, `/status`, `/schedules`, `/hosts` and `/agents` show |
 | `src/hub/leftovers.ts` | Which project and thread the things that `/cleanup` finds belong to |
 | `src/hub/notebook.ts`, `attention.ts` | Goals, commitments, project decisions, inbox ranking and proactive alerts |
+| `src/hub/awaited.ts` | Notices when a pull request or release that a commitment waits for is there |
 | `src/hub/habits.ts` | Notices when you usually do things, and saves a habit once you agree |
 | `src/hub/waiting.ts` | What needs you: questions, plans, failed tasks, pull requests and finished work |
 | `src/hub/pulls.ts` | Marking a pull request as ready and merging it, once you confirm |
@@ -45,7 +46,7 @@ Discord ── hub ──────── WebSocket ──┬── worker (th
 | `src/hub/keeper.ts`, `lease.ts`, `standbys.ts`, `state.ts` | Which hub is active, and copies for the others |
 | `src/worker/worker.ts` | The connection to the hub |
 | `src/worker/runner.ts` | The task queue and each task's run |
-| `src/worker/git.ts`, `setup.ts`, `pull-request.ts`, `merge.ts`, `follow.ts`, `files.ts`, `cleanup.ts` | Worktrees and diffs, setup commands, publishing, merging, following up on pull requests, attachments, removing old work |
+| `src/worker/git.ts`, `setup.ts`, `pull-request.ts`, `release.ts`, `merge.ts`, `follow.ts`, `files.ts`, `cleanup.ts` | Worktrees and diffs, setup commands, publishing, looking up releases, merging, following up on pull requests, attachments, removing old work |
 | `src/agents/` | Starting agents, sessions, models, questions, what an agent is doing in plain words, plan usage and limits, and checks of sign-ins and of the adapter's version |
 | `src/store/` | SQLite storage for the hub, the worker and Cortana's session |
 | `src/service.ts`, `doctor.ts` | Background programs at login, and setup checks |
@@ -139,6 +140,8 @@ Scheduled briefs and discoveries use the current Insights destination at deliver
 The active hub runs `Attention.check` every 15 minutes. It ranks current tasks, dependencies and open notebook entries using the same rules as the decision inbox and the top of a brief. Only a subset merits a new alert. Existing task nudges still belong to `Waiting`. No agent runs during a check.
 
 The notebook and feedback live in the hub database settings so a standby receives them with the rest of the state. Feedback keys identify versions of decisions. The hub derives the list again on each button press so an old button cannot complete a revised goal. A deadline passing changes the alert stage without losing a snooze, and ends a rating given before that stage. Progress of a linked task keeps the key, and only its end changes it. A cluster of failures keeps its key until a newer failure. `Waiting` asks GitHub every 10 minutes, and when you open the inbox, which pull requests were merged or closed there. The daily budget counts delivered suggestions. As with other posts, a crash between posting and saving can cause a repeat.
+
+`Awaited` asks the workers every 10 minutes, and when you open the inbox, about the pull requests and releases that open commitments wait for. It only writes down in the notebook what happened, and only if you didn't change the entry meanwhile. `Attention` skips a waiting entry until then, unless its deadline is near, it can't be checked or 30 days have passed. What happened is part of the feedback key, so an earlier rating doesn't hide it.
 
 `Habits` notes what you do yourself, at most once per activity and part of a day, in the `habits` setting. It keeps local dates, so a hub in another time zone doesn't shift them. The patterns are worked out again on each check, and `Attention` asks about them like any other suggestion. A yes writes an ordinary fact to `memory.md`. Facts about habits have fixed wording, which is how one is recognised when it is saved, replaced or forgotten.
 

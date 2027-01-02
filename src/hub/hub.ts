@@ -11,6 +11,7 @@ import { ScheduleStore } from "../store/schedule-store.ts";
 import type { DiscordPlace } from "../config.ts";
 import { Channels } from "./channels.ts";
 import { Attention } from "./attention.ts";
+import { Awaited } from "./awaited.ts";
 import { Notebook } from "./notebook.ts";
 import { Brain, BRAIN_MODELS, type BrainOptions, type Heard } from "./brain.ts";
 import { writeBrief } from "./brief.ts";
@@ -44,6 +45,8 @@ export interface HubOptions {
   /** In the general channel, Cortana answers only when you mention it. */
   owner: DiscordPlace;
   channelSyncMs?: number;
+  /** How often to look whether what a commitment waits for has happened. */
+  awaitedEveryMs?: number;
   port: number;
   /** The worker on this same Mac, which needs no code. */
   local: { name: string; key: string };
@@ -93,6 +96,7 @@ export class Hub {
   readonly #memory: Memory;
   readonly #notebook: Notebook;
   readonly #habits: Habits;
+  readonly #awaited: Awaited;
   readonly #attention: Attention;
   readonly #channels: Channels;
   #syncTimer?: NodeJS.Timeout;
@@ -180,7 +184,18 @@ export class Hub {
       ...options.nudges,
     });
     this.#links = new ChainStore(options.database);
-    this.#notebook = new Notebook(this.#store, redactor(options.secrets));
+    this.#notebook = new Notebook(this.#store, redactor(options.secrets), () => this.#hostViews().flatMap(({ projects }) => projects));
+    this.#awaited = new Awaited({
+      store: this.#store,
+      notebook: this.#notebook,
+      hosts: () => this.#link.workers().map((name) => ({ name, projects: this.#link.hello(name)?.projects ?? [] })),
+      pulls: (host, urls) => this.#link.pulls(host, urls),
+      release: (host, project) => this.#link.release(host, project),
+      mayAct: () => this.#mayAct(),
+      act: (work) => this.#act(work),
+      log: options.log ?? (() => {}),
+      everyMs: options.awaitedEveryMs,
+    });
     this.#habits = new Habits(this.#store, this.#memory);
     this.#attention = new Attention({
       store: this.#store, notebook: this.#notebook, habits: this.#habits,
@@ -279,6 +294,7 @@ export class Hub {
     hub.#typing = setInterval(() => hub.#showTyping(), options.typingEveryMs ?? 8000); // Discord hides it after 10 seconds.
     hub.#scheduler.start();
     hub.#waitingOnYou.start();
+    hub.#awaited.start();
     hub.#chain.start();
     const sync = () => {
       if (hub.#syncing || !hub.#mayAct()) return;
@@ -339,6 +355,7 @@ export class Hub {
     this.#link.pause();
     await this.#scheduler.close();
     await this.#waitingOnYou.close();
+    await this.#awaited.close();
     await this.#chain.close();
     await this.#brain?.close();
     await this.#relay.settle();
@@ -521,7 +538,7 @@ export class Hub {
       case "goals":
         return this.#notebook.command({ action: "list", kind: "goal" });
       case "inbox":
-        await this.#waitingOnYou.refresh();
+        await Promise.all([this.#waitingOnYou.refresh(), this.#awaited.check()]);
         return this.#attention.inbox();
       case "proactive":
         return this.#attention.preferences(command.options.action);

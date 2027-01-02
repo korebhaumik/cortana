@@ -155,6 +155,8 @@ export const toWorker = z.discriminatedUnion("type", [
   z.object({ type: z.literal("discard"), id: z.string(), tasks: z.array(z.string()) }),
   /** Asks what became of pull requests that this host opened. */
   z.object({ type: z.literal("pulls"), id: z.string(), urls: z.array(z.string().regex(/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/)) }),
+  /** Asks for the latest release of a project on GitHub. */
+  z.object({ type: z.literal("release"), id: z.string(), project: z.string() }),
   /** Looks at a task's pull request, or changes it. Only a button that you pressed can cause a change. */
   z.object({ type: z.literal("pull"), id: z.string(), taskId: z.string(), change: pullChange.optional() }),
 ]);
@@ -247,8 +249,14 @@ const pullState = z.object({
   url: z.string(),
   /** When it was merged or closed, in milliseconds. Missing while it is open. */
   ended: z.number().optional(),
+  /** Which of the two it was. */
+  merged: z.boolean().optional(),
 });
 export type PullState = z.infer<typeof pullState>;
+
+/** Without a time, there is no release yet, or GitHub didn't answer. The problem is one that won't go away by itself. */
+const releaseAnswer = z.object({ type: z.literal("release"), id: z.string(), tag: z.string().optional(), at: z.number().optional(), unsure: z.boolean().optional(), problem: z.string().optional() });
+export type ReleaseAnswer = Omit<z.infer<typeof releaseAnswer>, "type" | "id">;
 
 const pullDetails = z.object({
   title: z.string(),
@@ -285,6 +293,7 @@ export const toHub = z.discriminatedUnion("type", [
   discarded,
   /** Only those that GitHub answered for. */
   z.object({ type: z.literal("pulls"), id: z.string(), states: z.array(pullState) }),
+  releaseAnswer,
   pullAnswer,
 ]);
 export type ToHub = z.infer<typeof toHub>;

@@ -12,6 +12,7 @@ import {
   type PullAnswer,
   type PullChange,
   type PullState,
+  type ReleaseAnswer,
   type Cleaned,
   type Condition,
   type Discarded,
@@ -139,6 +140,12 @@ export class WorkerLink {
   async pulls(host: string, urls: string[]): Promise<PullState[] | undefined> {
     const reply = await this.#ask(host, { type: "pulls", id: randomUUID(), urls }, 20_000);
     return reply?.type === "pulls" ? reply.states : undefined;
+  }
+
+  /** The latest release of a project. Undefined if GitHub didn't answer. */
+  async release(host: string, project: string): Promise<ReleaseAnswer | undefined> {
+    const reply = await this.#ask(host, { type: "release", id: randomUUID(), project }, 20_000);
+    return reply?.type === "release" && !reply.unsure ? reply : undefined;
   }
 
   /** Looks at a task's pull request, or changes it. Without an answer to a change, it may still have happened. */
